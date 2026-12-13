@@ -1,0 +1,13 @@
+[project]
+name = "voxel-ow"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "imagecodecs>=2026.11.11",
+    "lxml>=6.2.1",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "pyproj>=3.8.0",
+    "scipy>=1.18.1",
+    "tifffile>=2026.11.26",
+]

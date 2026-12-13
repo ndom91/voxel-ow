@@ -1,0 +1,327 @@
+// The one string table for every user-visible UI string, German and English,
+// plus the language state and Intl date helpers.
+//
+//   t(key, vars)      "clock.title" -> string; {name} placeholders filled from
+//                     vars; a {one, other} entry picks by vars.n.
+//   tOr(key, other)   t(key) if the table has key, else other
+//   lang()            "de" | "en"
+//   setLang(l)        switch, persist, re-apply [data-i18n*] markup, emit "lang"
+//   i18nApply(root)   fill [data-i18n] text, [data-i18n-title],
+//                     [data-i18n-aria] (aria-label), [data-i18n-ph] (placeholder)
+//
+// Adding a string: put the key in both `de` and `en` below, then use t("key")
+// in JS or data-i18n="key" in index.html. A key missing in `en` falls back
+// to German, a key missing in both shows the key itself. The loading and
+// load-error messages live in index.html's boot script (they must work when
+// this module never runs).
+// Not translated on purpose: proper names, line numbers, OSM names, the
+// split-flap board and the bus stop boards (German, like the real ones), and
+// the landmark texts (German Wikipedia only).
+import { TZ } from "../core/clock.js";
+import { emit } from "../core/events.js";
+
+const STORE = "ow-viewer-lang"; // index.html's boot script reads it too
+const LOCALE = { de: "de-DE", en: "en-GB" };
+
+const I18N = {
+  de: {
+    doc: { title: "Ober-Wöllstadt als Voxel-Diorama" },
+    clock: {
+      title: "Dorfuhr: Datum und Uhrzeit ändern",
+      aria: "Dorfuhr, {mode}. Datum und Uhrzeit ändern",
+      ariaLive: "live", ariaCustom: "eigene Zeit",
+      badgeLive: "LIVE", badgeCustom: "MANUELL",
+      heading: "Dorfuhr", escHint: "Esc schließt",
+      modeGroup: "Uhrmodus", live: "Live", custom: "Eigene Zeit",
+      field: "Datum und Uhrzeit · Ortszeit Berlin", picker: "Kalender öffnen",
+      stepGroup: "Uhr verstellen",
+      dayBack: "−1 Tag", hourBack: "−1 Std.", hourFwd: "+1 Std.", dayFwd: "+1 Tag",
+      dayBackTitle: "Einen Tag zurück", hourBackTitle: "Eine Stunde zurück", hourFwdTitle: "Eine Stunde vor", dayFwdTitle: "Einen Tag vor",
+      speed: "Tempo", speedGroup: "Uhrtempo",
+      jump: "Springen zu",
+      jumpGame: "Nächstes Heimspiel",
+      jumpRush: "Montag 07:30, Berufsverkehr",
+      jumpNight: "Heute 22:00 Uhr",
+      noGames: "Keine Heimspiele im Spielplan",
+    },
+    weather: {
+      line: "{temp} °C, {text}", temp: "{temp} °C",
+      // Open-Meteo / WMO weather codes.
+      0: "klar", 1: "überwiegend klar", 2: "teils bewölkt", 3: "bedeckt", 45: "Nebel", 48: "Nebel mit Reif",
+      51: "leichter Nieselregen", 53: "Nieselregen", 55: "starker Nieselregen", 56: "gefrierender Nieselregen", 57: "gefrierender Nieselregen",
+      61: "leichter Regen", 63: "Regen", 65: "starker Regen", 66: "gefrierender Regen", 67: "gefrierender Regen",
+      71: "leichter Schneefall", 73: "Schneefall", 75: "starker Schneefall", 77: "Schneegriesel",
+      80: "Regenschauer", 81: "Regenschauer", 82: "starke Regenschauer", 85: "Schneeschauer", 86: "Schneeschauer",
+      95: "Gewitter", 96: "Gewitter mit Hagel", 99: "Gewitter mit Hagel",
+    },
+    match: {
+      live: "LIVE", today: "HEUTE", label: "HEIMSPIEL",
+      chip: "{when} gegen {away}",
+      title: "{competition}, Heimspiel am Sportplatz an der Römerhalle. Klicken, um hinzufliegen{kick}.",
+      kick: " (und zum Anstoß zu springen)",
+    },
+    bus: {
+      label: "NÄCHSTER BUS", labelShort: "BUS",
+      loading: "Busfahrplan wird geladen…",
+      offline: "Busse offline (Transitous nicht erreichbar)",
+      moving: { one: " · {n} Bus im Ort", other: " · {n} Busse im Ort" },
+      stale: " (offline, zwischengespeichert)",
+      none: "Demnächst keine Abfahrten",
+      next: "Nächster Bus: {line} nach {dest} um {time} ab {stop}",
+    },
+    search: {
+      placeholder: "Straße, Haltestelle oder Ort suchen",
+      aria: "Orte suchen", list: "Orte", title: "Suchen (/)",
+      empty: "Kein Treffer", close: "Suche schließen",
+      hits: { one: "1 Treffer", other: "{n} Treffer" },
+      recent: "Zuletzt gesucht", suggest: "Vorschläge",
+    },
+    kind: {
+      street: "Straße", bus: "Bushaltestelle", church: "Kirche", school: "Schule und Kita", civic: "Öffentliche Einrichtung",
+      food: "Essen und Trinken", shop: "Geschäft", farm: "Hof", place: "Ort", water: "Bach", sport: "Sportplatz", sight: "Sehenswürdigkeit",
+      fire: "Feuerwehr", health: "Gesundheit",
+    },
+    minimap: { aria: "Minikarte. Klicken oder ziehen verschiebt die Ansicht, ebenso die Pfeiltasten." },
+    share: {
+      button: "Teilen", heading: "Diese Ansicht teilen",
+      desc: "Der Link merkt sich die Kamera und, falls eingestellt, die eigene Uhrzeit.",
+      url: "Link zu dieser Ansicht",
+      copy: "Link kopieren", save: "Bild speichern",
+      copied: "Link kopiert", copyManual: "Link markieren und kopieren",
+      captureFailed: "Bild konnte nicht erstellt werden", saved: "Bild gespeichert",
+    },
+    settings: {
+      button: "Einstellungen", hint: "Taste tippen oder drücken",
+      on: "An", off: "Aus",
+      labels: "Beschriftung",
+      flood: "Flutlicht", floodAuto: "Auto", floodOn: "An", floodOff: "Aus",
+      floodAria: "Flutlicht: {mode}. Wechselt zwischen Auto (an bei Heimspielen), An und Aus.",
+      floodToast: "Flutlicht: {mode}",
+      buses: "Busse", busesMissing: "Das Bus-Modul ist in diesem Build nicht enthalten",
+      minimap: "Minikarte",
+      daynight: "Tag und Nacht", daynightToast: "Tag und Nacht", alwaysDay: "Immer Tag",
+      weather: "Live-Wetter",
+      sound: "Tastentöne",
+      view: "Ansicht", language: "Sprache",
+    },
+    help: {
+      button: "Hilfe", title: "Hilfe (?)",
+      intro: "Ein Voxel-Modell des Dorfs aus offenen Geodaten. Uhr, Busse und Heimspiele laufen live mit.",
+      controls: "Steuerung",
+      drag: "Ziehen", dragDo: "drehen",
+      rdrag: "Rechts ziehen", rdragDo: "verschieben",
+      scroll: "Scrollen", scrollDo: "zoomen",
+      click: "Klicken", clickDo: "Infos zu Sehenswürdigkeiten (Gebäude, Beschriftungen und Nadeln mit {i})",
+      keySearch: "suchen", keyLabels: "Beschriftungen", keyFlood: "Flutlicht (Auto, An, Aus)", keyMinimap: "Minikarte",
+      keyNight: "Tag-und-Nacht-Beleuchtung", keyClock: "Dorfuhr", keyInfo: "Infos zur Sehenswürdigkeit nächst der Bildmitte",
+      keyReset: "Ansicht zurücksetzen", keyHelp: "diese Hilfe", keyEsc: "Fenster schließen",
+      data: "Daten",
+      build: "Build",
+      stats: "{name}: {n}×{n} @ {res} m · {buildings} Gebäude · {quads} Quads ({mb} MB) · aufgebaut in {total} s (Mesh {mesh} s)",
+    },
+    credits: {
+      // meta.attribution (from the build) comes first; it's German already.
+      terms: {},
+      transit: "Fahrplan: Transitous, DELFI",
+      weather: "Wetter: Open-Meteo",
+      fixtures: "Spielplan: fussball.de",
+      wiki: "Sehenswürdigkeiten: Texte aus der Wikipedia (CC BY-SA 4.0), Daten aus Wikidata (CC0), Fotos von Wikimedia Commons (Lizenz auf der jeweiligen Dateiseite)",
+      sounds: "Tastentöne: button-sounds von Josh W. Comeau (MIT)",
+      fonts: "Schriften: Pixelify Sans, Jersey 10, Monocraft (SIL Open Font License)",
+    },
+    reset: { aria: "Ansicht zurücksetzen", title: "Ansicht zurücksetzen (R)", short: "Zurücksetzen" },
+    lang: { group: "Sprache", de: "Deutsch", en: "English" },
+    ui: { close: "Schließen", closeTitle: "Schließen (Esc)" },
+    lm: {
+      close: "Schließen", closeTitle: "Schließen (Esc)",
+      photo: "Foto: {title}", imageTitle: "Bild auf Wikimedia Commons",
+      text: "Text:", facts: "Fakten:", data: "Daten:", image: "Bild:", more: "Mehr:",
+      seeFile: "siehe Dateiseite",
+      germanNote: "",
+      kind: { church: "Kirche", village: "Dorf", stream: "Bach", chapel: "Kapelle", house: "Kulturdenkmal", monument: "Denkmal", bridge: "Brücke" },
+    },
+  },
+  en: {
+    doc: { title: "Ober-Wöllstadt voxel diorama" },
+    clock: {
+      title: "Village clock: change date and time",
+      aria: "Village clock, {mode}. Change date and time",
+      ariaLive: "live", ariaCustom: "custom time",
+      badgeLive: "LIVE", badgeCustom: "CUSTOM",
+      heading: "Village clock", escHint: "Esc closes",
+      modeGroup: "Clock mode", live: "Live", custom: "Custom time",
+      field: "Date and time · Berlin time", picker: "Open calendar",
+      stepGroup: "Step the clock",
+      dayBack: "−1 d", hourBack: "−1 h", hourFwd: "+1 h", dayFwd: "+1 d",
+      dayBackTitle: "One day back", hourBackTitle: "One hour back", hourFwdTitle: "One hour forward", dayFwdTitle: "One day forward",
+      speed: "Speed", speedGroup: "Clock speed",
+      jump: "Jump to",
+      jumpGame: "Next home game",
+      jumpRush: "Monday 07:30, rush hour",
+      jumpNight: "Tonight 22:00",
+      noGames: "No home games in the fixture list",
+    },
+    weather: {
+      line: "{temp} °C, {text}", temp: "{temp} °C",
+      0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
+      51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle",
+      61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain",
+      71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains",
+      80: "showers", 81: "showers", 82: "heavy showers", 85: "snow showers", 86: "snow showers",
+      95: "thunderstorm", 96: "thunderstorm with hail", 99: "thunderstorm with hail",
+    },
+    match: {
+      live: "LIVE", today: "TODAY", label: "HOME GAME",
+      chip: "{when} vs {away}",
+      title: "{competition}, home game at the Sportplatz an der Römerhalle. Click to go there{kick}.",
+      kick: " (and to kickoff)",
+    },
+    bus: {
+      label: "NEXT BUS", labelShort: "NEXT",
+      loading: "Loading bus timetable…",
+      offline: "Buses offline (Transitous unreachable)",
+      moving: { one: " · {n} bus in the village", other: " · {n} buses in the village" },
+      stale: " (offline, cached)",
+      none: "No departures soon",
+      next: "Next bus: {line} to {dest} at {time} from {stop}",
+    },
+    search: {
+      placeholder: "Search a street, stop or place",
+      aria: "Search places", list: "Places", title: "Search (/)",
+      empty: "No match", close: "Close search",
+      hits: { one: "1 result", other: "{n} results" },
+      recent: "Recent searches", suggest: "Suggestions",
+    },
+    kind: {
+      street: "Street", bus: "Bus stop", church: "Church", school: "School and nursery", civic: "Public facility",
+      food: "Food and drink", shop: "Shop", farm: "Farm", place: "Place", water: "Stream", sport: "Sports ground", sight: "Sight",
+      fire: "Fire station", health: "Health",
+    },
+    minimap: { aria: "Minimap. Click or drag to move the view; arrow keys pan." },
+    share: {
+      button: "Share", heading: "Share this view",
+      desc: "The link keeps the camera, and the time if you set a custom one.",
+      url: "Link to this view",
+      copy: "Copy link", save: "Save image",
+      copied: "Link copied", copyManual: "Select the link and copy it",
+      captureFailed: "Couldn't capture the image", saved: "Image saved",
+    },
+    settings: {
+      button: "Settings", hint: "tap a key or press it",
+      on: "On", off: "Off",
+      labels: "Labels",
+      flood: "Floodlights", floodAuto: "Auto", floodOn: "On", floodOff: "Off",
+      floodAria: "Floodlights: {mode}. Cycles auto (on for home games), on and off.",
+      floodToast: "Floodlights: {mode}",
+      buses: "Buses", busesMissing: "The bus module isn't in this build",
+      minimap: "Minimap",
+      daynight: "Day and night", daynightToast: "Day and night lighting", alwaysDay: "Always day",
+      weather: "Live weather",
+      sound: "Key sounds",
+      view: "View", language: "Language",
+    },
+    help: {
+      button: "Help", title: "Help (?)",
+      intro: "A voxel model of the village, built from open geodata, with the clock, buses and home games running live.",
+      controls: "Controls",
+      drag: "Drag", dragDo: "rotate",
+      rdrag: "Right-drag", rdragDo: "pan",
+      scroll: "Scroll", scrollDo: "zoom",
+      click: "Click", clickDo: "landmark info (buildings, labels and pins marked {i})",
+      keySearch: "search", keyLabels: "labels", keyFlood: "floodlights (auto, on, off)", keyMinimap: "minimap",
+      keyNight: "day and night lighting", keyClock: "clock panel", keyInfo: "info on the landmark nearest the centre",
+      keyReset: "reset view", keyHelp: "this help", keyEsc: "close panels",
+      data: "Data",
+      build: "Build",
+      stats: "{name}: {n}×{n} @ {res} m · {buildings} buildings · {quads} quads ({mb} MB) · built in {total} s (mesh {mesh} s)",
+    },
+    credits: {
+      // Applied to meta.attribution, which the build writes in German.
+      terms: { "Geodaten": "Geodata", "Karte": "Map data", "OpenStreetMap-Mitwirkende": "OpenStreetMap contributors" },
+      transit: "Timetable: Transitous, DELFI",
+      weather: "Weather: Open-Meteo",
+      fixtures: "Fixtures: fussball.de",
+      wiki: "Landmark texts: Wikipedia (CC BY-SA 4.0); data: Wikidata (CC0); photos: Wikimedia Commons (licence on each file page)",
+      sounds: "Key sounds: button-sounds by Josh W. Comeau (MIT)",
+      fonts: "Fonts: Pixelify Sans, Jersey 10, Monocraft (SIL Open Font License)",
+    },
+    reset: { aria: "Reset view", title: "Reset view (R)", short: "Reset" },
+    lang: { group: "Language", de: "Deutsch", en: "English" },
+    ui: { close: "Close", closeTitle: "Close (Esc)" },
+    lm: {
+      close: "Close", closeTitle: "Close (Esc)",
+      photo: "Photo: {title}", imageTitle: "Image on Wikimedia Commons",
+      text: "Text:", facts: "Facts:", data: "Data:", image: "Image:", more: "More:",
+      seeFile: "see file page",
+      germanNote: "Text in German (from the German Wikipedia)",
+      kind: { church: "Church", village: "Village", stream: "Stream", chapel: "Chapel", house: "Listed building", monument: "Monument", bridge: "Bridge" },
+    },
+  },
+};
+
+let current = (() => {
+  try {
+    const saved = localStorage.getItem(STORE);
+    if (saved in I18N) return saved;
+  } catch { /* private mode */ }
+  const nav = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+  return /^de\b/i.test(nav) ? "de" : "en";
+})();
+document.documentElement.lang = current;
+
+export const lang = () => current;
+const locale = () => LOCALE[current];
+
+function lookup(table, key) {
+  let v = table;
+  for (const k of key.split(".")) v = v == null ? undefined : v[k];
+  return v;
+}
+
+export function t(key, vars) {
+  let v = lookup(I18N[current], key);
+  if (v == null) v = lookup(I18N.de, key);
+  if (v == null) return key;
+  if (typeof v === "object") {
+    if (!("other" in v)) return v;
+    const n = vars ? vars.n : 0;
+    v = v[new Intl.PluralRules(locale()).select(n)] || v.other;
+  }
+  return vars ? String(v).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : v;
+}
+
+export const tOr = (key, other) => (lookup(I18N.de, key) != null ? t(key) : other);
+
+export function i18nApply(root = document) {
+  const each = (attr, fn) => { for (const el of root.querySelectorAll(`[${attr}]`)) fn(el, t(el.getAttribute(attr))); };
+  each("data-i18n", (el, s) => { el.textContent = s; });
+  each("data-i18n-title", (el, s) => { el.title = s; });
+  each("data-i18n-aria", (el, s) => { el.setAttribute("aria-label", s); });
+  each("data-i18n-ph", (el, s) => { el.placeholder = s; });
+  if (root === document) document.title = t("doc.title");
+}
+
+export function setLang(l) {
+  if (!(l in I18N) || l === current) return;
+  current = l;
+  try { localStorage.setItem(STORE, l); } catch { /* ignore */ }
+  document.documentElement.lang = l;
+  i18nApply(document);
+  emit("lang", l);
+}
+
+// ---- Intl helpers, always in village time (Europe/Berlin).
+const fmts = {};
+function fmtParts(ms, opts) {
+  const k = `${current}|${JSON.stringify(opts)}`;
+  const f = (fmts[k] ||= new Intl.DateTimeFormat(locale(), { timeZone: TZ, ...opts }));
+  return Object.fromEntries(f.formatToParts(ms).map((x) => [x.type, x.value]));
+}
+/** "Mo 14. Dez" / "Mon 14 Dec"; with the year when it isn't the current one. */
+export function fmtDay(ms) {
+  const p = fmtParts(ms, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  const strip = (s) => s.replace(/\.$/, "");
+  const y = p.year !== fmtParts(Date.now(), { year: "numeric" }).year ? ` ${p.year}` : "";
+  return current === "de" ? `${strip(p.weekday)} ${p.day}. ${strip(p.month)}${y}` : `${p.weekday} ${p.day} ${p.month}${y}`;
+}
+export const fmtNum = (n, digits = 0) => n.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });

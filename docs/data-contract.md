@@ -1,0 +1,206 @@
+# Build output: the viewer data contract
+
+`pipeline/build.py` writes two files per build into `data/build/`:
+
+- `<name>.bin.gz`: the column layers
+- `<name>.json`: the meta
+
+`write_preview` inlines both into the self-contained viewer. This document is the
+contract between the pipeline and the viewer. Some constants are written out by
+hand on both sides (flag bits, door directions, face order), so keep them in step.
+
+**Version:** `meta.version` is `FORMAT_VERSION` in `pipeline/build.py`, currently `1`.
+Bump it when a change here would break an existing viewer.
+
+## Coordinates and units
+
+- **Grid:** `n × n` cells of `res` metres, axis-aligned in UTM32 (EPSG:25832).
+  - Column `i` grows east and row `j` grows north.
+  - Cell `(i, j)` covers `[i, i+1) × [j, j+1)` in fractional cell coordinates.
+  - Every layer is row-major: index `j * n + i`.
+- **Heights:** whole voxels of `res` metres above a per-build base height
+  (`zmin`, see "Dropped keys").
+  - Every height in the layers, props, models, labels and floodlights uses this
+    unit, and each fits in a byte (0..255).
+- **Viewer world space:** `x = i - n/2`, `y = height`, `z = n/2 - j`.
+
+## Layers (`<name>.bin.gz`)
+
+The file is gzip of the layers concatenated in `meta.layers` order. Each layer is
+`n * n` uint8 values. The order comes from the `Layers` dataclass in `build.py`:
+`terr, top, eave, roof, wall, ground, flags, cb, ct, cc`.
+
+A cell has up to two solid segments:
+
+- the ground/building column `[0, max(terr, top))`
+- an optional floating segment `[cb, ct)`
+
+| layer | kind | meaning |
+|---|---|---|
+| `terr` | height | Ground surface. Water is carved one voxel deep. |
+| `top` | height | Top of the column standing on the cell (building, bush, hedge/wall or tree trunk). `0` = none. The viewer treats `top > terr` as "building". |
+| `eave` | height | Walls below, roof above: voxels `z >= eave` take the roof colour (or a gable). For buildings it lies in `[terr, top]`. Bushes and hedges use `eave = terr`. **Trunk sentinel:** `eave = 255` on tree-trunk columns, so no voxel is ever "above the eave" and the whole trunk is drawn as wall (`wall = roof = trunk`). |
+| `roof` | palette | Roof colour, also used for the column's top face. Pitched ridges use the darker `roof_*_ridge` variants, and solar panels use `roof_solar`. |
+| `wall` | palette | Wall colour below the eave. |
+| `ground` | palette | Ground colour: the top face of the terrain and its topmost side voxel. `0` = unassigned (the viewer falls back to `grass1`). |
+| `flags` | bits | Facade details (see below). `0` = plain column, with no facade pattern. |
+| `cb`, `ct` | height | Floating segment `[cb, ct)`. `ct = 0` = none. |
+| `cc` | palette | Colour of the floating segment. |
+
+**Dual use of `cb`/`ct`/`cc`:** the floating segment holds one of two things.
+
+- A **tree canopy:** leaf colour, many voxels deep. A trunk column (`top = cb`) is
+  set only at canopy peaks.
+- An **eave/verge overhang:** a one-voxel slab around pitched roofs, coloured
+  with the building's base roof colour, on cells with no column of their own.
+
+The viewer clips the segment to start above the column:
+`max(cb, max(terr, top))`.
+
+### Flag bits
+
+| bit | value | meaning |
+|---|---|---|
+| 0 | `1` | windows (storeys, windows, plinth) |
+| 1 | `2` | half-timbering (Fachwerk) |
+| 2 | `4` | door cell |
+| 3–4 | `(flags >> 3) & 3` | door direction (only meaningful with bit 2) |
+
+**Door directions:** `0` east (+i), `1` west (−i), `2` north (+j), `3` south (−j).
+This is `DIRS` in `build.py` and the face index in the viewer (`DI`/`DJ`).
+
+A door is a run of cells along one wall, about 1 m wide. Each cell in the run
+carries the same direction, and the door faces the open neighbour in that
+direction.
+
+## Meta (`<name>.json`)
+
+| key | type | meaning |
+|---|---|---|
+| `version` | int | `FORMAT_VERSION` |
+| `name` | str | Build name, e.g. `ow_0.5m` |
+| `n`, `res` | int, float | Grid size in cells, and cell/voxel size in metres |
+| `layers` | [str] | Layer order in the blob |
+| `palette` | [[r, g, b]] | Palette colours, by index |
+| `pal` | {name: index} | Palette names |
+| `props` | [[i, j, z, c]] | Single voxels: lamp posts, bus-stop signs, floodlight masts, chimneys, headstones |
+| `labels` | [label] | See [Labels](#labels) |
+| `floodlights` | [[i, j, z]] | Floodlight head voxels (lower head voxel) at the lit pitch |
+| `pitch` | object or null | Home pitch: `{x, y, L, W, angle, z}` |
+| `fixtures` | object | `data/fixtures.json` verbatim |
+| `models` | [model] | See [Models](#models) |
+| `geo` | [a, b, c, d, e, f] | lon/lat → cell affine, see [geo](#geo) |
+| `landmarks` | [landmark] | See [Landmarks](#landmarks) |
+| `buildings` | int | LoD2 building count (shown in the stats) |
+| `attribution` | str | Credits, `" · "`-separated, in German. The viewer's credits read it. |
+
+`pitch` fields:
+
+- `x`, `y`: centre, in fractional cells.
+- `L`, `W`: long and short side, in cells.
+- `angle`: direction of the long axis in radians, from +i towards +j.
+- `z`: terrain voxel at the centre.
+
+`fixtures` fields:
+
+- `{team, source, home_venue, matches: [{id, kickoff, competition, home, away}]}`
+- `kickoff` is ISO 8601 with a UTC offset.
+- A match is a home game when `home == team`.
+
+### Palette
+
+- **Index 0** is `none`: empty, unassigned, nothing to draw.
+- There are at most 255 entries, so every index fits a byte.
+- **Indices are not stable between builds.** The viewer looks colours up by name
+  through `pal`, e.g. `P.window` or `P.grass1`, never by number.
+- The church model adds its own `church_*` colours while building.
+
+### Labels
+
+Each label has `text`, `x`, `y` (fractional cells), `z` (voxels) and `kind`:
+
+- `street`: flat on the road. It has an `angle` in radians (from +i towards +j),
+  already turned so the text reads upright from the south-east, and
+  `z = local terrain max + 0.15`.
+- `bus`: one per stop name (a stop pair shares one label), above the sign.
+- POI kinds: `church`, `school`, `civic`, `food`, `shop`, `farm`, `place`,
+  `water`. These are billboards, placed above the local column top. A label over
+  a model is placed above the model.
+
+Every non-street label (POIs and `bus`) also has:
+
+- `cat`: the category tile the viewer draws, one of `sight`, `church`, `water`,
+  `school`, `food`, `civic`, `fire`, `bus-stop`, `shop`, `health`. It comes from
+  the OSM tags (`osm.POI_CATS`: `fire_station` → fire; doctors, clinics,
+  pharmacies and any `healthcare=*` → health; kindergarten/school → school;
+  places of worship → church; restaurants, pubs, cafés → food; shops, crafts,
+  car services → shop; streams → water; `place=*` → sight). Without a match the
+  kind decides (farm/place → sight, otherwise civic). `osm.CAT_BY_NAME` fixes
+  places whose tags are misleading (Römerhalle → civic, Ärztehaus → health).
+- `tier`: label size and declutter rank. `0` is the village name only
+  (`place=village`), `3` a minor place (category `shop`), `2` everything else.
+  The viewer adds tier-3 labels of its own for landmarks without a POI label.
+
+Both are additive: a viewer falls back to `sight` and tier 2 when they're missing.
+
+`landmarks[*].labels` holds indices into this list, so its order matters.
+
+### Models
+
+Hand-detailed voxel volumes, currently only `st_stephanus`:
+
+- Fields: `{name, i, j, z, sx, sy, sz, data}`.
+- `data` is base64 of the gzipped uint8 volume, `sz * sy * sx` bytes.
+- C order: flat index `(zz * sy + y) * sx + x`.
+- Voxel `(x, y, zz)` sits in cell `(i + x, j + y)` at height `z + zz`. The value
+  is a palette index, and `0` = empty.
+- Under the model, the build clears the cells it replaces: `top`, `eave`,
+  `flags`, `roof` and `wall` are set to 0, and `ground` to paving. Only the
+  terrain remains.
+
+### Landmarks
+
+Clickable places from `data/landmarks.json` (written by `fetch_wiki.py`).
+
+Fields:
+
+- `id`
+- `x`, `y`: anchor, in fractional cells.
+- `z`: anchor height in voxels: the top of the footprint or model.
+- `labels`: indices into `meta.labels` that open the landmark.
+- `fp`: pick footprint, or `null`.
+- Info fields (`title`, `kind`, `summary`, `facts`, `image`, `article`,
+  `wikidata`, `denkxweb`, `sources`), copied from `data/landmarks.json` with the
+  `curated` overrides applied. See `fetch_wiki.py` for their shapes and licences.
+
+**Footprint RLE:** `fp = {i, j, w, h, rle}` over the `w × h` box whose corner is
+cell `(i, j)`.
+
+- The runs alternate empty and filled, starting with empty.
+- They run row by row: `y` outer, `x` inner. Box cell `(x, y)` is index `y * w + x`.
+- See `pipeline/landmarks.py` (`rle`) and `lmFootprint` in the viewer.
+
+### geo
+
+A least-squares affine fit from lon/lat (WGS84) to fractional cells. It lets the
+viewer place live data, such as bus positions, without a projection library:
+
+```
+i = a*lon + b*lat + c
+j = d*lon + e*lat + f
+```
+
+The fit is checked to stay under 0.5 m of error over the grid plus a quarter of
+its size on every side. `preview.py` uses it too, for `--at`.
+
+### Dropped keys (version 1)
+
+These keys were written before version 1 and are no longer in the meta.
+
+- `origin_utm32`: the UTM32 corner of cell `(0, 0)`. Its only reader was
+  `preview.py`, which now uses `geo`.
+- `zmin`: the absolute height (DHHN2016, in metres) of voxel 0. The church model
+  needed it, and now gets it passed in during the build.
+
+If the viewer ever needs absolute positions, re-add them (from `Grid` and
+`quantise`) and bump the version.

@@ -1,0 +1,38 @@
+/* Place labels: a flat DOM overlay over the map (labels.js). No extrusion,
+   only a subtle drop shadow; light by day, dark at night (.night on the
+   layer). Sizes per tier follow the pixel UI brief §3. */
+.poi-layer {
+  position: fixed; inset: 0; overflow: hidden; pointer-events: none;
+  --poi-bg: var(--px-label-light-bg, #f4efe3); --poi-fg: var(--px-label-light-fg, #2f3447); --poi-fg-minor: var(--px-label-light-fg-minor, #4a4f60);
+  --poi-border: var(--px-label-light-border, #2f3447); --poi-shadow: drop-shadow(0 2px 2px rgba(0, 0, 0, .22));
+}
+.poi-layer[hidden] { display: none; }
+.poi-layer.night {
+  --poi-bg: var(--px-label-dark-bg, #232838); --poi-fg: var(--px-label-dark-fg, #ece6d6); --poi-fg-minor: var(--px-label-dark-fg-minor, #bdb8aa);
+  --poi-border: var(--px-label-dark-border, #0e1119); --poi-shadow: drop-shadow(0 2px 3px rgba(0, 0, 0, .55));
+}
+
+.poi {
+  position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none;
+  font-family: var(--px-font-ui, 'Pixelify Sans', monospace); white-space: nowrap; line-height: 1;
+  user-select: none; -webkit-user-select: none; touch-action: none;
+  filter: var(--poi-shadow); will-change: transform;
+}
+.poi.on { visibility: visible; }
+.poi.on.link { pointer-events: auto; cursor: pointer; }
+.poi.link:focus { outline: none; }
+.poi.link:focus-visible .poi-box { outline: 3px solid var(--px-active, #f1d98a); outline-offset: 2px; }
+
+.poi-box {
+  display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 3px;
+  background: var(--poi-bg); color: var(--poi-fg); border: 2px solid var(--poi-border);
+  font-size: 15px; font-weight: 600;
+}
+.poi-tile { display: block; flex: none; image-rendering: pixelated; }
+.poi-ptr { position: absolute; top: 100%; left: 0; width: 10px; height: 6px; color: var(--poi-border); }
+.poi-ptr svg { display: block; shape-rendering: crispEdges; }
+
+/* Tier 0: the village name, with the Wappen as its tile. */
+.poi.t0 .poi-box { gap: 8px; padding: 3px 10px 3px 3px; font-size: 22px; font-weight: 700; }
+/* Tier 3: minor places (listed houses, Wegekreuz, Pietà, bridges, small shops). */
+.poi.t3 .poi-box { gap: 4px; padding: 1px 6px 1px 2px; font-size: 13px; font-weight: 500; color: var(--poi-fg-minor); }

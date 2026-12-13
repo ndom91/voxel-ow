@@ -1,0 +1,17 @@
+{
+  "team": "SG O-Wöllst. I/Beienh. II",
+  "source": "fussball.de team page, transcribed by hand 2026-12-13. Replace with a scraper once the server exists.",
+  "home_venue": "Sportplatz an der Römerhalle",
+  "matches": [
+    { "id": "540013207", "kickoff": "2027-01-29T19:30:00+01:00", "competition": "Kreisfreundschaftsspiele", "home": "FC Nieder-Florstadt", "away": "SG O-Wöllst. I/Beienh. II" },
+    { "id": "340342193", "kickoff": "2027-02-21T14:30:00+01:00", "competition": "Kreisliga A", "home": "Spvgg. 08 Bad Nauheim", "away": "SG O-Wöllst. I/Beienh. II" },
+    { "id": "340342211", "kickoff": "2027-03-07T15:00:00+01:00", "competition": "Kreisliga A", "home": "Traiser FC", "away": "SG O-Wöllst. I/Beienh. II" },
+    { "id": "340342223", "kickoff": "2027-03-14T15:00:00+01:00", "competition": "Kreisliga A", "home": "SG O-Wöllst. I/Beienh. II", "away": "FC Hessen Massenheim" },
+    { "id": "340342229", "kickoff": "2027-03-21T15:00:00+01:00", "competition": "Kreisliga A", "home": "TuS Rockenberg", "away": "SG O-Wöllst. I/Beienh. II" },
+    { "id": "340342239", "kickoff": "2027-04-04T15:00:00+02:00", "competition": "Kreisliga A", "home": "SG O-Wöllst. I/Beienh. II", "away": "SC Dortelweil III" },
+    { "id": "340342244", "kickoff": "2027-04-11T13:00:00+02:00", "competition": "Kreisliga A", "home": "SV Nieder-Wöllstadt II", "away": "SG O-Wöllst. I/Beienh. II" },
+    { "id": "340342256", "kickoff": "2027-04-18T15:00:00+02:00", "competition": "Kreisliga A", "home": "SG Hoch-Weisel/Ostheim", "away": "SG O-Wöllst. I/Beienh. II" },
+    { "id": "340342263", "kickoff": "2027-04-25T15:00:00+02:00", "competition": "Kreisliga A", "home": "SG O-Wöllst. I/Beienh. II", "away": "SKG AVW Friedberg" },
+    { "id": "340342287", "kickoff": "2027-05-09T15:00:00+02:00", "competition": "Kreisliga A", "home": "SG O-Wöllst. I/Beienh. II", "away": "KSG 20 Groß-Karben" }
+  ]
+}

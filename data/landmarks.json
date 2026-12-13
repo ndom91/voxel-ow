@@ -1,0 +1,682 @@
+{
+ "about": "Landmark info for the viewer, written by pipeline/fetch_wiki.py (refresh: uv run pipeline/fetch_wiki.py). Texts are German and copied verbatim from the sources; 'curated' objects are hand overrides and survive refreshes.",
+ "language": "de",
+ "licences": {
+  "wikipedia": "Text from Wikipedia, CC BY-SA 4.0: credit the article and link it.",
+  "wikidata": "Wikidata CC0.",
+  "images": "Wikimedia Commons; each image keeps its own licence and file page."
+ },
+ "landmarks": [
+  {
+   "id": "st_stephanus",
+   "kind": "church",
+   "title": "St. Stephanus",
+   "lat": 50.298837,
+   "lon": 8.750662,
+   "summary": "Die römisch-katholische, denkmalgeschützte Pfarrkirche St. Stephanus steht in Ober-Wöllstadt, einem Ortsteil der Gemeinde Wöllstadt im Wetteraukreis in Hessen.\n\nDer mittelalterliche Vorgängerbau wurde im Jahre 1753 durch die bis heute erhaltene Saalkirche ersetzt. Der eingezogene, dreiseitig abgeschlossene Chor ist auf den Vorgängerbau zurückzuführen. Der quadratische, neuromanische Kirchturm im Westen wurde 1888 angefügt.",
+   "facts": [
+    {
+     "label": "Typ",
+     "value": "Kirchengebäude",
+     "source": "wikidata"
+    },
+    {
+     "label": "Adresse",
+     "value": "Kirchgasse 2",
+     "source": "wikidata"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Gebaut",
+     "value": "1753 (Saalkirche)",
+     "source": "wikipedia"
+    },
+    {
+     "label": "Turm",
+     "value": "1888, neuromanisch",
+     "source": "wikipedia"
+    },
+    {
+     "label": "Hochaltar",
+     "value": "1749",
+     "source": "wikipedia"
+    },
+    {
+     "label": "Orgel",
+     "value": "1992, Josef Wilbrand",
+     "source": "wikipedia"
+    }
+   ],
+   "image": {
+    "file": "St. Stefanus Kirche Ober-Wöllstadt.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:St._Stefanus_Kirche_Ober-W%C3%B6llstadt.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/57/St._Stefanus_Kirche_Ober-W%C3%B6llstadt.jpg/500px-St._Stefanus_Kirche_Ober-W%C3%B6llstadt.jpg",
+    "width": 500,
+    "height": 524,
+    "artist": "Stefanus-Wöllstadt",
+    "licence": "CC BY-SA 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+   },
+   "article": "https://de.wikipedia.org/wiki/St._Stephanus_%28Ober-W%C3%B6llstadt%29",
+   "wikidata": "Q110609893",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7333/",
+   "sources": [
+    {
+     "name": "Wikipedia: St. Stephanus (Ober-Wöllstadt)",
+     "url": "https://de.wikipedia.org/wiki/St._Stephanus_%28Ober-W%C3%B6llstadt%29",
+     "revid": 265853421,
+     "retrieved": "2026-04-03",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    },
+    {
+     "name": "Wikidata Q110609893",
+     "url": "https://www.wikidata.org/wiki/Q110609893",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": {
+     "text": [
+      "St. Stephanus"
+     ],
+     "kind": "church",
+     "near_m": 80
+    },
+    "footprint": "model:st_stephanus",
+    "point": "coord"
+   }
+  },
+  {
+   "id": "ober_woellstadt",
+   "kind": "village",
+   "title": "Ober-Wöllstadt",
+   "lat": 50.2992,
+   "lon": 8.75139,
+   "summary": "Ober-Wöllstadt ist einer der beiden Ortsteile der Gemeinde Wöllstadt im hessischen Wetteraukreis.\n\nDie erste urkundliche Erwähnung von Ober-Wöllstadt stammt aus dem Jahr 790. Bereits im Jahre 1050 gab es eine Kirche im Ort. … Am 1. August 1972 wurden im Zuge der Gebietsreform in Hessen die bis dahin selbständigen Gemeinden Nieder-Wöllstadt und Ober-Wöllstadt kraft Landesgesetz zur neuen Gemeinde Wöllstadt zusammengeschlossen.",
+   "facts": [
+    {
+     "label": "Erste Erwähnung",
+     "value": "790",
+     "source": "wikipedia"
+    },
+    {
+     "label": "Einwohner",
+     "value": "2441 (Zensus 2011)",
+     "source": "wikipedia"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt 21-23.6.06 174.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt_21-23.6.06_174.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e3/Ober-W%C3%B6llstadt_21-23.6.06_174.jpg/500px-Ober-W%C3%B6llstadt_21-23.6.06_174.jpg",
+    "width": 500,
+    "height": 375,
+    "artist": "kilo",
+    "licence": "CC BY-SA 3.0",
+    "licence_url": "http://creativecommons.org/licenses/by-sa/3.0/"
+   },
+   "article": "https://de.wikipedia.org/wiki/Ober-W%C3%B6llstadt",
+   "wikidata": "Q1521429",
+   "denkxweb": null,
+   "sources": [
+    {
+     "name": "Wikipedia: Ober-Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Ober-W%C3%B6llstadt",
+     "revid": 261443593,
+     "retrieved": "2025-11-10",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    },
+    {
+     "name": "Wikidata Q1521429",
+     "url": "https://www.wikidata.org/wiki/Q1521429",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": {
+     "text": [
+      "Ober-Wöllstadt"
+     ],
+     "kind": "place",
+     "near_m": 300
+    },
+    "footprint": null,
+    "point": "coord"
+   }
+  },
+  {
+   "id": "rosbach",
+   "kind": "stream",
+   "title": "Rosbach",
+   "lat": 50.2772,
+   "lon": 8.78456,
+   "summary": "Der Rosbach ist ein neun Kilometer langer Bach im hessischen Wetteraukreis.\n\nDer Rosbach entspringt am nördlichen Rand der Stadt Rosbach v. d. Höhe am Taunus. … Der Bach fließt jetzt in einer kleinen Vertiefung der Wetterau nach Ober-Wöllstadt. Ab hier heißt der Bach Gänsbach.",
+   "facts": [
+    {
+     "label": "Länge",
+     "value": "9 km",
+     "source": "wikipedia"
+    }
+   ],
+   "image": {
+    "file": "Der Rosbach.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Der_Rosbach.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/23/Der_Rosbach.jpg/500px-Der_Rosbach.jpg",
+    "width": 500,
+    "height": 750,
+    "artist": "Grillo1810",
+    "licence": "CC BY-SA 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+   },
+   "article": "https://de.wikipedia.org/wiki/Rosbach_%28Nidda%29",
+   "wikidata": "Q873475",
+   "denkxweb": null,
+   "sources": [
+    {
+     "name": "Wikipedia: Rosbach (Nidda)",
+     "url": "https://de.wikipedia.org/wiki/Rosbach_%28Nidda%29",
+     "revid": 255464500,
+     "retrieved": "2025-04-25",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    },
+    {
+     "name": "Wikidata Q873475",
+     "url": "https://www.wikidata.org/wiki/Q873475",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": {
+     "text": [
+      "Rosbach",
+      "Gänsbach"
+     ],
+     "kind": "water",
+     "near_m": null
+    },
+    "footprint": null,
+    "point": "label"
+   }
+  },
+  {
+   "id": "kapelle_feuerbach",
+   "kind": "chapel",
+   "title": "Kapelle",
+   "lat": 50.29718,
+   "lon": 8.75712,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Typ",
+     "value": "Kapelle",
+     "source": "wikidata"
+    },
+    {
+     "label": "Adresse",
+     "value": "Hinter den Erlen (Kapellenweg)",
+     "source": "list"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Denkmal-Nr.",
+     "value": "7331",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Kapelle (1).jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Kapelle_(1).jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c9/Ober-W%C3%B6llstadt%2C_Kapelle_%281%29.jpg/500px-Ober-W%C3%B6llstadt%2C_Kapelle_%281%29.jpg",
+    "width": 500,
+    "height": 667,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": "Q116487662",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7331/",
+   "sources": [
+    {
+     "name": "Wikidata Q116487662",
+     "url": "https://www.wikidata.org/wiki/Q116487662",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    },
+    {
+     "name": "Wikipedia: Liste der Kulturdenkmäler in Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Kulturdenkm%C3%A4ler_in_W%C3%B6llstadt",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": {
+     "text": [
+      "Kapelle Feuerbach"
+     ],
+     "kind": "church",
+     "near_m": 60
+    },
+    "footprint": "building",
+    "point": "coord"
+   },
+   "curated": {
+    "title": "Kapelle Feuerbach",
+    "note": "Wikidata only says 'Kapelle'; name from OSM way 1042013788 (wikidata=Q116487662)."
+   }
+  },
+  {
+   "id": "giessener_str_2",
+   "kind": "house",
+   "title": "Haus Gießener Straße 2",
+   "lat": 50.299106,
+   "lon": 8.7511655,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Adresse",
+     "value": "Gießener Straße 2",
+     "source": "list"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Denkmal-Nr.",
+     "value": "7321",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Gießener Straße 2.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Gie%C3%9Fener_Stra%C3%9Fe_2.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Ober-W%C3%B6llstadt%2C_Gie%C3%9Fener_Stra%C3%9Fe_2.jpg/500px-Ober-W%C3%B6llstadt%2C_Gie%C3%9Fener_Stra%C3%9Fe_2.jpg",
+    "width": 500,
+    "height": 639,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": "Q116522497",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7321/",
+   "sources": [
+    {
+     "name": "Wikidata Q116522497",
+     "url": "https://www.wikidata.org/wiki/Q116522497",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    },
+    {
+     "name": "Wikipedia: Liste der Kulturdenkmäler in Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Kulturdenkm%C3%A4ler_in_W%C3%B6llstadt",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": null,
+    "footprint": "building",
+    "point": "coord"
+   }
+  },
+  {
+   "id": "hanauer_str_6",
+   "kind": "house",
+   "title": "Haus Hanauer Straße 6",
+   "lat": 50.29835,
+   "lon": 8.7514705,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Adresse",
+     "value": "Hanauer Straße 6",
+     "source": "list"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Denkmal-Nr.",
+     "value": "7323",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Hanauer Straße 6.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Hanauer_Stra%C3%9Fe_6.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/91/Ober-W%C3%B6llstadt%2C_Hanauer_Stra%C3%9Fe_6.jpg/500px-Ober-W%C3%B6llstadt%2C_Hanauer_Stra%C3%9Fe_6.jpg",
+    "width": 500,
+    "height": 672,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": "Q116522498",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7323/",
+   "sources": [
+    {
+     "name": "Wikidata Q116522498",
+     "url": "https://www.wikidata.org/wiki/Q116522498",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    },
+    {
+     "name": "Wikipedia: Liste der Kulturdenkmäler in Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Kulturdenkm%C3%A4ler_in_W%C3%B6llstadt",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": null,
+    "footprint": "building",
+    "point": "coord"
+   }
+  },
+  {
+   "id": "pieta",
+   "kind": "monument",
+   "title": "Pietà",
+   "lat": 50.30009,
+   "lon": 8.75767,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Adresse",
+     "value": "Durch die Assenheimer Hohl (Assenheimer Weg)",
+     "source": "list"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Denkmal-Nr.",
+     "value": "7319",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Assenheimer Weg, Pietà.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Assenheimer_Weg,_Piet%C3%A0.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/81/Ober-W%C3%B6llstadt%2C_Assenheimer_Weg%2C_Piet%C3%A0.jpg/500px-Ober-W%C3%B6llstadt%2C_Assenheimer_Weg%2C_Piet%C3%A0.jpg",
+    "width": 500,
+    "height": 667,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": "Q116746199",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7319/",
+   "sources": [
+    {
+     "name": "Wikidata Q116746199",
+     "url": "https://www.wikidata.org/wiki/Q116746199",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    },
+    {
+     "name": "Wikipedia: Liste der Kulturdenkmäler in Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Kulturdenkm%C3%A4ler_in_W%C3%B6llstadt",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": null,
+    "footprint": null,
+    "point": "coord"
+   }
+  },
+  {
+   "id": "wegekreuz_rosenstrasse",
+   "kind": "monument",
+   "title": "Wegekreuz",
+   "lat": 50.29552,
+   "lon": 8.75497,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Adresse",
+     "value": "Rosenstraße o. Nr.",
+     "source": "list"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Denkmal-Nr.",
+     "value": "7335",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Wegekreuz, Rosenstraße.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Wegekreuz,_Rosenstra%C3%9Fe.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d7/Ober-W%C3%B6llstadt%2C_Wegekreuz%2C_Rosenstra%C3%9Fe.jpg/500px-Ober-W%C3%B6llstadt%2C_Wegekreuz%2C_Rosenstra%C3%9Fe.jpg",
+    "width": 500,
+    "height": 667,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": "Q116746202",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7335/",
+   "sources": [
+    {
+     "name": "Wikidata Q116746202",
+     "url": "https://www.wikidata.org/wiki/Q116746202",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    },
+    {
+     "name": "Wikipedia: Liste der Kulturdenkmäler in Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Kulturdenkm%C3%A4ler_in_W%C3%B6llstadt",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": null,
+    "footprint": null,
+    "point": "coord"
+   }
+  },
+  {
+   "id": "wegekreuz_friedhof",
+   "kind": "monument",
+   "title": "Wegekreuz",
+   "lat": 50.301847,
+   "lon": 8.754151,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Adresse",
+     "value": "Marienstraße 18",
+     "source": "list"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Denkmal-Nr.",
+     "value": "7317",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Wegekreuz Friedhof.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Wegekreuz_Friedhof.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6d/Ober-W%C3%B6llstadt%2C_Wegekreuz_Friedhof.jpg/500px-Ober-W%C3%B6llstadt%2C_Wegekreuz_Friedhof.jpg",
+    "width": 500,
+    "height": 667,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": "Q116746196",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7317/",
+   "sources": [
+    {
+     "name": "Wikidata Q116746196",
+     "url": "https://www.wikidata.org/wiki/Q116746196",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    },
+    {
+     "name": "Wikipedia: Liste der Kulturdenkmäler in Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Kulturdenkm%C3%A4ler_in_W%C3%B6llstadt",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": null,
+    "footprint": null,
+    "point": "coord"
+   }
+  },
+  {
+   "id": "vertriebenendenkmal",
+   "kind": "monument",
+   "title": "Vertriebenendenkmal",
+   "lat": 50.30115,
+   "lon": 8.75365,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Typ",
+     "value": "Gedenkstein",
+     "source": "list"
+    },
+    {
+     "label": "Ort",
+     "value": "Friedhof in Ober-Wöllstadt",
+     "source": "list"
+    },
+    {
+     "label": "Inschrift",
+     "value": "„Den Toten der Heimat und der Vertreibung.“",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Friedhof, Vertriebenendenkmal.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Friedhof,_Vertriebenendenkmal.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3e/Ober-W%C3%B6llstadt%2C_Friedhof%2C_Vertriebenendenkmal.jpg/500px-Ober-W%C3%B6llstadt%2C_Friedhof%2C_Vertriebenendenkmal.jpg",
+    "width": 500,
+    "height": 667,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": null,
+   "denkxweb": null,
+   "sources": [
+    {
+     "name": "Wikipedia: Liste der Vertriebenendenkmale in Hessen (R–Z)",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Vertriebenendenkmale_in_Hessen_%28R%E2%80%93Z%29",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": null,
+    "footprint": null,
+    "point": "coord"
+   }
+  },
+  {
+   "id": "gaensbachbruecke",
+   "kind": "bridge",
+   "title": "Gänsbachbrücke",
+   "lat": 50.2921,
+   "lon": 8.7572,
+   "summary": null,
+   "facts": [
+    {
+     "label": "Typ",
+     "value": "Straßenbrücke",
+     "source": "wikidata"
+    },
+    {
+     "label": "Adresse",
+     "value": "Hanauer Straße (B 3), B 3",
+     "source": "list"
+    },
+    {
+     "label": "Schutz",
+     "value": "Kulturdenkmal in Hessen",
+     "source": "wikidata"
+    },
+    {
+     "label": "Denkmal-Nr.",
+     "value": "7327",
+     "source": "list"
+    }
+   ],
+   "image": {
+    "file": "Ober-Wöllstadt, Hanauer Straße, Gänsbachbrücke.jpg",
+    "page": "https://commons.wikimedia.org/wiki/File:Ober-W%C3%B6llstadt,_Hanauer_Stra%C3%9Fe,_G%C3%A4nsbachbr%C3%BCcke.jpg",
+    "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/35/Ober-W%C3%B6llstadt%2C_Hanauer_Stra%C3%9Fe%2C_G%C3%A4nsbachbr%C3%BCcke.jpg/500px-Ober-W%C3%B6llstadt%2C_Hanauer_Stra%C3%9Fe%2C_G%C3%A4nsbachbr%C3%BCcke.jpg",
+    "width": 500,
+    "height": 375,
+    "artist": "Karsten11",
+    "licence": "CC0",
+    "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+   },
+   "article": null,
+   "wikidata": "Q116487661",
+   "denkxweb": "https://denkxweb.denkmalpflege-hessen.de/7327/",
+   "sources": [
+    {
+     "name": "Wikidata Q116487661",
+     "url": "https://www.wikidata.org/wiki/Q116487661",
+     "licence": "CC0 1.0",
+     "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/deed.de"
+    },
+    {
+     "name": "Wikipedia: Liste der Kulturdenkmäler in Wöllstadt",
+     "url": "https://de.wikipedia.org/wiki/Liste_der_Kulturdenkm%C3%A4ler_in_W%C3%B6llstadt",
+     "licence": "CC BY-SA 4.0",
+     "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+    }
+   ],
+   "match": {
+    "labels": null,
+    "footprint": null,
+    "point": "coord"
+   }
+  }
+ ]
+}

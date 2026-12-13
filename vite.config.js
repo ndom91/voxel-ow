@@ -1,0 +1,31 @@
+// Viewer build. `npm run dev` serves web/ with the build data from
+// data/build/ (fetched, not inlined); `npm run build` bundles everything
+// (three.js, CSS, the label font) into one web/dist/index.html, which
+// pipeline/build.py (write_preview) fills with meta, view and voxel data.
+import { createReadStream, existsSync } from "node:fs";
+import { resolve, sep } from "node:path";
+import { defineConfig } from "vite";
+import { viteSingleFile } from "vite-plugin-singlefile";
+
+const DATA = resolve(import.meta.dirname, "data/build");
+
+// Dev only: /data/build/<file> straight from disk. Raw bytes, so the
+// browser's DecompressionStream unzips the .bin.gz like the inlined data.
+const serveBuildData = {
+  name: "ow-build-data",
+  configureServer(server) {
+    server.middlewares.use("/data/build", (req, res, next) => {
+      const file = resolve(DATA, `.${decodeURIComponent(req.url.split("?")[0])}`);
+      if (!file.startsWith(DATA + sep) || !existsSync(file)) return next();
+      res.setHeader("Content-Type", file.endsWith(".json") ? "application/json" : "application/octet-stream");
+      res.setHeader("Cache-Control", "no-store");
+      createReadStream(file).pipe(res);
+    });
+  },
+};
+
+export default defineConfig({
+  root: "web",
+  build: { outDir: "dist", emptyOutDir: true, target: "es2022", modulePreload: { polyfill: false }, reportCompressedSize: false },
+  plugins: [viteSingleFile(), serveBuildData],
+});

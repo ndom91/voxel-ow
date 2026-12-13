@@ -1,0 +1,78 @@
+/* Ober-Wöllstadt pixel UI ("Keycaps") — design tokens
+   Fonts: https://fonts.googleapis.com/css2?family=Jersey+10&family=Pixelify+Sans:wght@400;500;600;700&display=swap */
+
+:root {
+  /* Type */
+  --px-font-ui: 'Pixelify Sans', monospace;   /* all labels, body, buttons */
+  --px-font-num: 'Jersey 10', monospace;      /* big numbers: clock, bus time, shortcut letters, speeds, DE/EN */
+
+  /* Ink + surfaces */
+  --px-ink: #2f3447;          /* every outline, all dark text and icons */
+  --px-ink-deep: #1f2638;     /* side face under dark/pressed slabs */
+  --px-cream: #f4efe3;        /* default slab top face */
+  --px-cream-side: #cfc4a8;   /* default slab side face */
+  --px-paper: #fffaf0;        /* sunken input fields */
+  --px-paper-inset: #e2dac6;  /* inset shadow line inside inputs */
+  --px-muted: #5e5c56;        /* section labels, secondary text on cream */
+
+  /* State colours (meaning is fixed — don't reuse for decoration) */
+  --px-on: #8dbb63;           /* toggle ON (pressed key) */
+  --px-on-side: #5f8a3e;
+  --px-active: #f1d98a;       /* cycling state (Floodlights), open/active toolbar key, focus ring, search highlight, MANUELL badge */
+  --px-active-side: #c9a94e;
+  --px-bus: #d4654a;          /* next-bus slab */
+  --px-bus-side: #9c4130;
+  --px-panel-dark: #3e4a63;   /* desktop settings keypad tray */
+  --px-panel-dark-side: #29324a;
+
+  /* Map labels */
+  --px-label-light-bg: #f4efe3;  --px-label-light-fg: #2f3447;  --px-label-light-border: #2f3447;  --px-label-light-fg-minor: #4a4f60;
+  --px-label-dark-bg:  #232838;  --px-label-dark-fg:  #ece6d6;  --px-label-dark-border:  #0e1119;  --px-label-dark-fg-minor:  #bdb8aa;
+  --px-icon-on-tile: #fff7ee;
+
+  /* Category tile colours */
+  --px-cat-sight: #4a5a85;
+  --px-cat-church: #7a5aa6;
+  --px-cat-water: #3f7fc4;
+  --px-cat-school: #c9731f;
+  --px-cat-food: #c8553d;
+  --px-cat-civic: #3f6fb0;
+  --px-cat-fire: #b8452f;
+  --px-cat-bus-stop: #4f8a35;
+  --px-cat-shop: #8a6239;
+  --px-cat-health: #2a7f7b;
+
+  /* Geometry */
+  --px-outline: 2px;
+  --px-depth-panel: 10px;     /* clock, minimap frame, panels */
+  --px-depth-key: 8px;        /* raised key at rest (toolbar, 52px keys) */
+  --px-depth-key-sm: 6px;     /* small keys inside panels */
+  --px-depth-pressed: 3px;    /* pressed / ON keys; small keys pressed: 2px */
+  --px-gap: 12px;             /* screen edge inset */
+  --px-radius: 0;             /* never round anything */
+}
+
+/* The one extrusion recipe: side face straight down, exactly key-width, outlined. N = depth. */
+/* box-shadow: 0 Npx 0 -2px <side colour>, 0 Npx 0 0 var(--px-ink), <optional soft drop shadow>; */
+.px-slab {
+  background: var(--px-cream);
+  border: var(--px-outline) solid var(--px-ink);
+  box-shadow: 0 10px 0 -2px var(--px-cream-side), 0 10px 0 0 var(--px-ink), 0 18px 14px rgba(0,0,0,.45);
+}
+.px-key {
+  background: var(--px-cream);
+  border: var(--px-outline) solid var(--px-ink);
+  box-shadow: 0 8px 0 -2px var(--px-cream-side), 0 8px 0 0 var(--px-ink);
+  margin-bottom: 5px;               /* depth difference (8 - 3) so pressed + raised keys share a bottom edge */
+  transition: transform 60ms steps(2), box-shadow 60ms steps(2);
+}
+.px-key[aria-pressed="true"], .px-key:active {
+  box-shadow: 0 3px 0 -2px var(--px-on-side), 0 3px 0 0 var(--px-ink);
+  transform: translateY(5px);       /* or margin-top: 5px; margin-bottom: 0 */
+}
+.px-key[aria-pressed="true"] { background: var(--px-on); }
+.px-key:focus-visible { outline: 3px solid var(--px-active); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .px-key { transition: none; } }
+
+.px-pixelated { image-rendering: pixelated; }
+svg.px, .px-icon svg { shape-rendering: crispEdges; }

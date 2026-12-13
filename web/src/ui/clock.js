@@ -1,0 +1,169 @@
+// Top-left column: the clock slab (Wappen, time, LIVE/MANUELL badge, date
+// and weather) that opens the Dorfuhr panel, then the next-bus slab and the
+// matchday slab.
+import { fmtHM, fmtVillageTime, parseVillageTime, villageDay, villageHour, villageWeekday } from "../core/clock.js";
+import { on } from "../core/events.js";
+import { every } from "../core/frame.js";
+import { matchState } from "../features/matchday.js";
+import { $, el, hudChanged, radioKeys, setRadios, toast } from "./dom.js";
+import { iconEl } from "./icons.js";
+import { fmtDay, fmtNum, lang, t, tOr } from "./i18n.js";
+import { wire } from "./sound.js";
+
+const LOCALE = { de: "de-DE", en: "en-GB" };
+const longDay = (ms) => new Intl.DateTimeFormat(LOCALE[lang()], { timeZone: "Europe/Berlin", weekday: "long", day: "numeric", month: "long" }).format(ms);
+
+/** -> { syncPanel(), focusTarget() } for the Dorfuhr panel. */
+export function setupClockUI(root, { clock, meta, weather, settings, buses, nav }) {
+  const input = $("clockInput"), panel = $("clockPanel"), chip = $("clockChip");
+  const modeBtns = [...panel.querySelectorAll("[data-mode]")], speedBtns = [...panel.querySelectorAll("[data-speed]")];
+  const customBtn = modeBtns.find((b) => b.dataset.mode === "custom");
+
+  // ---- clock slab
+  let lastMin = null, lastBadge = "", lastWeather = null;
+  function render(force) {
+    const ms = clock.ms(), min = Math.floor(ms / 60e3);
+    if (force || min !== lastMin) {
+      lastMin = min;
+      $("clockTime").textContent = fmtHM(ms);
+      $("clockDate").textContent = fmtDay(ms);
+      $("clockDateLong").textContent = longDay(ms);
+      if (!panel.hidden && document.activeElement !== input) input.value = fmtVillageTime(ms);
+      renderMatch();
+    }
+    const badge = clock.live ? "live" : `sim${clock.speed}`;
+    if (badge !== lastBadge) {
+      lastBadge = badge;
+      const b = $("clockBadge");
+      b.className = `badge ${clock.live ? "live" : "sim"}`;
+      if (clock.live) b.replaceChildren(iconEl("ui/live-dot"), t("clock.badgeLive"));
+      else b.replaceChildren(clock.speed > 1 ? `${t("clock.badgeCustom")} ${clock.speed}×` : t("clock.badgeCustom"));
+      chip.setAttribute("aria-label", t("clock.aria", { mode: t(clock.live ? "clock.ariaLive" : "clock.ariaCustom") }));
+    }
+    // Weather only applies to the live clock (weather.active is null otherwise).
+    const w = weather.active;
+    const key = w ? `${Math.round(w.temp)}|${w.code}|${lang()}` : "";
+    if (key !== lastWeather) {
+      lastWeather = key;
+      const temp = w ? t("weather.temp", { temp: fmtNum(Math.round(w.temp)) }) : "";
+      const text = w ? tOr(`weather.${w.code}`, "") : "";
+      $("weatherTemp").textContent = w ? ` · ${temp}` : "";
+      $("weatherText").textContent = text ? `, ${text}` : "";
+      chip.querySelector(".clock-sub").classList.toggle("has-weather", Boolean(w));
+    }
+  }
+
+  // ---- Dorfuhr panel
+  function syncPanel() {
+    setRadios(modeBtns, (b) => (b.dataset.mode === "live") === clock.live);
+    setRadios(speedBtns, (b) => +b.dataset.speed === clock.speed);
+    if (document.activeElement !== input) input.value = fmtVillageTime(clock.ms());
+  }
+  // In Live, a step or a jump switches to Eigene Zeit; flash that key.
+  let flashTimer = 0;
+  function leavingLive() {
+    if (!clock.live) return;
+    customBtn.classList.add("flash");
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => customBtn.classList.remove("flash"), 650);
+  }
+  for (const b of modeBtns) b.addEventListener("click", () => (b.dataset.mode === "live" ? clock.goLive() : clock.set(clock.ms())));
+  for (const b of panel.querySelectorAll("[data-step]")) b.addEventListener("click", () => { leavingLive(); clock.set(clock.ms() + +b.dataset.step); });
+  for (const b of speedBtns) b.addEventListener("click", () => clock.setSpeed(+b.dataset.speed));
+  for (const g of panel.querySelectorAll('[role="radiogroup"]')) radioKeys(g);
+  for (const b of panel.querySelectorAll(".key")) wire(b, "hi75-soft");
+  input.addEventListener("change", (e) => {
+    const ms = parseVillageTime(e.target.value);
+    if (ms != null) clock.set(ms);
+  });
+  $("jumpGame").addEventListener("click", () => {
+    const m = nextHomeGame();
+    if (!m) return toast(t("clock.noGames"));
+    leavingLive();
+    clock.set(+m.at);
+    flyToPitch();
+  });
+  $("jumpRush").addEventListener("click", () => {
+    leavingLive();
+    const ms = clock.ms();
+    let add = (8 - villageWeekday(ms)) % 7; // to the next Monday
+    if (add === 0 && villageHour(ms) >= 7.5) add = 7;
+    clock.set(parseVillageTime(`${villageDay(ms, add)}T07:30`));
+    const stop = meta.labels.find((l) => l.kind === "bus" && l.text === "Rathaus") || meta.labels.find((l) => l.kind === "bus");
+    if (stop) nav.flyTo({ cx: stop.x, cy: stop.y, zoom: nav.zoomFor(1.2) });
+  });
+  $("jumpNight").addEventListener("click", () => {
+    leavingLive();
+    const ms = clock.ms();
+    clock.set(parseVillageTime(`${villageDay(ms, villageHour(ms) < 5 ? -1 : 0)}T22:00`));
+  });
+
+  // ---- matchday slab: a home game within 7 days, or one on right now.
+  const nextHomeGame = () => { const st = matchState(meta.fixtures, clock.now()); return st.live || st.nextHome || null; };
+  function flyToPitch() {
+    const p = meta.pitch;
+    if (p) nav.flyTo({ cx: p.x, cy: p.y, zoom: nav.zoomFor(2.4), az: 35, el: 38 });
+  }
+  let matchKey = "";
+  function renderMatch() {
+    const now = clock.ms();
+    const st = matchState(meta.fixtures, new Date(now));
+    const m = st.live || st.nextHome;
+    const show = m && (st.live || +m.at - now < 7 * 864e5);
+    const key = show ? `${m.id}|${Boolean(st.live)}|${now >= +m.at}|${lang()}` : "";
+    if (key === matchKey) return;
+    matchKey = key;
+    const box = $("matchChip");
+    box.hidden = !show;
+    hudChanged();
+    if (!show) return;
+    const when = st.live ? fmtHM(m.at) : `${fmtDay(m.at)} ${fmtHM(m.at)}`;
+    box.replaceChildren(
+      iconEl("dorfuhr/home-game"),
+      st.live ? el("span", { className: "badge", textContent: t(now >= +m.at ? "match.live" : "match.today") }) : el("span", { className: "lbl", textContent: t("match.label") }),
+      el("span", { className: "txt", textContent: t("match.chip", { when, away: m.away }) }),
+    );
+    box.title = t("match.title", { competition: m.competition, kick: clock.live ? "" : t("match.kick") });
+  }
+  $("matchChip").addEventListener("click", () => {
+    const m = nextHomeGame();
+    if (m && !clock.live && !matchState(meta.fixtures, clock.now()).live) clock.set(+m.at);
+    flyToPitch();
+  });
+  wire($("matchChip"), "hi75-medium");
+
+  // ---- next-bus slab
+  const bus = $("busChip"), route = bus.querySelector(".bus-route"), time = bus.querySelector(".bus-time");
+  let busTimer = 0, busKey = "";
+  function renderBus() {
+    clearTimeout(busTimer);
+    const show = Boolean(buses && settings.values.buses);
+    if (bus.hidden === show) { bus.hidden = !show; hudChanged(); }
+    if (!show) return;
+    busTimer = setTimeout(renderBus, 2000);
+    let n;
+    try { n = buses.next(); } catch { bus.hidden = true; hudChanged(); return; }
+    const key = JSON.stringify(n) + lang();
+    if (key === busKey) return;
+    busKey = key;
+    const extra = (n.moving ? t("bus.moving", { n: n.moving }) : "") + (n.stale ? t("bus.stale") : "");
+    if (n.state !== "next") {
+      route.textContent = t(`bus.${n.state}`);
+      time.textContent = "";
+      bus.title = route.textContent + extra;
+      return;
+    }
+    route.replaceChildren(n.line, iconEl("x/arrow"), n.dest);
+    time.textContent = fmtHM(n.dep);
+    bus.title = t("bus.next", { line: n.line, dest: n.dest, time: fmtHM(n.dep), stop: n.stop }) + extra;
+    bus.setAttribute("aria-label", bus.title);
+  }
+
+  on("clock", () => { render(true); if (!panel.hidden) syncPanel(); });
+  on("settings", () => { render(true); renderBus(); });
+  on("weather", () => render(true));
+  on("lang", () => { lastBadge = ""; lastWeather = null; matchKey = ""; busKey = ""; render(true); renderBus(); });
+  every(250, () => render(false));
+  render(true);
+  return { syncPanel, focusTarget: () => modeBtns.find((b) => b.getAttribute("aria-checked") === "true") };
+}

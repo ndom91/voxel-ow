@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+data/raw/
+data/build/
+web/preview_*.html
+node_modules/
+web/dist/
+.ruff_cache/
+# Designer asset pack; its contents live in web/assets/pixel/.
+ober-woellstadt-pixel-ui.zip

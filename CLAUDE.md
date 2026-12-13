@@ -1,0 +1,150 @@
+# Ober-Wöllstadt Voxel Village
+
+A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, Hessen, just south of Friedberg) with live data overlays. Approx. centre: 50.297 N, 8.752 E.
+
+## Goal
+1. Build the village geometry from official open data rather than modelling by hand.
+2. Voxelize it into a charming, stylised diorama.
+3. Overlay live data: buses at the village stops, home football matches at the pitch.
+
+## Data sources (all researched; verify links still work)
+
+### Geometry & imagery — Hessen open geodata (HVBG)
+- **LoD2 3D building models** (real footprints + standardised roof shapes, CityGML). Free self-service download from the HVBG Downloadcenter / Geodaten online.
+  Product sheet: https://hvbg.hessen.de/sites/hvbg.hessen.de/files/2026-05/produktblatt_3d-gebaeudemodell-bf.pdf
+- **DOP20 orthophotos** (20 cm aerial imagery, RGB JPEG download or WMS). Use them to sample roof and ground colours.
+  Product sheet: https://hvbg.hessen.de/sites/hvbg.hessen.de/files/2022-09/produktblatt_true_dop.pdf
+- **Licence:** Hessen geodata has been fully open since Feb 2022, with no conditions and no attribution required.
+- **OpenStreetMap:** use for roads, landuse, trees, fields and the Rosbach stream.
+- **Street-level reference:** Google Street View (refreshed 2023) and Apple Look Around. Use them as visual reference only; do not scrape them as textures.
+
+### Landmarks worth hand-detailing
+- Saalkirche (built 1753, on the site of a medieval church)
+- The mill on the eastern edge of the village by the Rosbach
+- Sportplatz an der Römerhalle (Gartenstraße), next to the Römerhalle and the primary school
+
+### Live buses — RMV
+- Line **FB-40** serves the stops Ober-Wöllstadt Hanauer Straße, Rathaus and Gießener Straße. It runs between Nieder-Wöllstadt Bahnhof, Friedberg and Assenheim.
+- RMV Open Data offers a free API key, a station list download and the HAFAS API (departures endpoint): https://www.rmv.de/s/en/rmv-open-data and https://www.rmv.de/hapi/
+- Timetable PDF: https://www.rmv.de/c/fileadmin/import/timetable/VGO_FB-40_ab_2025-12-14_Bau.pdf
+- Checked 2026-12-13:
+  - **Transitous** (MOTIS, https://api.transitous.org/api/v1/) needs no key and sends `Access-Control-Allow-Origin: *`, so the viewer can fetch it directly.
+    - Stop IDs: Hanauer Straße `de-DELFI_de:06440:26052:1:1`, Rathaus `…:26053:1:1`, Gießener Straße `…:26054:1:1`.
+    - Endpoint: `stoptimes?stopId=…&n=…`.
+    - The village stops are served by **FB-70 and FB-71** as well as FB-40. Most buses are FB-71.
+    - These buses have no realtime data (`realTime: false`), so it's the timetable only.
+  - **db-vendo-client** (DB Navigator / bahn.de) returned `OPS_BLOCKED`/403 from here for all keyless profiles.
+
+### Football
+- Pitch: Sportplatz an der Römerhalle, Gartenstraße. Artificial turf, floodlit, capacity about 1,500.
+- Team: SG Ober-Wöllstadt/Beienheim II (TSG 1896 Ober-Wöllstadt + SKV Beienheim II, since 2025), Kreisliga A Friedberg.
+- Fixtures: fussball.de has no public API, so they will need scraping. hessenschau.de has cleaner pages for some leagues.
+- Overlay ideas:
+  - Floodlights turn on during home games.
+  - A split-flap "next match" sign at the pitch.
+
+## Pipeline
+- `pipeline/fetch_hvbg.sh [lod2 dgm1 dom1 dop20]` downloads the HVBG data for Gemeinde Wöllstadt into `data/raw/<product>/`. HVBG ships per-Gemeinde ZIPs, so there's no need for the district packages. The download URLs rotate, so the script resolves them through the Downloadcenter JSON API at `https://gds.hessen.de/INTERSHOP/rest/WFS/HLBG-Geodaten-Site/-/downloadcenter?path=...`.
+- `uv run pipeline/fetch_osm.py` saves an Overpass extract (`common.OSM_BBOX`) to `data/raw/osm/ow.json`.
+- `cd pipeline && uv run build.py` (0.5 m voxels, 1.6 km square, n = 3200, about 6–7 s and 1.9 GB RAM) writes `data/build/ow_0.5m.{bin.gz,json}` (3.1 MB gz) and a self-contained `web/preview_ow_0.5m.html` (about 4.9 MB: the viewer bundle with three.js, plus the data; works offline from `file://`). It needs Node/npm for the viewer bundle (see Viewer below). `--res 1` still works. `--res` must be a whole number of metres dividing 1000, or 1/k. Every physical size in the pipeline is in metres; `Grid.cells(m)` converts to whole cells.
+- `uv run preview.py --at lat,lon --zoom 6` writes the same preview with a preset camera, for screenshots.
+- **The output format** (layers, flags, meta keys, models, footprints, `geo`, `meta.version`) is specified in `docs/data-contract.md`. Update it, and `FORMAT_VERSION` in `build.py` if the change breaks old viewers, whenever the output changes.
+
+### Modules (`pipeline/`)
+- `build.py`: `main()` runs the stages in order (`load_sources`, `quantise`, `paint_ground`, `style_buildings`, `add_ridge_caps`, `place_models`, `add_vegetation`, `add_hedges`, `add_overhangs`, `place_props`, `place_labels`, then `landmarks.export` and `export`). The layers live in the `Layers` dataclass, and `LAYERS` is its field order. Also has `write_preview`.
+- `common.py`: the grid (`Grid`, `cells`), the palette, raster loading, shared geometry (`points_in_polygon`, `min_area_rect`), and the shared constants (`CENTER`, `CROP_M`, `OSM_BBOX`, `CHURCH_LATLON`, `CHURCH_FUNCTIONS`).
+- `buildings.py`: LoD2 CityGML parsing and roof rasterisation. `osm.py`: OSM ground, raised features, labels and props input.
+- `church.py`: the St. Stephanus voxel model. `uv run python church.py [--res 1]` builds only the church and prints its size.
+- `landmarks.py`: `meta.landmarks` from `data/landmarks.json`. `fetch_wiki.py` refreshes that file (see below).
+- Fetchers: `fetch_hvbg.sh`, `fetch_osm.py`, `fetch_wiki.py`. `preview.py`: camera-preset previews.
+
+### How the grid is built
+- The grid is 2.5D columns with two solid segments per cell: ground/building `[0, max(terr, top))` and an optional floating segment `[cb, ct)` (tree canopy or eave overhang). Layers are stored planar in `build.LAYERS`, and each colour is an index into one shared palette (`common.make_palette`). Details are in `docs/data-contract.md`.
+- **Terrain** comes from DGM1. **Trees** come from DOM1−DGM1 (nDSM) where it's green in DOP20 and away from buildings. Cells up to 4 m are solid bushes; taller ones are canopies, with trunks at the local nDSM maxima.
+- **Roof colour** is the sunlit half of the DOP20 pixels, classified by redness and brightness (`build.roof_color`). Plain nearest-RGB matching fails because the DOP is hazy. Solar panels are detected per cell.
+- **Walls:** colour comes from the OSM building type, the LoD2 function code and location. Facade windows, doors, the base course and half-timbering (Fachwerk, with braces at 0.5 m) are drawn in the viewer from per-cell flags.
+  - The `flags` bits and door directions are in `docs/data-contract.md`; they're duplicated by hand in `web/src/render/mesher.js`.
+  - Each residential house gets a 1 m door on the outer wall nearest a road.
+- **Roof detail:** darker `roof_*_ridge` caps along ridges. Pitched roofs also get 0.5 m eave and gable overhangs, stored as 1-voxel floating slabs in the `cb/ct/cc` layers, the same layers tree canopies use. Dormers are not done yet: the column format can't give them a wall face.
+- **Models** (`meta.models`, format in `docs/data-contract.md`): dense voxel volumes for hand-detailed landmarks. The build clears the column buildings under a model's replace mask. So far there is one, **St. Stephanus** (`pipeline/church.py`):
+  - It covers six LoD2 parts: nave/choir/apse, tower, stair block, porch, south wing and north sacristy.
+  - It's built procedurally from the footprints and heights, with the details taken from the user's photos: tower pilasters and frieze bands, four gables with clocks on N/S, a slender spire, arched windows, the apse niche, and the seven-window south wing.
+  - The church sits about 27° off the grid. Its walls are a 2:1 voxel staircase, which shows faint vertical stripes.
+- Half-timbering is a **stylised guess**: about 40% of pitched houses along the old-core streets (`OLD_CORE_STREETS`). Swap in real data (Denkmal list / DenkXweb) later.
+- **Ground** comes from OSM: roads with widths and centre lines, sidewalks inside the village, fields coloured from DOP with stripes along each field's long axis, water carved one voxel deep, pitches with markings, hedges, cemetery headstones. Unmapped ground (gardens, yards) is classified from DOP.
+- **Props** (sparse voxels) are OSM street lamps, bus stops, pitch floodlights (from `lit=yes`) and chimneys. Floodlight positions are exported in `meta.floodlights` for the match-day overlay.
+- **Labels:** street names lie flat on the roads. They use the Monocraft pixel font (OFL 1.1; a ~3 KB Latin subset in `web/fonts/` with its licence), which the Vite build inlines as a base64 `@font-face` (`web/src/styles.css`). Each font pixel is one texel and 0.5 m on the ground; a shader keeps the texel edges crisp. A label flips 180° instantly when its text would point more than 100° away from left-to-right on screen. Street labels have a day and a night texture, swapped when the lighting crosses into night.
+- **POI labels** (`web/src/labels.js` + `labels.css`) are a flat DOM overlay, not 3D. Each one is a 2px-bordered box with a category tile (`web/assets/pixel/icons/category-tiles/`) and the name. A pixel pointer sits underneath, and its tip is on the place.
+  - **Data:** each label carries `cat` and `tier` from the pipeline (`osm.py`). Tier 0 is the village name (Wappen tile), tier 2 a normal place, tier 3 minor (small shops, landmark pins).
+  - **Theme:** light by day, dark at night. They only show when zoomed in (`L` toggles them).
+  - **Layout:** recomputed on view, `"hud"`, resize, settings and night changes, never per frame. Visible `[data-hud]` rects plus 8px are no-go zones. A colliding label flips to the side; if it still collides it's hidden, tier 3 first, then by priority.
+  - Landmark labels and pins open the popover on click.
+- **Matchday:** `data/fixtures.json` was transcribed by hand from fussball.de (it's checked in; replace it with a scraper later). The build embeds it plus the home pitch geometry in the meta.
+  - A 40 m split-flap board behind the north-west goal (towards Gartenstraße, facing the default camera) shows the next home game, plus an away game if one comes first.
+  - The floodlights (glowing heads, halos and spotlights) come on from 45 min before kickoff to 2h15 after a home game. Settings → Floodlights (or `F`) cycles auto / on / off.
+  - **Clock:** one village clock (`createClock` in `web/src/core/clock.js`) drives floodlights, the board, buses, day/night lighting and the UI. It's live or custom; a custom time keeps running at 1×, 25× or 50×. Set it from the clock chip (top-left, `T`). Initial custom time: `#…&t=2027-03-14T15:30` in the hash, then `?now=…`, then `view.now` (`preview.py --now`). Times without an offset are Europe/Berlin wall time.
+- **Buses** (`web/src/features/buses/`): Transitous timetable, no realtime.
+  - Buses drive along the trip shapes (`trip` endpoint, polyline precision 7), placed by the timetable with a dwell at stops and an accelerate/brake profile.
+  - They drive 1.6 m right of the shape line and keep a 14 m queue gap.
+  - Each line has its own roof and skirt colour: FB-71 red, FB-70 blue, FB-40 green.
+  - Each stop gets a departure board (2.4 m display, enlarged up to 5× when zoomed out, drawn on top of houses, 3 m along the road from the stop) showing the next 3 departures.
+  - `meta.geo` is an affine lon/lat → cell fit, accurate to about 6 cm.
+- **Viewer UI** (`web/src/ui/`, markup in `web/index.html`, CSS in `web/src/styles.css` + design tokens in `web/src/tokens.css`) is the designer's pixel "Keycaps" HUD.
+  - **Design spec:** `web/assets/pixel/IMPLEMENTATION_PROMPT.md`, with the assets beside it. Every slab extrudes straight down only: `box-shadow: 0 Npx 0 -2px <side>, 0 Npx 0 0 #2f3447` with a 2px border, never a positive spread.
+  - **Fonts:** Pixelify Sans (all UI text) and Jersey 10 (big numbers and key legends), self-hosted OFL woff2 files in `web/fonts/`. Never load them from Google, which is a GDPR problem in Germany.
+  - **Icons:** `ui/icons.js`. Pixel art at whole-number scales only.
+  - **Mobile** (under 600px wide): a bottom row with search and Settings; the Dorfuhr, Settings, Share and Help open as bottom sheets.
+  - **HUD contract with the labels:** every HUD box has `data-hud`, and layout changes emit `"hud"`.
+  - **Sounds:** the `button-sounds` package (MIT, `hi75-*`) through `ui/sound.js` with `setPath("/sounds/")`. The files live in `web/public/sounds/`, so sounds only play over HTTP, not from `file://`. Mute is in settings.
+  - **Favicon:** the Wappen.
+  - **What's where:** clock slab with the Dorfuhr panel, matchday slab and bus slab (top-left); minimap (top-right, `M`, click/drag to move); place search (bottom-left, `/`); Share, Settings, Help and Reset buttons (bottom-right, `?` = help, `R` = reset). Settings persist in localStorage (`ow-viewer-settings`). The URL hash `#v=cx,cy,zoom,az,el` (grid cells, degrees; plus `&t=` on a custom clock) restores the view and updates as you move. Without a hash the start view fits the village's buildings and the Sportplatz.
+- **Language (DE/EN):** the `DE | EN` button at the end of the bottom-right row switches the UI live (no reload). The choice persists in localStorage (`ow-viewer-lang`); the first visit follows `navigator.language` (`de*` → German, else English). `<html lang>` follows it.
+  - **All UI strings live in `web/src/ui/i18n.js`**: one table `I18N = { de: {...}, en: {...} }`, grouped by panel (`clock.*`, `bus.*`, `help.*`, `lm.*`, Open-Meteo codes as `weather.<code>`, ...). Exports: `t(key, vars)` (`{name}` placeholders, `{one, other}` plurals by `vars.n`), `tOr(key, fallback)`, `lang()`, `setLang()` (emits `"lang"`), `i18nApply(root)`, and the Intl helpers `fmtDay` ("Mo 14. Dez" / "Mon 14 Dec") and `fmtNum`, in Europe/Berlin (`fmtHM` is in `core/clock.js`). The exception: the loading and load-error messages are in the boot script in `web/index.html`, because they must work when the module never runs.
+  - **Adding a string:** add the key to both `de` and `en`, then use `t("group.key")` in JS, or `data-i18n="group.key"` (text), `data-i18n-title`, `data-i18n-aria` (aria-label) or `data-i18n-ph` (placeholder) in `web/index.html`. Markup is filled by `i18nApply`; anything rendered from JS must re-render on the `"lang"` event. Missing in `en` falls back to German; missing in both shows the key.
+  - Not translated: proper names, line numbers, OSM names, the flap board and stop boards, and the landmark texts and facts (German Wikipedia; in English the popover's chrome is translated and a "Text in German" note is shown).
+  - **Credits** (Help → Data) are `meta.attribution` (German, from the build; `credits.terms` translates its words for English) plus the Transitous, Open-Meteo, fussball.de and Wikipedia/Wikidata/Commons lines from the table.
+- **Day/night:** sun position for 50.30 N computed from the clock. It drives the sun/moon light, sky, lamp halos, lit windows (glow class in the colour alpha byte) and night labels. The shadow camera is fitted to the on-screen ground each frame. Live weather (Open-Meteo, live clock only) dims the light for clouds and adds rain/snow particles. `N` = always day.
+
+## Viewer (`web/`)
+- **Commands** (repo root; Node 26; the repo uses **pnpm**, so run `pnpm install` once; the `npm run` forms below work too):
+  - `npm run dev`: Vite dev server on `web/index.html`. It fetches `data/build/<name>.json` and `.bin.gz` from disk (`?build=ow_1m` picks another build; default `ow_0.5m`), so run the pipeline once first. CSS hot-reloads; a JS change reloads the page.
+  - `npm run build`: bundles everything (three.js 0.170.0, CSS, fonts, pixel assets) into one file, `web/dist/index.html` (about 790 KB, gitignored; the sounds are not inlined).
+- **How the preview is produced:** `write_preview` (`pipeline/build.py`, also used by `preview.py`) takes `web/dist/index.html` and replaces its `<!--__BUILD_DATA__-->` comment with three `<script>` tags: `#meta` (JSON), `#view` (camera preset or null) and `#data` (the base64 `.bin.gz`). If the bundle is missing or older than any file in `web/index.html`, `web/src/`, `web/fonts/`, `package*.json` or `vite.config.js`, it runs `npm run build` first. It fails with "run `npm install && npm run build`" if npm or `node_modules/` is missing. The dev page has no data tags, so `core/data.js` fetches instead.
+- **Layout** (`web/src/`, ES modules with explicit imports; no globals):
+  - `main.js`: the bootstrap. Load, mesh, set up the features and UI, then the render-on-demand loop.
+  - `core/`: `grid.js` (`N`, `RES`, `U`, `vox()`, grid↔world `wx/wz/gridI/gridJ/toWorld`, `heightAt`), `data.js` (inlined or fetched build, gunzip, contract check against `meta.version`), `clock.js` (village time, `createClock`), `events.js` (the bus), `frame.js` (`invalidate`, `onFrame`, `onResize`, `every`, the `life` AbortController), `util.js`.
+  - `render/`: `mesher.js` (chunks, props, models), `material.js` (the voxel shader), `lighting.js` (sun/moon, shadow fit), `sprites.js` (pill labels, glow texture).
+  - `labels.js` (street and POI labels, declutter), `view.js` (camera, controls, home view, flights).
+  - `features/`: `weather.js`, `precip.js`, `lamps.js`, `matchday.js` + `flapboard.js`, `buses/` (`index`, `route`, `model`, `board`), `landmarks/` (`index`, `pick`, `popover`).
+  - `ui/`: `index.js` (wiring, help, language button, shortcuts), `icons.js`, `sound.js`, `clock.js`, `search.js`, `minimap.js`, `share.js`, `settings.js` (store + panel), `popovers.js`, `keys.js` (the one key map; Escape handlers by priority), `dom.js`, `i18n.js`.
+- **Communication:** modules get a small context (`meta`, `L`, `scene`, `renderer`, `nav`, `clock`, `lighting`, `settings`, ...) and talk through `core/events.js`: `"view"`, `"clock"` (`"jump"`/`"speed"`), `"settings"`, `"night"` (lighting crossed night > 0.5), `"lang"` and `"weather"`. Anything that changes the scene outside the loop calls `invalidate()`; per-frame work goes in `onFrame`.
+- **Load watchdog:** a classic inline script in `web/index.html`, right after `#loading`. It shows the loading text, turns uncaught errors and rejections during load into a message in that box, and gives up after 20 s if the module never started. The module marks `#loading` with `data-started`.
+- **Debug handle:** `?debug` exposes `window.owViewer` (`frames`, `invalidate`, `renderer`, `cam`, `controls`, `setView`/`getView`/`flyTo`, `clock`, `lighting`, `settings`, `applySettings` (not persisted), `capture`, `zoomFor`, `onFrame`, `dispose`, ...). Screenshot and test tooling should add `?debug`.
+
+### Local OSM corrections
+- `osm.EXCLUDE` lists OSM elements that are wrong locally; they're dropped on load. Currently it holds way 1285798999, a bogus "Fritz-Erler-Schule" on Rosbacher Weg 32. The real school is way 1063580995, Gartenstraße 19, next to the Römerhalle. Worth fixing upstream in OSM too.
+
+### Landmarks found in the data
+- St. Stephanus church (the 1753 Saalkirche): about 50.2988 N, 8.7507 E. Churches are found via ALKIS function codes 3040–3043.
+- Sportplatz, OSM way 26301685, artificial turf, `lit=yes`: 50.2973 N, 8.7550 E. The Römerhalle is right beside it.
+- Mills in OSM: Brunnenmühle (50.3025 N, 8.7298 E) and Hofgut Seemühle (50.2848 N, 8.7266 E). Both are on the **west/south-west** side, not the east edge as noted above. Verify which mill is meant.
+  - Both mills are about 1.6 km west of the centre, so **outside the 1.6 km crop**; neither has a Wikipedia article.
+
+### Clickable landmarks (`data/landmarks.json`, `web/src/features/landmarks/`)
+- **Data:** `uv run pipeline/fetch_wiki.py` (add `--survey` to list every candidate) refreshes `data/landmarks.json`, which is checked in so builds stay offline. Discovery: de.wikipedia geosearch (only St. Stephanus, Ober-Wöllstadt, Wöllstadt and Bodenhausen within 1.5 km), Wikidata `wikibase:around`, and the Ober-Wöllstadt rows of "Liste der Kulturdenkmäler in Wöllstadt". `SPEC` in the script picks 11 landmarks inside the crop: St. Stephanus, the village, the Rosbach/Gänsbach, Kapelle Feuerbach, Gießener Str. 2, Hanauer Str. 6, the Pietà, two Wegekreuze, the Vertriebenendenkmal and the Gänsbachbrücke. No Wikipedia articles exist for the Römerhalle, the school or the mills.
+- **Texts** are German, copied verbatim: whole sentences picked by index per article section, facts from Wikidata or a list row, or checked against the article text. A spec that no longer matches its source fails the script. Hand overrides go in an entry's `curated` object (with a `note`); they survive refreshes and win in the build. Only `kapelle_feuerbach.title` is curated (name from OSM).
+- **Licences:** Wikipedia text CC BY-SA 4.0 (the popover credits and links the article), Wikidata CC0, Commons photos under their own licence (artist, licence and file page stored per image). DenkXweb texts are not openly licensed, so they are only linked.
+- **Build:** `pipeline/landmarks.py` exports `meta.landmarks`: `{id, x, y, z, labels, fp, title, kind, summary, facts, image, article, wikidata, denkxweb, sources}`. `labels` holds indices into `meta.labels` that open the landmark. `fp` is the pick footprint (RLE format in `docs/data-contract.md`). It covers the LoD2 building at or near the point, or the church model's cells, plus one cell of open ground around it.
+- **Viewer:** a click or tap unprojects into a ray that is marched cell by cell through the column grid (2D DDA over ground/building columns, floating segments and the models' column extents, about 0.01 ms); the hit cell is looked up in the footprints. Label sprites and the pins (for landmarks without a POI label) are the only things raycast. Hover shows a pointer cursor and a translucent shell over the footprint. A click is under 5 px of movement (12 px for touch) and 700 ms; drags never open or close the popover. The popover follows its landmark: above it, else beside it, else below. Esc, its close button or a click elsewhere closes it; `I` opens the landmark nearest the screen centre, and the search opens a landmark's popover.
+
+## Licence
+- The dataset metadata on Geoportal Hessen says HVBG data is **dl-de/by-2-0**, which requires attribution. That contradicts "no attribution" above. The viewer credits HVBG and OSM (ODbL) in the HUD.
+
+## Next steps
+- RMV HAFAS key (pending) for realtime delays on the buses; a fussball.de scraper for fixtures.
+- A hosted web app: the dev page already fetches `data/build/*`; a deployable build would do the same instead of inlining (`core/data.js` handles both).
+- Ideas from the user (2026-12-13), for later:
+  - **Bus stops.** Make them unmistakable: shelter, H sign, kerb. Clicking one opens the next 5 departures and arrivals from Transitous.
+  - **Street labels, another pass:**
+    - Auto-orient them to the camera direction, so text never reads upside down or mirrored when you rotate.
+    - Use a blocky pixel font in the voxel spirit. It should be an open-licence (OFL) one such as Silkscreen, Pixelify Sans or Press Start 2P, not Minecraft's own font. Inline it as base64 so the preview stays self-contained.

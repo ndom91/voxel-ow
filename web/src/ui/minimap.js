@@ -1,0 +1,151 @@
+// Top-right minimap: the designer's pixel base map (day or night, following
+// the scene's "night" event), plus an overlay with the camera's view area,
+// the view centre and the buses. Click or drag moves the camera.
+//
+// How the PNGs map onto the grid (fitted against the build's buildings and
+// streams): the 96×96 desktop map covers the whole N×N grid; the 100×116
+// mobile map is a denser, centred crop at 124 px per grid width, its pixel
+// (0, 0) at grid fraction (13/124, 3/124) from the north-west corner.
+import { on } from "../core/events.js";
+import { onFrame } from "../core/frame.js";
+import { N } from "../core/grid.js";
+import { clamp } from "../core/util.js";
+import dayDesk from "../../assets/pixel/minimap/minimap-day-96.png";
+import nightDesk from "../../assets/pixel/minimap/minimap-night-96.png";
+import dayMob from "../../assets/pixel/minimap/minimap-mobile-day-100x116.png";
+import nightMob from "../../assets/pixel/minimap/minimap-mobile-night-100x116.png";
+import { $, hudChanged, isMobile, onMobileChange } from "./dom.js";
+
+// w×h source pixels shown at `scale` CSS px each; s = source px per grid
+// width; (ox, oy) = source px of the grid's north-west corner.
+const MAPS = {
+  desk: { w: 96, h: 96, scale: 2, s: 96, ox: 0, oy: 0, day: dayDesk, night: nightDesk },
+  mob: { w: 100, h: 116, scale: 1, s: 124, ox: -13, oy: -3, day: dayMob, night: nightMob },
+};
+const CREAM = "#f4efe3", INK = "#2f3447", YELLOW = "#f1d98a";
+
+// Sutherland–Hodgman: polygon [[i, j], ...] clipped to the square [lo, hi]².
+function clipToSquare(poly, lo, hi) {
+  const edges = [
+    [(p) => p[0] >= lo, (a, b) => (lo - a[0]) / (b[0] - a[0])],
+    [(p) => p[0] <= hi, (a, b) => (hi - a[0]) / (b[0] - a[0])],
+    [(p) => p[1] >= lo, (a, b) => (lo - a[1]) / (b[1] - a[1])],
+    [(p) => p[1] <= hi, (a, b) => (hi - a[1]) / (b[1] - a[1])],
+  ];
+  for (const [inside, cut] of edges) {
+    const out = [];
+    poly.forEach((b, k) => {
+      const a = poly[(k + poly.length - 1) % poly.length];
+      const lerp = () => { const t = cut(a, b); return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]; };
+      if (inside(b)) { if (!inside(a)) out.push(lerp()); out.push(b); }
+      else if (inside(a)) out.push(lerp());
+    });
+    poly = out;
+    if (!poly.length) break;
+  }
+  return poly;
+}
+
+export function setupMinimap({ lighting, nav, buses, settings }) {
+  const box = $("minimapBox"), img = $("minimapImg"), over = $("minimapOverlay");
+  const octx = over.getContext("2d");
+  let map = null, dpr = 1, dirty = true, lastBusDraw = 0, lastBusSig = "";
+  const showBuses = () => buses && settings.values.buses;
+
+  function pickMap() {
+    const m = MAPS[isMobile() ? "mob" : "desk"];
+    const src = lighting.isNight ? m.night : m.day;
+    if (img.getAttribute("src") !== src) img.src = src;
+    const ndpr = Math.min(2, Math.round(devicePixelRatio || 1) || 1);
+    if (m !== map || ndpr !== dpr) {
+      map = m;
+      dpr = ndpr;
+      over.width = m.w * m.scale * dpr;
+      over.height = m.h * m.scale * dpr;
+    }
+    dirty = true;
+  }
+
+  // Grid cell -> CSS px in the window, and back.
+  const toPx = (i, j) => [((i / N) * map.s + map.ox) * map.scale, ((1 - j / N) * map.s + map.oy) * map.scale];
+  const toGrid = (x, y) => [((x / map.scale - map.ox) / map.s) * N, (1 - (y / map.scale - map.oy) / map.s) * N];
+
+  function drawOverlay() {
+    dirty = false;
+    if (!map) return;
+    const W = map.w * map.scale, H = map.h * map.scale;
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    octx.clearRect(0, 0, W, H);
+    // Camera view area, snapped to the 2px grid: 2px cream line with a 2px
+    // ink outline on both sides.
+    const snap = (v) => Math.round(v / 2) * 2;
+    // Clipped to the grid first: zoomed out, the footprint reaches far past
+    // the map and would draw as stray diagonals.
+    const pts = clipToSquare(nav.footprint(), 0, N).map(([i, j]) => toPx(i, j).map(snap));
+    if (pts.length < 3) return;
+    const path = () => { octx.beginPath(); pts.forEach(([x, y], k) => (k ? octx.lineTo(x, y) : octx.moveTo(x, y))); octx.closePath(); };
+    octx.lineJoin = "miter";
+    path();
+    octx.lineWidth = 6;
+    octx.strokeStyle = INK;
+    octx.stroke();
+    octx.lineWidth = 2;
+    octx.strokeStyle = CREAM;
+    octx.stroke();
+    // View centre: 6px yellow square with an ink outline.
+    const v = nav.getView();
+    const [cx, cy] = toPx(v.cx, v.cy).map(snap);
+    octx.fillStyle = INK;
+    octx.fillRect(cx - 5, cy - 5, 10, 10);
+    octx.fillStyle = YELLOW;
+    octx.fillRect(cx - 3, cy - 3, 6, 6);
+    if (!showBuses()) return;
+    // A 4px square per bus in its line colour, ink outline.
+    for (const b of buses.positions()) {
+      const [x, y] = toPx(b.i, b.j).map(snap);
+      octx.fillStyle = INK;
+      octx.fillRect(x - 3, y - 3, 6, 6);
+      octx.fillStyle = b.color;
+      octx.fillRect(x - 2, y - 2, 4, 4);
+    }
+  }
+
+  let dragging = false;
+  function moveTo(e, ms) {
+    const r = over.getBoundingClientRect();
+    const [i, j] = toGrid(((e.clientX - r.left) / r.width) * map.w * map.scale, ((e.clientY - r.top) / r.height) * map.h * map.scale);
+    nav.flyTo({ cx: clamp(i, 0, N), cy: clamp(j, 0, N) }, ms);
+  }
+  over.addEventListener("pointerdown", (e) => { over.setPointerCapture(e.pointerId); dragging = true; moveTo(e, 350); });
+  over.addEventListener("pointermove", (e) => { if (dragging && e.buttons) moveTo(e, 0); });
+  over.addEventListener("pointerup", () => { dragging = false; });
+  over.addEventListener("pointercancel", () => { dragging = false; });
+  // Arrow keys pan while the minimap has focus.
+  over.addEventListener("keydown", (e) => {
+    const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (!k) return;
+    e.preventDefault();
+    const v = nav.getView(), s = N * (e.shiftKey ? 0.12 : 0.04);
+    nav.flyTo({ cx: clamp(v.cx + k[0] * s, 0, N), cy: clamp(v.cy + k[1] * s, 0, N) }, 250);
+  });
+
+  onMobileChange(pickMap);
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener?.("change", pickMap);
+  on("view", () => { dirty = true; });
+  on("night", pickMap);
+  on("settings", (s) => {
+    if (box.hidden === s.minimap) { box.hidden = !s.minimap; hudChanged(); }
+    if (s.minimap) pickMap();
+  });
+  onFrame((t) => {
+    if (!settings.values.minimap) return;
+    // Buses: redraw only when the buses on the map moved.
+    if (showBuses() && t - lastBusDraw > 300) {
+      lastBusDraw = t;
+      const sig = buses.positions().map((b) => `${Math.round(b.i / 8)},${Math.round(b.j / 8)}`).join("|");
+      if (sig !== lastBusSig) { lastBusSig = sig; dirty = true; }
+    }
+    if (dirty) drawOverlay();
+  });
+  pickMap();
+}

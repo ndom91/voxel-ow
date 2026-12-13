@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ober-Wöllstadt</title>
+<link rel="icon" type="image/png" sizes="36x36" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAB10lEQVR42u2YsW7CMBCG/0SZOkQdKqaKoVPFwFgxIcSUh8gTIFR1zCN0RAjlCXiIThViqiqmDCgTQ8RUMTEwsLQDdXAcx7k4xGLgpuCcfR+X33eygSszi//Rfnz6Zc/JdmM1GbgoliM6fjzcAQA8nCc0YWmc3SEz7pRNMG32tWnoBnQDqmuOdh1ZLpTvk/7ADFAZiOhXFczRheEDyYKzsfZyUQnKrgqT9AekALwfNatkIN3083OoULnmKrYMFYzYh1Rtp2gdb3dQN1eqebsDpuEMAOBGPgBg352f3o3G2r3QpoqYf2YwQTyBG/noDVvoDVtwIx9BPME0nGWyV7RO7cLYXi5SGDfyER5XOZ/wuIIb+SlUFUGTP5koTJYVAPj6/Mn4nsd9APeVhe3o7BgRgEExmDoV26FU4sxY5wX77vw/A3kIBncS+Ji0Xu3mGsSTDAwTNT/GfIx0+/fnt1xWRC2JPrVPHWXGdprM9t05Xkdjuja5wmipjicUKP7zsKzowtQGuoSJQNJtv15/G4HpCDtMKupku7Fkjk3AyE7HdlEam4Qqgimt1CYyRa5DTV42qNa2dSc2ASPd9qqrE93dxz495Q9aunc6ZXC8/qpk2rrEhZNpDRq1P8Cy5UCxVHIqAAAAAElFTkSuQmCC">
+<link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADYklEQVR42u3dsWoUQRzH8YmIhYVYiKW1LMRKxMqIlQ/hExwhWPoIlhLkniAPkSoYKxErA4e16UQISLCwsjLOyQ7O3t3e7ux8vtVx3M3ubb7855f/zN7tXF6cB6CNay4ByAFygBwgB8gBcoAcIAfIAXIA5AA5QA6QA+QAOUAOkAPkADmAP1zvb+hmd++/r1mcnfobjPYaqhwgB8iBMjJHzPGdmyvPqTWTum7Pv/9UOWBaATkgc2xgToXKAXKAHCAHyAFyuAQgB8gBcoAcIAfIAXKAHCAHyAGQA+QAOUAOkAPkADkQ3LcyYu69f9fr+F+fPFU5YFoByIGKMkff2aLrcaeRRVQOkAPkgMyRmzNy5v51ckPqvfHz5eYPlQPkADlQb+YYW18hddz4PMvNHyoHyAFyoK7MUeL6RXxu5eYPlQPkADkw/czRR85I/kZJ8yj0+X3t5eYPlQPkADlgP8cqOeNw/rb1Nbc+v2h9/seDo/YxZ/uV/F6MygFygByYZubI2ROa0xtI5YxXX95cPZ7/+nT1+PGzu63jfDj5m0VmNx62jpmTPzb1uVQOmFZADsgcw2eUJlofiTNB3MOYr3GsOKOEaMzD+VFr/lgsPqocMK2AHEBhmSPn3pCQWCtJ9zC+dTqHnF5ICLc3cv4qB0wrIAdkjjKySNcMkcofqZxRz/eTqhwgB8iB8jLHOv/TZ703WluJ934u9yFWzxOpXLK8z3R/kM+rcsC0AnJA5hiGpb2iGTkjJ3+k+iLxsVQOmFYAcqCuzPH6/svQtt8zdOxh5GSR+FgHUZ9D5YBpBeQA/mHn8uK8p6Gb3b3BP17qHpZ1iNdTDmbD54zF2anKAdMKyIGqM8eY80dIrMWEVL8kYto5Q+UAOUAOyByQOWBaATkQ7OfoMl9O4vuytk+zlXtVVA6QA+RAKLrPkep5yB/5OWM7vQ2VA+QAOTCdzCF/jDlnqBwgB8iBMPl7Zbe/dgCVA+QAORAq6XPYZxoG2h+qcoAcIAfqzRw154/x5AyVA+QAOVBX5sjJH6Xs/0itGY0zZ6gcIAfIgXozxzq9kL5zSc4elPFnC5UD5AA5IHOMfY2m3DyhcoAcIAdkDqgcIAfIAXKAHAA5QA6QA+QAOUAOkAPkADlADpADIAfIAXKAHCAHRsdvrm36vQbI4BAAAAAASUVORK5CYII=">
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<div id="loading" role="status"></div>
+<script>
+// Boot: the loading message and a load watchdog. A classic script, so it
+// runs even when the viewer module never does: a failure while loading
+// replaces the message with an error instead of hanging. Once the viewer is
+// up (#loading removed), errors only go to the console. The module marks
+// #loading with data-started when it begins; a failure after that is one of
+// building the village. These strings live here, not in src/ui/i18n.js,
+// because they must work without the module; the language choice is the
+// same (saved choice, else the browser language).
+(function () {
+  var S = {
+    de: {
+      loading: "Das Dorf wird geladen…",
+      noViewer: "Der Viewer konnte nicht geladen werden.",
+      error: "Beim Laden des Dorfs ist etwas schiefgegangen.",
+      build: "Das Dorf konnte nicht aufgebaut werden.",
+      timeout: "Der Viewer ist nach 20 s nicht gestartet.",
+    },
+    en: {
+      loading: "Loading the village…",
+      noViewer: "Couldn't load the viewer.",
+      error: "Something went wrong while loading the village.",
+      build: "Couldn't build the village.",
+      timeout: "The viewer didn't start within 20 s.",
+    },
+  };
+  var lang = null;
+  try { lang = localStorage.getItem("ow-viewer-lang"); } catch (e) { /* private mode */ }
+  if (!S[lang]) lang = /^de\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || "") ? "de" : "en";
+  var T = S[lang];
+  document.getElementById("loading").textContent = T.loading;
+  var started = function () { var el = document.getElementById("loading"); return el && "started" in el.dataset; };
+  function fail(what, err) {
+    var el = document.getElementById("loading");
+    if (!el || el.classList.contains("failed")) return;
+    el.classList.add("failed");
+    el.textContent = what;
+    if (err) {
+      var d = document.createElement("span");
+      d.className = "err";
+      d.textContent = String((err && (err.stack || err.message)) || err).split("\n").slice(0, 3).join("\n");
+      el.append(d);
+    }
+  }
+  addEventListener("error", function (e) {
+    var t = e.target;
+    if (t && t.tagName === "SCRIPT") fail(T.noViewer, t.src);
+    else if (e instanceof ErrorEvent) fail(T.error, e.error || e.message);
+  }, true);
+  addEventListener("unhandledrejection", function (e) {
+    fail(started() ? T.build : T.error, e.reason);
+  });
+  setTimeout(function () {
+    if (!started()) fail(T.noViewer, T.timeout);
+  }, 20000);
+})();
+</script>
+<div id="ui" hidden>
+  <div id="scrim" hidden></div>
+
+  <div class="corner tl">
+    <button type="button" id="clockChip" class="slab clock-slab" aria-expanded="false" aria-controls="clockPanel" data-i18n-title="clock.title" data-hud>
+      <img class="wappen" data-wappen alt="" width="32" height="36">
+      <span class="clock-main">
+        <span class="clock-top"><span id="clockTime" class="num">--:--</span><span id="clockBadge" class="badge"></span></span>
+        <span class="clock-sub"><span id="clockDate"></span><span id="clockDateLong"></span><span id="weatherTemp"></span><span id="weatherText"></span></span>
+      </span>
+      <span class="mini-key chev" aria-hidden="true"><span data-icon="ui/chevron-down"></span></span>
+    </button>
+    <section id="clockPanel" class="slab panel dorfuhr sheet" role="dialog" aria-labelledby="dorfuhrTitle" data-hud hidden>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <header class="panel-head">
+        <h2 id="dorfuhrTitle" data-i18n="clock.heading"></h2>
+        <span class="hint desk-only" data-i18n="clock.escHint"></span>
+        <button type="button" class="key key-sm sq44 close mob-only" data-close data-i18n-aria="ui.close" data-i18n-title="ui.closeTitle"><span data-icon="ui/close"></span></button>
+      </header>
+      <div class="radio-row" role="radiogroup" data-i18n-aria="clock.modeGroup">
+        <button type="button" role="radio" class="key key-sm" data-mode="live" data-i18n="clock.live"></button>
+        <button type="button" role="radio" class="key key-sm" data-mode="custom" data-i18n="clock.custom"></button>
+      </div>
+      <label class="sec-label" for="clockInput" data-i18n="clock.field"></label>
+      <div class="sunken dt-field">
+        <input id="clockInput" class="num" type="datetime-local" step="60">
+        <span class="cal" data-icon="ui/calendar"></span>
+      </div>
+      <div class="step-row" role="group" data-i18n-aria="clock.stepGroup">
+        <button type="button" class="key key-sm" data-step="-86400000" data-i18n-title="clock.dayBackTitle" data-i18n="clock.dayBack"></button>
+        <button type="button" class="key key-sm" data-step="-3600000" data-i18n-title="clock.hourBackTitle" data-i18n="clock.hourBack"></button>
+        <button type="button" class="key key-sm" data-step="3600000" data-i18n-title="clock.hourFwdTitle" data-i18n="clock.hourFwd"></button>
+        <button type="button" class="key key-sm" data-step="86400000" data-i18n-title="clock.dayFwdTitle" data-i18n="clock.dayFwd"></button>
+      </div>
+      <div class="sec-label" id="speedLabel" data-i18n="clock.speed"></div>
+      <div class="radio-row" role="radiogroup" aria-labelledby="speedLabel">
+        <button type="button" role="radio" class="key key-sm num" data-speed="1">1×</button>
+        <button type="button" role="radio" class="key key-sm num" data-speed="25">25×</button>
+        <button type="button" role="radio" class="key key-sm num" data-speed="50">50×</button>
+      </div>
+      <div class="sec-label" data-i18n="clock.jump"></div>
+      <div class="jump-col">
+        <button type="button" class="key key-sm jump" id="jumpGame"><span data-icon="dorfuhr/home-game"></span><span class="txt" data-i18n="clock.jumpGame"></span><span class="chev-r" data-icon="ui/chevron-right"></span></button>
+        <button type="button" class="key key-sm jump" id="jumpRush"><span data-icon="dorfuhr/rush-hour"></span><span class="txt" data-i18n="clock.jumpRush"></span><span class="chev-r" data-icon="ui/chevron-right"></span></button>
+        <button type="button" class="key key-sm jump" id="jumpNight"><span data-icon="dorfuhr/tonight"></span><span class="txt" data-i18n="clock.jumpNight"></span><span class="chev-r" data-icon="ui/chevron-right"></span></button>
+      </div>
+    </section>
+    <div id="busChip" class="slab bus-slab" role="status" data-hud hidden>
+      <span data-icon="ui/bus-hud"></span>
+      <span class="bus-text"><span class="bus-label"><span class="long" data-i18n="bus.label"></span><span class="short" data-i18n="bus.labelShort"></span></span><span class="bus-route"></span></span>
+      <span class="bus-time num"></span>
+    </div>
+    <button type="button" id="matchChip" class="slab match-slab" data-hud hidden></button>
+  </div>
+
+  <div class="corner tr">
+    <div id="minimapBox" class="slab mm-frame" data-hud>
+      <div class="mm-window">
+        <img id="minimapImg" alt="" draggable="false">
+        <canvas id="minimapOverlay" tabindex="0" role="img" data-i18n-aria="minimap.aria"></canvas>
+        <span class="mini-key mm-north num" aria-hidden="true">N</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="corner bl">
+    <div id="searchPanel" class="slab search-panel" data-hud hidden>
+      <div id="searchResults" role="listbox" data-i18n-aria="search.list"></div>
+    </div>
+    <div class="search-row">
+      <div id="searchBox" class="slab search-slab" data-hud>
+        <label for="search" data-i18n-title="search.title"><span data-icon="ui/search"></span></label>
+        <input id="search" type="search" data-i18n-ph="search.placeholder" autocomplete="off" spellcheck="false" enterkeyhint="search"
+          role="combobox" data-i18n-aria="search.aria" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list" aria-keyshortcuts="/">
+        <kbd class="mini-key num" aria-hidden="true">/</kbd>
+      </div>
+      <button type="button" id="searchClose" class="key sq44 close" data-i18n-aria="search.close" data-i18n-title="search.close" data-hud><span data-icon="ui/close"></span></button>
+    </div>
+  </div>
+
+  <div class="corner br">
+    <div class="stack">
+      <section id="sharePanel" class="slab panel sheet" role="dialog" aria-labelledby="shareTitle" data-hud hidden>
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <header class="panel-head"><h2 id="shareTitle" data-i18n="share.heading"></h2><button type="button" class="key key-sm sq44 close" data-close data-i18n-aria="ui.close" data-i18n-title="ui.closeTitle"><span data-icon="ui/close"></span></button></header>
+        <p class="sub" data-i18n="share.desc"></p>
+        <input id="shareUrl" class="sunken share-url" readonly data-i18n-aria="share.url">
+        <div class="pair-row">
+          <button type="button" class="key key-sm" id="copyLink" data-i18n="share.copy"></button>
+          <button type="button" class="key key-sm" id="saveImage" data-i18n="share.save"></button>
+        </div>
+      </section>
+      <section id="settingsPanel" class="panel tray sheet" role="dialog" aria-labelledby="settingsTitle" data-hud hidden>
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <header class="panel-head">
+          <h2 id="settingsTitle" data-i18n="settings.button"></h2>
+          <span class="hint desk-only" data-i18n="settings.hint"></span>
+          <button type="button" class="key key-sm sq44 snd-key desk-only" data-sound-toggle data-i18n-aria="settings.sound" data-i18n-title="settings.sound"><span class="snd"></span></button>
+          <button type="button" class="key key-sm sq44 close mob-only" data-close data-i18n-aria="ui.close" data-i18n-title="ui.closeTitle"><span data-icon="ui/close"></span></button>
+        </header>
+        <div id="setKeys" class="keypad"></div>
+        <div class="mob-only sheet-extra">
+          <div class="sec-label" data-i18n="settings.view"></div>
+          <div class="view-row">
+            <button type="button" class="key key-sm vkey" id="mShare"><span data-icon="ui/share"></span><span data-i18n="share.button"></span></button>
+            <button type="button" class="key key-sm vkey" id="mReset"><span data-icon="ui/reset"></span><span data-i18n="reset.short"></span></button>
+            <button type="button" class="key key-sm vkey" id="mHelp"><span data-icon="ui/help"></span><span data-i18n="help.button"></span></button>
+            <button type="button" class="key key-sm vkey snd-key" data-sound-toggle data-i18n-aria="settings.sound" data-i18n-title="settings.sound"><span class="snd"></span></button>
+          </div>
+          <div class="lang-row">
+            <div class="sec-label" id="langLabel" data-i18n="settings.language"></div>
+            <div class="seg-key" role="radiogroup" aria-labelledby="langLabel" data-lang-group>
+              <button type="button" role="radio" class="num" data-lang="de" data-i18n-aria="lang.de">DE</button><button type="button" role="radio" class="num" data-lang="en" data-i18n-aria="lang.en">EN</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="helpPanel" class="slab panel sheet" role="dialog" aria-labelledby="helpTitle" data-hud hidden>
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <header class="panel-head"><h2 id="helpTitle">Ober-Wöllstadt</h2><button type="button" class="key key-sm sq44 close" data-close data-i18n-aria="ui.close" data-i18n-title="ui.closeTitle"><span data-icon="ui/close"></span></button></header>
+        <p data-i18n="help.intro"></p>
+        <h3 class="sec-label" data-i18n="help.controls"></h3>
+        <dl class="keys">
+          <dt data-i18n="help.drag"></dt><dd data-i18n="help.dragDo"></dd>
+          <dt data-i18n="help.rdrag"></dt><dd data-i18n="help.rdragDo"></dd>
+          <dt data-i18n="help.scroll"></dt><dd data-i18n="help.scrollDo"></dd>
+          <dt data-i18n="help.click"></dt><dd id="helpClick"></dd>
+          <dt><kbd class="mini-key num">/</kbd></dt><dd data-i18n="help.keySearch"></dd>
+          <dt><kbd class="mini-key num">L</kbd></dt><dd data-i18n="help.keyLabels"></dd>
+          <dt><kbd class="mini-key num">F</kbd></dt><dd data-i18n="help.keyFlood"></dd>
+          <dt><kbd class="mini-key num">M</kbd></dt><dd data-i18n="help.keyMinimap"></dd>
+          <dt><kbd class="mini-key num">N</kbd></dt><dd data-i18n="help.keyNight"></dd>
+          <dt><kbd class="mini-key num">T</kbd></dt><dd data-i18n="help.keyClock"></dd>
+          <dt><kbd class="mini-key num">I</kbd></dt><dd data-i18n="help.keyInfo"></dd>
+          <dt><kbd class="mini-key num">R</kbd></dt><dd data-i18n="help.keyReset"></dd>
+          <dt><kbd class="mini-key num">?</kbd></dt><dd data-i18n="help.keyHelp"></dd>
+          <dt><kbd class="mini-key num">Esc</kbd></dt><dd data-i18n="help.keyEsc"></dd>
+        </dl>
+        <h3 class="sec-label" data-i18n="help.data"></h3>
+        <ul id="credits" class="credits"></ul>
+        <h3 class="sec-label" data-i18n="help.build"></h3>
+        <p id="buildStats" class="stats"></p>
+      </section>
+      <div id="toast" class="slab toast" role="status" hidden></div>
+    </div>
+    <div class="btn-row" id="toolbar" data-hud>
+      <button type="button" class="key tkey desk-only" id="btnShare" aria-expanded="false" aria-controls="sharePanel" data-i18n-aria="share.button" data-i18n-title="share.button"><span data-icon="ui/share"></span></button>
+      <button type="button" class="key tkey" id="btnSettings" aria-expanded="false" aria-controls="settingsPanel" data-i18n-aria="settings.button" data-i18n-title="settings.button"><span data-icon="ui/settings"></span></button>
+      <button type="button" class="key tkey desk-only" id="btnHelp" aria-expanded="false" aria-controls="helpPanel" aria-keyshortcuts="?" data-i18n-aria="help.button" data-i18n-title="help.title"><span data-icon="ui/help"></span></button>
+      <button type="button" class="key tkey desk-only" id="btnReset" aria-keyshortcuts="R" data-i18n-aria="reset.aria" data-i18n-title="reset.title"><span data-icon="ui/reset"></span></button>
+      <div class="seg-key desk-only" role="radiogroup" data-i18n-aria="lang.group" data-lang-group>
+        <button type="button" role="radio" class="num" data-lang="de" data-i18n-aria="lang.de">DE</button><button type="button" role="radio" class="num" data-lang="en" data-i18n-aria="lang.en">EN</button>
+      </div>
+    </div>
+  </div>
+</div>
+<!--__BUILD_DATA__-->
+</body>
+</html>
