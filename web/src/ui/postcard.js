@@ -4,16 +4,17 @@
 // Card: 1500×1000 (or 1080×1350 portrait, offered on mobile), cream with
 // stepped corners; the 3D view cover-cropped around the screen centre inside
 // a 40 px border with a 2 px ink rule; a perforated stamp (the Wappen at 3×)
-// top right under a postmark with the village-clock date; the greeting on a
-// cream slab bottom left; the data credits on the bottom border. The view is
-// rendered for one frame at 2× the pixel ratio (main.js captureHi), so the
-// photo stays sharp. Decorations use 3 px pixels, the Wappen's 3× scale.
-import { fmtHM, fmtVillageTime, TZ, villageDay } from "../core/clock.js";
+// top right under a postmark with the village-clock date; the greeting and
+// the site's address on a cream slab bottom left; the data credits on the
+// bottom border. The view is rendered for one frame at 2× the pixel ratio
+// (main.js captureHi), so the photo stays sharp. Decorations use 3 px pixels,
+// the Wappen's 3× scale.
+import { fmtHM, fmtVillageTime, villageDay } from "../core/clock.js";
 import { on } from "../core/events.js";
 import { onResize } from "../core/frame.js";
 import { $, downloadBlob, hudChanged, isMobile, onMobileChange, radioKeys, setRadios } from "./dom.js";
-import { WEATHER_GRIDS, wappenUrl, weatherGlyph } from "./icons.js";
-import { fmtNum, lang, t } from "./i18n.js";
+import { wappenUrl } from "./icons.js";
+import { lang, t } from "./i18n.js";
 import { onEscape } from "./keys.js";
 import { wire } from "./sound.js";
 
@@ -78,11 +79,6 @@ function fitFont(g, text, family, weight, sizes, maxW) {
     if (g.measureText(text).width <= maxW) return s;
   }
   return sizes[sizes.length - 1];
-}
-
-function glyph(g, name, x, y, u, color) {
-  const rows = WEATHER_GRIDS[name];
-  cells(g, x, y, rows[0].length, rows.length, (c, r) => rows[r]?.[c] === "#", color, u);
 }
 
 // Stamp: a cream key with a perforated edge (2-pixel notches, 1 deep),
@@ -251,33 +247,27 @@ function compose(src, shape, info) {
   g.drawImage(pm, Math.round(sx - 56 - pm.width / 2), Math.round(sy + st.h * 0.62 - pm.height / 2));
   g.globalAlpha = 1;
 
-  // Caption slab bottom left: greeting, then weekday, time and weather.
+  // Caption slab bottom left: greeting, then the site's address. It sits on
+  // the photo's bottom rule, which stays visible under it.
   g.textAlign = "left";
   g.textBaseline = "alphabetic";
   const big = fitFont(g, info.greeting, UI, 600, [44, 40, 36, 32], ph.w - 260);
   const greetW = g.measureText(info.greeting).width;
   g.font = `500 20px ${UI}`;
-  const lineW = g.measureText(info.line).width;
-  const wx = info.weather ? 12 + 18 + 8 + g.measureText(info.weather.temp).width : 0;
-  const slabW = Math.ceil(Math.max(greetW, lineW + wx)) + 44, slabH = 16 + big + 12 + 22 + 18;
+  const siteW = g.measureText(info.site).width;
+  const slabW = Math.ceil(Math.max(greetW, siteW)) + 44, slabH = 16 + big + 12 + 22 + 18;
   const slab = { x: ph.x, y: ph.y + ph.h - slabH, w: slabW, h: slabH };
   g.fillStyle = INK;
   g.fillRect(slab.x, slab.y - 2, slab.w + 2, slab.h + 2);
   g.fillStyle = CREAM;
-  g.fillRect(slab.x, slab.y, slab.w, slab.h + 2);
+  g.fillRect(slab.x, slab.y, slab.w, slab.h);
   g.fillStyle = INK;
   g.font = `600 ${big}px ${UI}`;
   const base1 = slab.y + 16 + Math.round(big * 0.8);
   g.fillText(info.greeting, slab.x + 22, base1);
   g.font = `500 20px ${UI}`;
   g.fillStyle = MUTED;
-  const base2 = base1 + 12 + 22;
-  g.fillText(info.line, slab.x + 22, base2);
-  if (info.weather) {
-    const ix = Math.round(slab.x + 22 + lineW + 12);
-    glyph(g, info.weather.glyph, ix, base2 - 16, 2, MUTED);
-    g.fillText(info.weather.temp, ix + 18 + 8, base2);
-  }
+  g.fillText(info.site, slab.x + 22, base1 + 12 + 22);
 
   // Credits on the bottom border (OSM's ODbL and HVBG's dl-de/by-2-0).
   g.font = `500 14px ${UI}`;
@@ -290,7 +280,7 @@ function compose(src, shape, info) {
 // ---- the modal
 
 export function setupPostcard(ctx, share, closeShare) {
-  const { clock, weather, lighting, captureHi } = ctx;
+  const { clock, captureHi } = ctx;
   const modal = $("postcardModal");
   const box = modal.querySelector(".pc-box");
   const stage = $("pcStage");
@@ -310,18 +300,14 @@ export function setupPostcard(ctx, share, closeShare) {
 
   function info() {
     const ms = clock.ms();
-    const loc = lang() === "de" ? "de-DE" : "en-GB";
-    const weekday = new Intl.DateTimeFormat(loc, { weekday: "long", timeZone: TZ }).format(ms);
     const [y, m, d] = villageDay(ms).split("-");
-    const w = weather.active;
     return {
       ms,
       greeting: t("postcard.greeting"),
-      line: `${weekday}, ${fmtHM(ms)}`,
+      site: new URL(share.publicUrl()).origin,
       time: fmtHM(ms),
       postDate: `${d}.${m}.${y}`,
-      weather: w ? { glyph: weatherGlyph(w.code, lighting.night > 0.5), temp: Number.isFinite(w.temp) ? t("weather.temp", { temp: fmtNum(Math.round(w.temp)) }) : "" } : null,
-      credits: `${t("postcard.attribution")} · ${new URL(share.publicUrl()).host}`,
+      credits: t("postcard.attribution"),
       village: villageLabel(),
     };
   }

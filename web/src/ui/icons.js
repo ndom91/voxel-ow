@@ -23,33 +23,6 @@ Object.assign(BY_NAME, {
   "x/sound-off": svg8(8, 8, '<path d="M0 3h2v-1h1v-1h1v6h-1v-1h-1v-1h-2z"/><rect x="5" y="2" width="1" height="1"/><rect x="7" y="2" width="1" height="1"/><rect x="6" y="3" width="1" height="2"/><rect x="5" y="5" width="1" height="1"/><rect x="7" y="5" width="1" height="1"/>'),
 });
 
-// Weather glyphs on a 9×9 grid (the pack has none), "#" = ink. Drawn at 2×
-// like the other icons: as SVG through icon("x/weather-sun"), and on the
-// postcard canvas through weatherGlyph(code, night).
-const WEATHER = {
-  sun: "....#....|.#.....#.|...###...|..#####..|#.#####.#|..#####..|...###...|.#.....#.|....#....",
-  moon: "..###....|.##......|##.......|##.......|##.......|##.......|###....#.|.#######.|..#####..",
-  cloud: ".........|.........|...###...|..#...#..|.##...###|#.......#|#.......#|.#######.|.........",
-  rain: "...###...|..#...#..|.##...##.|#.......#|.#######.|.........|.#..#..#.|#..#..#..|.........",
-  snow: "...###...|..#...#..|.##...##.|#.......#|.#######.|.........|#.#.#.#.#|.........|.#.#.#.#.",
-  fog: ".........|#######..|.........|..#######|.........|#######..|.........|..#######|.........",
-  storm: "...###...|..#...#..|.##...##.|#.......#|.###.###.|....#....|...##....|....#....|...#.....",
-};
-export const WEATHER_GRIDS = Object.fromEntries(Object.entries(WEATHER).map(([k, s]) => [k, s.split("|")]));
-for (const [k, rows] of Object.entries(WEATHER_GRIDS)) {
-  const body = rows.flatMap((r, y) => [...r].map((c, x) => (c === "#" ? `<rect x="${x}" y="${y}" width="1" height="1"/>` : ""))).join("");
-  BY_NAME[`x/weather-${k}`] = svg8(9, 9, body);
-}
-/** Weather glyph name for an Open-Meteo (WMO) code: "sun", "rain", ... */
-export function weatherGlyph(code, night = false) {
-  if (code >= 95) return "storm";
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
-  if (code >= 51) return "rain";
-  if (code === 45 || code === 48) return "fog";
-  if (code >= 2) return "cloud";
-  return night ? "moon" : "sun";
-}
-
 /** SVG markup for "ui/search", "settings/labels", "category-tiles/church-28", "x/arrow"... */
 export function icon(name) {
   const s = BY_NAME[name];
