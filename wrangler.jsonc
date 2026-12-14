@@ -1,12 +1,15 @@
-// Cloudflare Worker that only serves static files: the viewer bundle plus the
-// build data, staged by `pnpm cf:build` (scripts/cf-build.mjs, which also
-// writes _headers). No Worker code runs, so every request is a free
-// static-asset request. Only the custom domain serves it.
+// Cloudflare Worker for the site: static files (the viewer bundle plus the
+// build data, staged by `pnpm cf:build`, scripts/cf-build.mjs, which also
+// writes _headers) and one small proxy, worker/index.js, for the planes
+// overhead (/api/air/*). Only /api/* runs Worker code (run_worker_first);
+// every other request stays a free static-asset request. Only the custom
+// domain serves it.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "voxel-ow",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-03",
-  "assets": { "directory": "./web/dist" },
+  "assets": { "directory": "./web/dist", "run_worker_first": ["/api/*"] },
   "routes": [{ "pattern": "voxel-woellstadt.de", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false

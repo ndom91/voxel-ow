@@ -8,6 +8,7 @@ import { on } from "./core/events.js";
 import { frameCount, invalidate, life, onFrame, renderRequested, rendered, runFrameHooks, signal } from "./core/frame.js";
 import { N, heightAt, heightRange, initGrid } from "./core/grid.js";
 import { createLabels, labelFontReady } from "./labels.js";
+import { setupAir } from "./features/air/index.js";
 import { setupBuses } from "./features/buses/index.js";
 import { setupTraffic } from "./features/traffic/index.js";
 import { setupProps } from "./features/props/index.js";
@@ -151,6 +152,8 @@ async function main() {
   };
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
   ctx.snow = optional("snow", () => setupSnow(ctx)); // reads the ground layer, before it goes below
+  // Planes first: their click handler must see a click before the buses' and landmarks' (core/clicks.js).
+  ctx.air = optional("air", () => setupAir(ctx)); // planes overhead (live, via the Worker's /api/air)
   ctx.buses = optional("buses", () => setupBuses(ctx));
   ctx.traffic = optional("traffic", () => setupTraffic(ctx)); // cars and pedestrians (meta.ways)
   ctx.props = optional("props", () => setupProps(ctx)); // parked cars, benches, post boxes (close zoom)
@@ -186,7 +189,7 @@ async function main() {
   if (new URLSearchParams(location.search).has("debug")) {
     window.owViewer = {
       meta, N, L, clock, renderer, scene, cam: nav.cam, controls: nav.controls, lighting, weather,
-      matchday: ctx.matchday, snow: ctx.snow, buses: ctx.buses, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
+      matchday: ctx.matchday, snow: ctx.snow, buses: ctx.buses, air: ctx.air, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
       get stats() { return statsLine; },
       homeView: nav.homeView, getView: nav.getView, setView: nav.setView, flyTo: nav.flyTo, footprint: nav.footprint, zoomFor: nav.zoomFor, heightAt,
       get settings() { return settings.values; },

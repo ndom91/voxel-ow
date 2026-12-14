@@ -1,6 +1,6 @@
 // Viewer settings, persisted in localStorage. Every change emits "settings"
 // with all values; the scene, features and UI each apply what they own.
-// The settings keypad (2×3 keys: tray on desktop, sheet on mobile) is
+// The settings keypad (2×4 keys: tray on desktop, sheet on mobile) is
 // built here from KEYS.
 import { emit, on } from "../core/events.js";
 import { $, el } from "./dom.js";
@@ -9,7 +9,7 @@ import { t } from "./i18n.js";
 import { tap, wire } from "./sound.js";
 
 const STORE = "ow-viewer-settings";
-const DEFAULTS = { labels: true, floodlights: "auto", buses: true, minimap: true, daynight: true, weather: true, sound: true };
+const DEFAULTS = { labels: true, floodlights: "auto", buses: true, minimap: true, daynight: true, weather: true, planes: true, sound: true };
 export const FLOOD_MODES = ["auto", "on", "off"];
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
@@ -41,6 +41,7 @@ const KEYS = [
   { id: "minimap", key: "M", icon: "settings/minimap", name: "settings.minimap" },
   { id: "daynight", key: "N", icon: "settings/day-night", name: "settings.daynight" },
   { id: "weather", icon: "settings/live-weather", name: "settings.weather" },
+  { id: "planes", key: "P", icon: "x/plane", name: "settings.planes" },
 ];
 export const soundFor = (id) => (id === "floodlights" ? "hi75-knob" : "hi75-medium");
 

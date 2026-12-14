@@ -6,6 +6,7 @@
 // looking the hit cell up in the landmarks' footprint masks. Hover picks at
 // most once per frame, and only after the pointer or the camera moved.
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
+import { clickClaimed } from "../../core/clicks.js";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame, signal } from "../../core/frame.js";
 import { N, gridI, gridJ, inGrid, toWorld, vox } from "../../core/grid.js";
@@ -240,7 +241,7 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
     down.delete(e.pointerId);
     const wasMulti = multi;
     if (!down.size) multi = false;
-    if (!p || e.type === "pointercancel" || p.moved || wasMulti || performance.now() - p.t > 700) return;
+    if (!p || e.type === "pointercancel" || p.moved || wasMulti || performance.now() - p.t > 700 || clickClaimed(e)) return;
     // Elsewhere: close, unless the press itself opened one (a search result).
     if (!p.onMap) { if (pop.open && pop.open === p.open && !pop.contains(e.target)) pop.hide(false); return; }
     if (p.button > 0) return; // right/middle click: pan, leave things as they are

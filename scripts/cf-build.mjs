@@ -6,6 +6,7 @@
 // - _headers: security headers, a CSP that allows exactly the inline scripts
 //   of this build (sha256), and the cache rules.
 // Any new external host the viewer talks to must be added to CSP below.
+// The plane APIs go through our own Worker (/api/air/*, 'self').
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -43,7 +44,8 @@ const CSP = [
   `script-src 'self' ${hashes.join(" ")} https://stats.ndo.dev`,
   "worker-src blob:", // mesh workers (?worker&inline)
   "connect-src 'self' https://api.transitous.org https://api.open-meteo.com https://stats.ndo.dev",
-  "img-src 'self' data: blob: https://thumb.wikimedia.org https://upload.wikimedia.org", // landmark photos
+  // Landmark photos (Commons) and plane photos (airport-data.com, hotlinked).
+  "img-src 'self' data: blob: https://thumb.wikimedia.org https://upload.wikimedia.org https://image.airport-data.com https://airport-data.com",
   "font-src 'self' data:",
   "style-src 'self' 'unsafe-inline'",
   "media-src 'self' blob: data:",

@@ -34,7 +34,7 @@ function renderHelp(meta, stats) {
   const terms = t("credits.terms");
   const items = String(meta.attribution || "").split(" · ").filter(Boolean)
     .map((a) => Object.entries(terms).reduce((s, [de, tr]) => s.split(de).join(tr), a))
-    .concat(["transit", "weather", "fixtures", "wiki", "sounds", "fonts"].map((k) => t(`credits.${k}`)));
+    .concat(["transit", "weather", "air", "fixtures", "wiki", "sounds", "fonts"].map((k) => t(`credits.${k}`)));
   $("credits").replaceChildren(...items.map((s) => Object.assign(document.createElement("li"), { textContent: s })));
   $("buildStats").textContent = t("help.stats", {
     ...stats, res: fmtNum(stats.res, stats.res < 1 ? 1 : 0), buildings: fmtNum(stats.buildings), quads: fmtNum(stats.quads),
@@ -97,7 +97,7 @@ export function setupUI(ctx) {
   onResize(hudChanged);
   onMobileChange(() => { pops.closeAll(); document.body.classList.remove("search-active"); hudChanged(); });
 
-  // Keys (not while typing). L/F/M/N press their settings key.
+  // Keys (not while typing). L/F/M/N/P press their settings key.
   onEscape(() => {
     if (!pops.anyOpen()) return false;
     pops.closeAll();
@@ -111,6 +111,10 @@ export function setupUI(ctx) {
     if (!pops.isOpen(settingsPop)) toast(t("settings.floodToast", { mode: t(`settings.flood${m[0].toUpperCase()}${m.slice(1)}`) }));
   });
   bindKey("m", () => keypad.press("minimap"));
+  bindKey("p", () => {
+    keypad.press("planes");
+    if (!pops.isOpen(settingsPop)) toast(t(settings.values.planes ? "settings.planesOn" : "settings.planesOff"));
+  });
   bindKey("n", () => { keypad.press("daynight"); if (!pops.isOpen(settingsPop)) toast(t(settings.values.daynight ? "settings.daynightToast" : "settings.alwaysDay")); });
   bindKey("t", () => pops.toggle(clockPop));
   bindKey("r", reset);
