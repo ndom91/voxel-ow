@@ -1,6 +1,6 @@
 // Advent (the winter board's item 5): a few lit houses and the village tree
 // by the fountain beside St. Stephanus, only from the 1st Advent Sunday to
-// 6 January (core/season.js). Small-town Germany: about one house in five
+// 6 January (core/season.js). Small-town Germany: a bit under one house in three
 // shows something, most of it small.
 //
 // - Houses (door runs in the flags layer, props/place.js doorRuns), each
@@ -43,9 +43,9 @@ import { DI, DJ, doorRuns, hash } from "./props/place.js";
 import { trafficMaterial } from "./traffic/index.js";
 
 // ---- shares, colours, times
-// Of all houses: eave 8%, window 10%; garden: half the rest that have a
-// bush by the door (about one in eight; no spruce stands that close), so about 4%.
-const SHARE = { eave: 0.08, window: 0.1, garden: 0.5 };
+// Of all houses: eave 12%, window 13%; garden: 60% of the rest that have a
+// bush by the door (about one in eight; no spruce stands that close), so about 5%.
+const SHARE = { eave: 0.12, window: 0.13, garden: 0.6 };
 const EAVE_WARM = 0.75; // eave houses in warm white; the rest multicolour
 const STAR_SHARE = 0.5; // window houses with a Herrnhut star; the rest a candle arch
 const WARM = [255, 210, 140];
