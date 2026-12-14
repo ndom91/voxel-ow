@@ -447,9 +447,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     if (!labelCache.has(lk)) labelCache.set(lk, busLabel(tr.line, tr.dest));
     const label = labelCache.get(lk).clone(); // shares material and texture
     group.add(pivot, label);
-    const b = { pivot, glow, label, appear: 0, heading: null, y: 0, pitch: 0, i: 0, j: 0, line: tr.line, dest: tr.dest, marker: null };
+    const b = { pivot, glow, label, appear: 0, heading: null, y: 0, pitch: 0, i: 0, j: 0, line: tr.line, dest: tr.dest };
     buses.set(id, b);
-    if (id === markedId) setMark(b, true);
     return b;
   }
   function despawn(id, b) {
@@ -459,23 +458,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   }
   const endedFns = [];
 
-  // Follow mode (features/follow.js): a 1-voxel yellow plate on the front
-  // of the followed bus's roof, ahead of the air-con box.
-  let markGeom = null, markedId = null;
-  const MARK_RGB = [241, 217, 138];
-  function setMark(b, on) {
-    if (on && !b.marker) {
-      const w = model.sy - 2, l = 3;
-      markGeom ??= busMesh({ sx: l, sy: w, sz: 1, vol: new Array(l * w).fill(MARK_RGB), glow: new Map() });
-      b.marker = new Mesh(markGeom, mat);
-      b.marker.position.set(-model.sx / 2 + Math.round(model.sx * 0.74), model.sz - 1, -model.sy / 2 + 1);
-      b.pivot.add(b.marker);
-    } else if (!on && b.marker) {
-      b.pivot.remove(b.marker);
-      b.marker = null;
-    }
-    invalidate();
-  }
   // The trip's next stop from now: { name, arr (ms), at (dwelling there) } or null.
   function nextStop(route, now) {
     for (const k of route.knots) if (k.dep > now) return { name: shortDest(k.name).replace(/^Ober-Wöllstadt /, ""), arr: k.arr, at: now >= k.arr };
@@ -825,12 +807,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
         if (t != null && (!best || t < best.t)) best = { id, t };
       }
       return best;
-    },
-    /** Roof marker on the bus of trip id (one at a time; null clears it). */
-    mark(id) {
-      if (markedId != null && buses.has(markedId)) setMark(buses.get(markedId), false);
-      markedId = id;
-      if (id != null && buses.has(id)) setMark(buses.get(id), true);
     },
     /** fn(id) when a bus leaves the scene (its trip ended, or it drove out of the crop). */
     onEnded(fn) { endedFns.push(fn); },

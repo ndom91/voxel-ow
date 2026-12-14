@@ -9,14 +9,16 @@
 //   the vehicle and closes itself after 8 s.
 // - Following: the chip (a HUD box, top centre; above the bottom row on
 //   mobile) names the vehicle, a bus's next stop and when it gets there, and
-//   has "Mitdrehen" (the view turns with the vehicle) and a close key. The
-//   bus wears a yellow roof plate, the car a yellow pip; a followed car is
-//   pinned (never thinned out, traffic/index.js). The map labels lay out at
-//   most 4 times a second meanwhile and just ride along in between.
+//   has "Mitdrehen" (the view turns with the vehicle) and a close key. A
+//   followed car is pinned (never thinned out, traffic/index.js). The map
+//   labels lay out at most 4 times a second meanwhile and just ride along
+//   in between.
+// - Marker: a green diamond spins and bobs over the prompted or followed
+//   vehicle.
 // - Clicks come through the ordered map pickers (clicks.js): vehicles come
 //   before the bus stops and landmarks. Only trusted presses count.
 import "./follow.css";
-import { Raycaster, Vector2, Vector3 } from "three";
+import { Mesh, MeshLambertMaterial, OctahedronGeometry, Raycaster, Vector2, Vector3 } from "three";
 import { on } from "../core/events.js";
 import { invalidate, onFrame } from "../core/frame.js";
 import { U, gridI, gridJ, wx, wz } from "../core/grid.js";
@@ -34,9 +36,16 @@ const SLOP_PX = 10; // a vehicle counts as hit within this of its middle: at lea
 const LABEL_GAP_MS = 250; // map label layout while following: 4 Hz
 const CHIP_MS = 250; // chip text refresh
 
+// The marker: a faceted green diamond (a stretched octahedron, flat-shaded
+// so each face catches the light as it spins), a little emissive so it
+// still reads at night.
+const MARK_W_M = 1.1, MARK_H_M = 2.0; // width and height, metres
+const MARK_GAP_M = 1.0; // between the roof and the diamond's lower tip
+const MARK_MIN_PX = 18; // never narrower than this on screen
+
 /** -> { picker, start, prompt, stop, state, setRotate } or null without vehicles. */
 export function setupFollow(ctx) {
-  const { nav, renderer, buses, traffic, labels, meta, L, clock } = ctx;
+  const { nav, renderer, buses, traffic, labels, meta, L, clock, scene } = ctx;
   if (!buses && !traffic) return null;
   const canvas = renderer.domElement;
 
@@ -46,12 +55,32 @@ export function setupFollow(ctx) {
   const same = (a, b) => Boolean(a && b && a.kind === b.kind && a.id === b.id);
   let prompt = null, following = null, rotate = false, timer = 0;
 
-  // Highlight and keep: the bus's roof plate (one at a time), the car's pin and pip.
+  // Keep a prompted or followed car: pinned cars are never thinned out.
   function hold(v, on) {
-    if (v.kind === "car") { traffic?.pin(v.id, on); return; }
-    // Letting go of a prompted bus gives the plate back to the followed one.
-    const followedBus = following?.kind === "bus" ? following.id : null;
-    buses?.mark(on ? v.id : followedBus);
+    if (v.kind === "car") traffic?.pin(v.id, on);
+  }
+
+  // ---- the marker over the prompted (else followed) vehicle
+  const marker = new Mesh(new OctahedronGeometry(0.5), new MeshLambertMaterial({ color: 0x3fc457, emissive: 0x1d7a34 }));
+  marker.visible = false;
+  scene.add(marker);
+  // World units per metre of marker: true size, or larger when zoomed far out.
+  const markScale = () => Math.max(U, MARK_MIN_PX / MARK_W_M / nav.pxPerUnit());
+  // Height of the marker's top over the vehicle's base, for the prompt's anchor.
+  const markTop = (p) => p.h + MARK_GAP_M * U + MARK_H_M * markScale();
+  function placeMarker(tm) {
+    const v = prompt || following;
+    const p = v && poseOf(v);
+    if (!p) {
+      if (marker.visible) { marker.visible = false; invalidate(); }
+      return;
+    }
+    marker.visible = true;
+    const s = markScale(), bob = Math.sin(tm / 400) * 0.12 * U;
+    marker.scale.set(MARK_W_M * s, MARK_H_M * s, MARK_W_M * s);
+    marker.position.set(wx(p.i), p.y + p.h + MARK_GAP_M * U + MARK_H_M * s / 2 + bob, wz(p.j));
+    marker.rotation.y = tm / 900;
+    invalidate(); // it spins: keep drawing while it's shown
   }
 
   // ---- picking: the nearest bus or car along the click's ray, unless a
@@ -114,7 +143,7 @@ export function setupFollow(ctx) {
   function anchorOf(v) {
     const p = poseOf(v) || v.last;
     if (p) v.last = p;
-    return p ? { x: p.i, y: p.j, z: p.y + p.h + U } : { x: 0, y: 0, z: 0 };
+    return p ? { x: p.i, y: p.j, z: p.y + markTop(p) + 0.3 * U } : { x: 0, y: 0, z: 0 };
   }
   const pop = createPopover(nav.cam, () => {
     invalidate();
@@ -254,6 +283,7 @@ export function setupFollow(ctx) {
   onEscape(() => { if (!following) return false; nav.unfollow(); return true; }, 3); // after popovers and panels
   let lastChip = -Infinity;
   onFrame((tm) => {
+    placeMarker(tm);
     if (prompt) {
       if (!poseOf(prompt)) closePrompt();
       else pop.place();

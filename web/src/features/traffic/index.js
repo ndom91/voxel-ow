@@ -33,7 +33,7 @@
 //   screen, at most every 100 ms / 50 ms when zoomed far out (cars are a few
 //   pixels and move less than one per frame). Off screen the simulation
 //   steps at 10 Hz.
-import { AdditiveBlending, Color, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
+import { AdditiveBlending, Color, Group, InstancedMesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame } from "../../core/frame.js";
 import { RES, U, heightAt, wx, wz } from "../../core/grid.js";
@@ -124,13 +124,7 @@ export function setupTraffic(ctx) {
   }
   for (let k = 0; k < MAX_CARS; k++) carMesh.setColorAt(k, col.setRGB(1, 1, 1));
   for (const m of pedMeshes) for (let k = 0; k < MAX_PEDS; k++) m.setColorAt(k, col.setRGB(1, 1, 1));
-  // Follow mode (features/follow.js): a small yellow pip floats over the
-  // followed (pinned) car; instCar maps instance index -> car for picking.
-  // 1 m: yellow on an ink base, so it reads over a yellow car too.
-  const PIP_INK = [47, 52, 71], PIP_Y = [241, 217, 138];
-  const pip = new Mesh(centredMesh({ sx: 2, sy: 2, sz: 2, vol: [PIP_INK, PIP_INK, PIP_INK, PIP_INK, PIP_Y, PIP_Y, PIP_Y, PIP_Y], glow: new Map() }), mat);
-  pip.visible = false;
-  group.add(pip);
+  // Follow mode (features/follow.js): instCar maps instance index -> car for picking.
   const instCar = [];
   scene.add(group);
   // Raw 0..1 like the vertex colours (no colour-space conversion).
@@ -1156,14 +1150,9 @@ export function setupTraffic(ctx) {
   // ---- instance buffers
   function writeInstances() {
     let n = 0;
-    pip.visible = false;
     if (shownCars) for (const c of cars) {
       if (c.appear <= 0.001 || n >= MAX_CARS) continue;
       instCar[n] = c;
-      if (c.pinned) {
-        pip.visible = true;
-        pip.position.set(wx(c.i), c.y + carVox.sz * scale + 1.2 * U, wz(c.j));
-      }
       const e = c.appear * c.appear * (3 - 2 * c.appear);
       dummy.position.set(wx(c.i), c.y, wz(c.j));
       dummy.rotation.set(0, c.heading, c.pitch, "YZX");
@@ -1365,7 +1354,7 @@ export function setupTraffic(ctx) {
       return c && c.i != null && !c.gone ? { i: c.i, j: c.j, y: c.y, heading: c.heading, h: carVox.sz * scale } : null;
     },
     /** Pin car uid (on) or let it go: a pinned car is never thinned out or
-     *  refilled away, avoids roads out of the crop and wears the pip. Only
+     *  refilled away and avoids roads out of the crop. Only
      *  leaving the crop (no other way on) still takes it. */
     pin(id, on) {
       for (const c of cars) {
