@@ -67,21 +67,29 @@ The viewer clips the segment to start above the column:
 `max(cb, max(terr, top))`.
 
 **Trees** live in the same layers. The build gives every trunk (nDSM peaks,
-plus a jittered 5 m lattice in big flat woods) a species and a procedural crown
+plus a jittered 5 m lattice in big flat woods, plus gap trunks on a 3.5 m
+lattice where no crown covers the nDSM canopy) a species and a procedural crown
 (`build.shape_trees`). The floating segment of a cell holds the crown with the
 highest top there, with that crown's own bottom and colour:
 
-- **default:** a rounded cloud (dome on top, tapering underside), the orthophoto
-  leaf class at the trunk in one of five per-tree shades (`leaf<k>`,
-  `leaf<k>_d2|_d1|_l1|_l2`), its top band two steps lighter (up to
-  `leaf<k>_l4`). Side knobs are short (1–2 voxel) floating cells one ring out.
-- **apple:** a round `apple_leaf` crown (top band `apple_leaf_top`) on an
-  `apple_trunk` trunk. Red fruit voxels are in `props`.
+- **default:** a rounded cloud (dome on top, flat underside with a short
+  rounded rim), radius at most 0.55 × its height. The orthophoto leaf class at
+  the trunk in one of five per-tree shades (`leaf<k>`, `leaf<k>_d2|_d1|_l1|_l2`),
+  its top band four steps lighter and a small top-centre cap six steps lighter
+  (`leaf<k>_l3` … `leaf<k>_l8`, 4 % steps). Side knobs are short (1–2 voxel)
+  floating cells one ring out.
+- **apple:** a round `apple_leaf` crown at most 5.5 m high on a 1.75 m
+  `apple_trunk` trunk (top band `apple_leaf_top`). Red fruit voxels are in
+  `props`, on the crown's visible rim and top.
 - **spruce:** stacked diamonds (Manhattan distance) narrowing to a point,
-  `spruce` on a short `spruce_trunk`.
+  dark cool `spruce` on a short `spruce_trunk`. The tip rises to 1.5 m over
+  the tallest neighbouring crown, at most 2 m above the nDSM.
 - **birch:** a small, lifted `birch_leaf` crown (top band `birch_leaf_top`). The
   trunk column's `wall` is `birch_trunk`, and the viewer bands it with
   `birch_band` every 3 voxels.
+
+In dense woods, nDSM canopy that no crown reaches gets a low filler canopy
+(`leaf<k>_d2`, its top at 60–70 % of the local nDSM) with no trunk.
 
 Bushes are solid columns (`eave = terr`, leaf colours) shaped as rounded mounds.
 

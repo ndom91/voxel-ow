@@ -711,9 +711,11 @@ def add_vegetation(src: Sources, L: Layers, block: np.ndarray, ndsm: np.ndarray,
     road = np.isin(src.osm.ground, [pal[c] for c in osm.STREET_SURFACES])
     free = ~near_b & ~src.osm.water & ~road & (L.top == 0)
     clip = tree | (ndi.binary_dilation(tree, iterations=grid.cells(1)) & free)
-    fruit, counts = shape_trees(src, L, tree, clip, trunks, hv, leaf)
+    # Gap trunks and the filler canopy only on free ground, not in orchards (rows of apples).
+    fill_ok = free & ~src.osm.orchard
+    fruit, counts = shape_trees(src, L, tree, clip, fill_ok, trunks, hv, leaf)
     log(f"vegetation: {(L.ct > 0).sum()} canopy cells ({tree.sum()} nDSM), {bush.sum()} bush cells, "
-        f"{trunks.sum()} trunks ({counts})")
+        f"{counts.pop('trunks')} trunks ({counts})")
     return fruit
 
 
@@ -790,15 +792,25 @@ BELT_MIN_M2, BELT_EDGE_M, BELT_SPRUCE_SHARE = 300, 3.5, 0.45
 CEMETERY_SPRUCE_SHARE, MIXED_SPRUCE_SHARE = 0.6, 0.4
 # Crown radius: the equivalent-circle radius of the canopy the trunk owns times
 # CROWN_FILL (neighbours overlap a little), clamped per species to
-# (min m, max m, max share of the tree height).
-CROWN_R = {DEFAULT: (2.0, 8.0, 0.6), APPLE: (1.5, 3.0, 0.4), SPRUCE: (1.5, 4.5, 0.25), BIRCH: (1.0, 2.5, 0.22)}
+# (min m, max m, max share of the tree height). Default crowns stay round: no
+# wider than 0.55 x the height; the canopy they leave goes to gap trunks.
+CROWN_R = {DEFAULT: (2.0, 8.0, 0.55), APPLE: (1.5, 3.5, 0.65), SPRUCE: (1.5, 4.5, 0.25), BIRCH: (1.0, 2.5, 0.22)}
 CROWN_FILL = 1.25
 APPLE_BURIED = 0.5  # an apple with more of its disc under taller crowns becomes a default tree
+APPLE_TOP_M, APPLE_TRUNK_M = 5.5, 1.75  # orchard trees: at most this tall, on this much visible trunk
+# Canopy no crown covers: gap trunks at the middle of holes at least GAP_MIN_M
+# across, about GAP_SPACING_M apart (GAP_ROUNDS times), then in the woods'
+# interior (FILL_DENSE of a FILL_WINDOW_M window is canopy) a low filler canopy
+# at FILL_HEIGHT of the local nDSM.
+GAP_ROUNDS, GAP_MIN_M, GAP_SPACING_M = 1, 2.0, 3.5
+FILL_WINDOW_M, FILL_DENSE, FILL_HEIGHT = 6, 0.85, (0.6, 0.7)
+SPRUCE_RISE_M = (1.5, 2.0)  # spruce tips rise this far above their neighbours, at most this far above the nDSM
 # Leaf shade steps (common.LEAF_SHADES): a default tree takes one of the first
-# five, its top band TOP_BAND_STEPS lighter.
-LEAF_STEPS = ("_d2", "_d1", "", "_l1", "_l2", "_l3", "_l4")
+# five, its top band TOP_BAND_STEPS lighter and the cap on its top centre
+# TOP_CAP_STEPS lighter.
+LEAF_STEPS = ("_d2", "_d1", "", "_l1", "_l2", "_l3", "_l4", "_l5", "_l6", "_l7", "_l8")
 TREE_STEPS = (2, 0, 1, 3, 4)
-TOP_BAND_STEPS = 2
+TOP_BAND_STEPS, TOP_CAP_STEPS = 4, 6
 KNOB_SHARE = 0.5  # side knobs per metre of crown radius (at least 2)
 JITTER_SHARE = 0.08  # dome top cells raised by one voxel (and as many lowered)
 
@@ -889,28 +901,31 @@ def demote_buried_apples(pi: np.ndarray, pj: np.ndarray, H: np.ndarray, R: np.nd
 
 
 def crown_cloud(di, dj, terr, top, h, R, grid):
-    """Default: a rounded cloud (handoff part-blob). A dome over the widest ring
-    about 40 % down the crown, the underside tapering (paraboloid) to the rim.
-    At most 70 % of the tree height deep, so the trunk shows below."""
+    """Default: a rounded cloud (handoff part-blob). A dome 0.8 R high over the
+    widest ring, under it a flat underside 0.45 R lower that rounds up steeply
+    to the rim over the outer quarter (a long taper reads as stripes). At most
+    70 % of the tree height deep, so the trunk shows below."""
     r = np.hypot(di, dj)
     x = np.minimum(r / R, 1)
-    depth = min(max(grid.cells(2), round(0.7 * h)), h - grid.cells(2))
-    a = min(0.8 * R, 0.45 * depth)  # dome height above the widest ring
-    b = min(depth - a, 1.1 * R)  # underside depth below it
+    k = min(1.0, 0.7 * h / (1.25 * R))  # crown_radius keeps R <= 0.55 h, so k is about 1
+    a, b = 0.8 * R * k, 0.45 * R * k  # dome height above the widest ring, underside below it
     zw = round(top - a)
-    s = np.sqrt(1 - x * x)
-    ct = np.maximum(np.round(top - a + a * s), zw + 1)
-    cb = np.maximum(np.minimum(np.round(top - a - b * s * s), zw), terr + grid.cells(2))
+    ct = np.maximum(np.round(top - a + a * np.sqrt(1 - x * x)), zw + 1)
+    u = np.clip((1 - x) / 0.25, 0, 1)
+    cb = np.maximum(np.minimum(np.round(zw - b * np.sqrt(u)), zw), terr + grid.cells(2))
     return r <= R + 0.3, cb.astype(int), ct.astype(int), zw
 
 
 def crown_apple(di, dj, terr, top, h, R, grid):
-    """Apple: a round crown on a short trunk (handoff part-apple)."""
+    """Apple: a round crown (an ellipsoid, a little wider than tall) on a short
+    trunk, APPLE_TRUNK_M showing (handoff part-apple)."""
     r = np.hypot(di, dj)
-    s = np.sqrt(np.clip(R * R - r * r, 0, None))
-    zc = top - R
-    ct = np.round(zc + s).astype(int)
-    cb = np.maximum(terr + grid.cells(1.5), np.round(zc - 0.8 * s)).astype(int)
+    s = np.sqrt(np.clip(1 - (r / R) ** 2, 0, None))
+    base = top - h + grid.cells(APPLE_TRUNK_M)  # crown bottom over the trunk
+    ch = top - base
+    zc = top - 0.55 * ch
+    ct = np.maximum(np.round(zc + 0.55 * ch * s), round(zc) + 1).astype(int)
+    cb = np.maximum(np.round(zc - 0.45 * ch * s), np.maximum(base, terr + grid.cells(1.5))).astype(int)
     return r <= R + 0.3, cb, ct, round(zc)
 
 
@@ -951,14 +966,15 @@ def crown_radii(pi: np.ndarray, pj: np.ndarray, sp: np.ndarray, H: np.ndarray, t
     """Crown radius per trunk in voxels, from the canopy cells it owns (the
     nearest trunk within TREE_OWN_M). Demotes buried apples (changes `sp`), then
     gives the canopy a species crown (narrower than its share) leaves free to the
-    nearest default tree, whose crown grows to fill it."""
+    nearest default tree, whose crown grows to fill it (up to its CROWN_R).
+    Apples are measured against their capped height (APPLE_TOP_M)."""
     cj, ci = np.nonzero(tree)
     d, t = cKDTree(np.column_stack([pi, pj])).query(np.column_stack([ci, cj]), distance_upper_bound=TREE_OWN_M / res)
     ok = np.isfinite(d)
     area = np.bincount(t[ok], minlength=len(pi))
     reach = np.zeros(len(pi))  # farthest owned canopy cell
     np.maximum.at(reach, t[ok], d[ok])
-    R = crown_radius(sp, area, reach, H, res)
+    R = crown_radius(sp, area, reach, crown_height(sp, H, res), res)
     demote_buried_apples(pi, pj, H, R, sp)
     left = np.zeros(len(d), bool)
     left[ok] = (sp[t[ok]] != DEFAULT) & (d[ok] > R[t[ok]])
@@ -968,22 +984,102 @@ def crown_radii(pi: np.ndarray, pj: np.ndarray, sp: np.ndarray, H: np.ndarray, t
         ok2 = np.isfinite(d2)
         np.add.at(area, dflt[t2[ok2]], 1)
         np.maximum.at(reach, dflt[t2[ok2]], d2[ok2])
-    return crown_radius(sp, area, reach, H, res)
+    return crown_radius(sp, area, reach, crown_height(sp, H, res), res)
 
 
-def crown_colors(pal: Palette, sp: np.ndarray, pi: np.ndarray, pj: np.ndarray, leaf: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Leaf colour per trunk, and of its crown's top band. Default trees take the
-    orthophoto leaf class at the trunk in one of the TREE_STEPS shades, the top
-    band TOP_BAND_STEPS lighter; the other species their own colours."""
+def crown_height(sp: np.ndarray, H: np.ndarray, res: float) -> np.ndarray:
+    """Tree height in voxels as drawn: the nDSM, apples capped at APPLE_TOP_M."""
+    return np.where(sp == APPLE, np.minimum(H, round(APPLE_TOP_M / res)), H)
+
+
+def crown_cover(n: int, pi: np.ndarray, pj: np.ndarray, sp: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """The cells inside some crown's footprint (spruces: a diamond)."""
+    cov = np.zeros((n, n), bool)
+    for t in range(len(pi)):
+        i0, j0, w = int(pi[t]), int(pj[t]), int(np.ceil(R[t])) + 1
+        sl = (slice(max(0, j0 - w), min(n, j0 + w + 1)), slice(max(0, i0 - w), min(n, i0 + w + 1)))
+        dj, di = np.ogrid[sl]
+        di, dj = di - i0, dj - j0
+        cov[sl] |= (np.abs(di) + np.abs(dj) <= max(1, round(R[t]))) if sp[t] == SPRUCE else (di * di + dj * dj <= (R[t] + 0.3) ** 2)
+    return cov
+
+
+def gap_trunks(grid: Grid, tree: np.ndarray, ok: np.ndarray, pi, pj, sp, R) -> tuple[np.ndarray, np.ndarray]:
+    """New trunks in the canopy no crown covers (`ok` cells only): at the middle
+    of every hole at least GAP_MIN_M across (local maxima of the distance to
+    its edge), about GAP_SPACING_M apart, one per plateau."""
+    gap = tree & ok & ~crown_cover(grid.n, pi, pj, sp, R)
+    d = (ndi.distance_transform_cdt(gap, "taxicab") + ndi.distance_transform_cdt(gap, "chessboard")).astype(np.int16)  # 2 x octagonal
+    lab, _ = ndi.label(d >= 2 * grid.cells(GAP_MIN_M / 2))
+    pk = np.zeros_like(gap)
+    w = grid.cells_floor(GAP_SPACING_M) | 1
+    for k, (sj, si) in enumerate(ndi.find_objects(lab), 1):  # the maximum filter per hole, not on the whole grid
+        sl = (slice(max(0, sj.start - w), sj.stop + w), slice(max(0, si.start - w), si.stop + w))
+        pk[sl] |= (lab[sl] == k) & (d[sl] == ndi.maximum_filter(d[sl], size=w))
+    lab, _ = ndi.label(pk)
+    j, i = np.nonzero(pk)
+    first = np.unique(lab[j, i], return_index=True)[1]
+    return i[first], j[first]
+
+
+def spruce_rise(pi, pj, sp, top, R, grid: Grid) -> np.ndarray:
+    """Spruce tops raised SPRUCE_RISE_M[0] above the tallest neighbouring crown
+    (within the spruce's radius + 3 m), by at most SPRUCE_RISE_M[1]: pointed
+    tips over a wood."""
+    out = top.copy()
+    s = np.nonzero(sp == SPRUCE)[0]
+    if not len(s):
+        return out
+    kd = cKDTree(np.column_stack([pi, pj]))
+    for t, nb in zip(s, kd.query_ball_point(np.column_stack([pi[s], pj[s]]), R[s] + grid.cells(3))):
+        nb = [u for u in nb if u != t]
+        if nb:
+            out[t] = np.clip(top[nb].max() + grid.cells(SPRUCE_RISE_M[0]), top[t], top[t] + grid.cells(SPRUCE_RISE_M[1]))
+    return out
+
+
+def filler_canopy(grid: Grid, L: Layers, pal: Palette, U: tuple, tree: np.ndarray, ok: np.ndarray, hv: np.ndarray, leaf: np.ndarray) -> int:
+    """A low filler canopy on the woods' interior canopy cells no crown covers
+    (FILL_DENSE of a FILL_WINDOW_M window is canopy), so trunks don't show
+    through holes: a soft dome at FILL_HEIGHT of the local nDSM height (higher
+    in the middle of big holes), in the darkest shade of the cell's leaf class."""
+    UB, UT, UC, _ = U
+    w = grid.cells(FILL_WINDOW_M) | 1
+    dens = ndi.uniform_filter(tree.astype(np.float32), w)
+    f = tree & ok & (UT == 0) & (dens >= FILL_DENSE)
+    if not f.any():
+        return 0
+    hs = ndi.uniform_filter(np.where(tree, hv, 0).astype(np.float32), w) / np.maximum(dens, 1e-3)
+    mid = ndi.uniform_filter(f.astype(np.float32), grid.cells(2) | 1)
+    lo, hi = FILL_HEIGHT
+    ct = L.terr + np.round(hs * (lo + (hi - lo) * mid)).astype(np.int16)
+    cb = np.maximum(ct - np.maximum(grid.cells(1.5), np.round(0.3 * hs)).astype(np.int16), L.terr + grid.cells(2))
+    f &= ct > cb
+    UB[f], UT[f], UC[f] = cb[f], ct[f], leaf_lut(pal)[0][leaf[f]]
+    return int(f.sum())
+
+
+def leaf_lut(pal: Palette) -> np.ndarray:
+    """Per LEAF_STEPS step a palette LUT that maps each leaf<k> to its shade."""
     lut = np.tile(np.arange(256, dtype=np.uint8), (len(LEAF_STEPS), 1))
     for k in range(4):
         for st, sfx in enumerate(LEAF_STEPS):
             lut[st, pal[f"leaf{k}"]] = pal[f"leaf{k}{sfx}"]
+    return lut
+
+
+def crown_colors(pal: Palette, sp: np.ndarray, pi: np.ndarray, pj: np.ndarray, leaf: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Leaf colour per trunk, of its crown's top band and of the cap on its top
+    centre. Default trees take the orthophoto leaf class at the trunk in one of
+    the TREE_STEPS shades, the band TOP_BAND_STEPS and the cap TOP_CAP_STEPS
+    lighter; the other species their own colours (no cap)."""
+    lut = leaf_lut(pal)
     step = np.array(TREE_STEPS)[(cell_hash(pi, pj, 3) * len(TREE_STEPS)).astype(int)]
-    col, hi = lut[step, leaf[pj, pi]], lut[np.minimum(step + TOP_BAND_STEPS, len(LEAF_STEPS) - 1), leaf[pj, pi]]
+    lc = leaf[pj, pi]
+    col, hi, cap = (lut[np.minimum(step + d, len(LEAF_STEPS) - 1), lc] for d in (0, TOP_BAND_STEPS, TOP_CAP_STEPS))
     for k, c, ch in ((APPLE, "apple_leaf", "apple_leaf_top"), (SPRUCE, "spruce", "spruce"), (BIRCH, "birch_leaf", "birch_leaf_top")):
-        col[sp == k], hi[sp == k] = pal[c], pal[ch]
-    return col, hi
+        col[sp == k], hi[sp == k], cap[sp == k] = pal[c], pal[ch], pal[ch]
+    return col, hi, cap
 
 
 def hash_pick(mask: np.ndarray, sl: tuple, salt: int, k: int) -> tuple[np.ndarray, np.ndarray]:
@@ -994,41 +1090,60 @@ def hash_pick(mask: np.ndarray, sl: tuple, salt: int, k: int) -> tuple[np.ndarra
     return y[o], x[o]
 
 
-def shape_trees(src: Sources, L: Layers, tree: np.ndarray, clip: np.ndarray, trunks: np.ndarray, hv: np.ndarray, leaf: np.ndarray):
+def shape_trees(src: Sources, L: Layers, tree: np.ndarray, clip: np.ndarray, fill_ok: np.ndarray, trunks: np.ndarray, hv: np.ndarray, leaf: np.ndarray):
     """One procedural crown per trunk, by species (CROWNS), as the union of all
-    crowns (union_crown), clipped to `clip`. Height from the nDSM at the trunk,
-    radius from the canopy it owns (crown_radii). All but spruces get a lighter
-    top band and a jittered dome, default crowns also side knobs; fruit goes on
-    the apples' visible rim and top after the union (apple_fruit). Returns
-    (fruit props, trunks per species)."""
+    crowns (union_crown), clipped to `clip`. Height from the nDSM at the trunk
+    (apples capped, spruces raised over their neighbours), radius from the
+    canopy it owns (crown_radii); canopy the crowns leave gets gap trunks
+    (gap_trunks), and holes left inside woods a filler canopy (filler_canopy),
+    both only on `fill_ok`. All but spruces get a lighter top band and a
+    jittered dome, default crowns also a lighter cap and side knobs; fruit goes
+    on the apples' visible rim and top after the union (apple_fruit). Returns
+    (fruit props, trunks per species plus "trunks", "gap" and "filler")."""
     grid, pal = src.grid, src.pal
     n, res = grid.n, grid.res
     pj, pi = np.nonzero(trunks)
     if not len(pi):
-        return [], dict.fromkeys(SPECIES, 0)
-    H = hv[pj, pi].astype(int)  # tree height, voxels
-    sp = tree_species(src, pi, pj, H * res, tree)
-    R = crown_radii(pi, pj, sp, H, tree, res)
-    col, hi = crown_colors(pal, sp, pi, pj, leaf)
+        return [], dict.fromkeys(SPECIES, 0) | {"trunks": 0}
+    n0 = len(pi)
+    first = cKDTree(np.column_stack([pi, pj]))
+    for rnd in range(GAP_ROUNDS + 1):
+        H = hv[pj, pi].astype(int)  # tree height, voxels
+        sp = tree_species(src, pi, pj, H * res, tree)
+        if len(pi) > n0:  # gap trunks: spruces among spruces, else default trees
+            near = first.query(np.column_stack([pi[n0:], pj[n0:]]))[1]
+            sp[n0:] = np.where(sp[near] == SPRUCE, SPRUCE, DEFAULT)
+        R = crown_radii(pi, pj, sp, H, tree, res)
+        if rnd == GAP_ROUNDS:
+            break
+        gi, gj = gap_trunks(grid, tree, fill_ok, pi, pj, sp, R)
+        if not len(gi):
+            break
+        pi, pj = np.r_[pi, gi], np.r_[pj, gj]
+    terr0 = L.terr[pj, pi].astype(int)
+    tops = spruce_rise(pi, pj, sp, terr0 + crown_height(sp, H, res), R, grid)
+    col, hi, cap = crown_colors(pal, sp, pi, pj, leaf)
 
     U = (np.zeros((n, n), np.int16), np.zeros((n, n), np.int16), np.zeros((n, n), np.uint8), np.full((n, n), -1, np.int32))
     apples = {}
     for t in range(len(pi)):
-        i0, j0, kind, h, Rt = int(pi[t]), int(pj[t]), int(sp[t]), int(H[t]), float(R[t])
+        i0, j0, kind, top, Rt = int(pi[t]), int(pj[t]), int(sp[t]), int(tops[t]), float(R[t])
+        h = top - int(terr0[t])
         w = int(np.ceil(Rt)) + 2
         sl = (slice(max(0, j0 - w), min(n, j0 + w + 1)), slice(max(0, i0 - w), min(n, i0 + w + 1)))
         jj, ii = np.mgrid[sl]
         di, dj = ii - i0, jj - j0
-        top = int(L.terr[j0, i0]) + h
         inside, cb, ct, zw = CROWNS[kind](di, dj, L.terr[sl].astype(int), top, h, Rt, grid)
         inside &= clip[sl] & (ct > cb)
         if not inside.any():
             continue
         r = np.hypot(di, dj)
-        band = np.zeros_like(inside)
-        if kind != SPRUCE:  # the top band, then +-1 voxel on some dome cells
+        band = top_cap = np.zeros_like(inside)
+        if kind != SPRUCE:  # the top band (and cap), then +-1 voxel on some dome cells
             cmax = ct[inside].max()
             band = inside & (ct > cmax - (2 if cmax - zw >= 4 else 1))
+            if kind == DEFAULT:
+                top_cap = inside & (ct >= cmax) & (r <= 0.45 * Rt)
             jit = cell_hash(ii, jj, 10)
             dome = inside & (r < 0.85 * Rt)
             ct = ct + (dome & (jit < JITTER_SHARE)) - (dome & (jit > 1 - JITTER_SHARE) & (ct - cb > 1))
@@ -1037,10 +1152,11 @@ def shape_trees(src: Sources, L: Layers, tree: np.ndarray, clip: np.ndarray, tru
             inside[ky, kx] = True
             cb[ky, kx] = zw
             ct[ky, kx] = zw + 1 + (cell_hash(ii[ky, kx], jj[ky, kx], 9) < 0.5)
-        union_crown(U, sl, inside, cb, ct, np.where(band, hi[t], col[t]).astype(np.uint8), t)
+        union_crown(U, sl, inside, cb, ct, np.where(top_cap, cap[t], np.where(band, hi[t], col[t])).astype(np.uint8), t)
         if kind == APPLE:
             apples[t] = (sl, di, dj, cb, ct)
 
+    filled = filler_canopy(grid, L, pal, U, tree, fill_ok, hv, leaf)
     UB, UT, UC, UO = U
     has = UT > 0
     L.cb[has], L.ct[has], L.cc[has] = UB[has], UT[has], UC[has]
@@ -1052,6 +1168,7 @@ def shape_trees(src: Sources, L: Layers, tree: np.ndarray, clip: np.ndarray, tru
     trunk_col = np.array([pal["trunk"], pal["apple_trunk"], pal["spruce_trunk"], pal["birch_trunk"]], np.uint8)
     L.roof[tj, ti] = L.wall[tj, ti] = trunk_col[sp[on]]
     counts = {name: int((sp[on] == k).sum()) for k, name in enumerate(SPECIES)}
+    counts |= {"trunks": int(on.sum()), "gap": len(pi) - n0, "filler": filled}
     fruit = apple_fruit(L, pal, {t: a for t, a in apples.items() if on[t]}, UO, R)
     return fruit, counts
 

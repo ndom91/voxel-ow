@@ -173,9 +173,9 @@ class Palette:
         return np.array(candidates)[d.argmin(1)]
 
 
-# Leaf shade variants "leaf<k><suffix>": per tree +-8 % (handoff), and the
-# lighter _l3/_l4 only for the top band of crowns (build.LEAF_STEPS).
-LEAF_SHADES = {"_d2": 0.92, "_d1": 0.96, "_l1": 1.04, "_l2": 1.08, "_l3": 1.12, "_l4": 1.16}
+# Leaf shade variants "leaf<k><suffix>" in 4 % steps: per tree +-8 % (handoff),
+# the lighter _l3.._l8 only for the top band and cap of crowns (build.LEAF_STEPS).
+LEAF_SHADES = {"_d2": 0.92, "_d1": 0.96, "_l1": 1.04, "_l2": 1.08, "_l3": 1.12, "_l4": 1.16, "_l5": 1.20, "_l6": 1.24, "_l7": 1.28, "_l8": 1.32}
 
 # Pitched roof colours that get a darker ridge-cap variant "roof_<name>_ridge".
 RIDGED_ROOFS = ("terracotta", "redbrown", "orange", "brown", "anthracite", "grey", "slate")
@@ -238,14 +238,14 @@ def make_palette() -> Palette:
     p.add("apple_leaf", (156, 192, 112))  # #9cc070
     p.add("apple_fruit", (217, 70, 58))  # #d9463a
     p.add("apple_trunk", (122, 90, 64))  # #7a5a40
-    p.add("spruce", (60, 100, 62))  # handoff #4d7a46, darkened: our default leaves are darker than the handoff's
+    p.add("spruce", (42, 80, 60))  # handoff #4d7a46, darker and cooler: spruces stand out in woods of default trees
     p.add("spruce_trunk", (107, 74, 50))  # #6b4a32
     p.add("birch_trunk", (238, 234, 226))  # #eeeae2
     p.add("birch_band", (58, 58, 58))  # #3a3a3a
     p.add("birch_leaf", (183, 210, 122))  # #b7d27a
-    # Lighter top band of the crowns (handoff blob: lit top), +8 %.
-    p.add("apple_leaf_top", (168, 207, 121))
-    p.add("birch_leaf_top", (198, 227, 132))
+    # Lighter top band of the crowns (handoff blob: lit top), +16 % / +12 %.
+    p.add("apple_leaf_top", (181, 223, 130))
+    p.add("birch_leaf_top", (205, 235, 137))
     for k in range(4):
         for s, f in LEAF_SHADES.items():
             p.add(f"leaf{k}{s}", tuple(min(255, round(v * f)) for v in p.colors[p[f"leaf{k}"]]))
