@@ -30,8 +30,8 @@ import {
 } from "three";
 import { gunzip, base64Bytes } from "../core/data.js";
 import { N, U, wx, wz } from "../core/grid.js";
-import { BARE_WN, Builder, LOD_FACTORS, TILE_MARK, TileBuilder, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, snowClasser, tileChunk, tileMesher } from "./mesh-core.js";
-import { voxelDepthMaterial, voxelMaterial } from "./material.js";
+import { Builder, LOD_FACTORS, TILE_MARK, TileBuilder, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, snowClasser, tileChunk, tileMesher } from "./mesh-core.js";
+import { voxelMaterial } from "./material.js";
 import MeshWorker from "./mesh-worker.js?worker&inline";
 
 export { GLOW_LAMP } from "./mesh-core.js";
@@ -63,8 +63,7 @@ export function startMeshWorkers() {
 }
 
 // ---- geometry
-/** BufferGeometry of a Builder / TileBuilder result (no index). */
-export function toGeometry(r) {
+function toGeometry(r) {
   const g = new BufferGeometry();
   // Int16x4: x, y, z and the wall-normal override (mesh-core.js Builder),
   // which the shader reads as "wnrm".
@@ -76,7 +75,6 @@ export function toGeometry(r) {
   g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
   g.boundingSphere = new Sphere(new Vector3(cx, cy, cz), rad);
   g.userData.quads = r.quads;
-  g.userData.bare = r.bare || 0; // quads dropped while the trees are bare
   if (r.loc) g.setAttribute("lpos", new InterleavedBufferAttribute(new InterleavedBuffer(r.loc, 4), 3, 0)); // house tiles
   return g;
 }
@@ -129,8 +127,7 @@ function gridSolid(L) {
   };
 }
 
-// Apple fruit falls with the leaves (BARE_WN, material.js uBare).
-function propsGeometry(props, L, B, fruit) {
+function propsGeometry(props, L, B) {
   const set = new Map();
   const key = (i, j, z) => (z * N + j) * N + i;
   for (const [i, j, z, c] of props) set.set(key(i, j, z), c);
@@ -138,12 +135,12 @@ function propsGeometry(props, L, B, fruit) {
   const solid = (i, j, z) => set.has(key(i, j, z)) || grid(i, j, z);
   for (const [kk, c] of set) {
     const i = kk % N, j = Math.floor(kk / N) % N, z = Math.floor(kk / (N * N));
-    const X0 = wx(i), X1 = X0 + 1, Z0 = wz(j), Z1 = Z0 - 1, z1 = z + 1, wn = c === fruit ? BARE_WN : 0;
-    if (!solid(i, j, z + 1)) B.quad(X0, z1, Z0, X1, z1, Z0, X1, z1, Z1, X0, z1, Z1, 4, c, wn);
-    if (!solid(i + 1, j, z)) B.quad(X1, z, Z0, X1, z, Z1, X1, z1, Z1, X1, z1, Z0, 0, c, wn);
-    if (!solid(i - 1, j, z)) B.quad(X0, z, Z1, X0, z, Z0, X0, z1, Z0, X0, z1, Z1, 1, c, wn);
-    if (!solid(i, j + 1, z)) B.quad(X1, z, Z1, X0, z, Z1, X0, z1, Z1, X1, z1, Z1, 2, c, wn);
-    if (!solid(i, j - 1, z)) B.quad(X0, z, Z0, X1, z, Z0, X1, z1, Z0, X0, z1, Z0, 3, c, wn);
+    const X0 = wx(i), X1 = X0 + 1, Z0 = wz(j), Z1 = Z0 - 1, z1 = z + 1;
+    if (!solid(i, j, z + 1)) B.quad(X0, z1, Z0, X1, z1, Z0, X1, z1, Z1, X0, z1, Z1, 4, c);
+    if (!solid(i + 1, j, z)) B.quad(X1, z, Z0, X1, z, Z1, X1, z1, Z1, X1, z1, Z0, 0, c);
+    if (!solid(i - 1, j, z)) B.quad(X0, z, Z1, X0, z, Z0, X0, z1, Z0, X0, z1, Z1, 1, c);
+    if (!solid(i, j + 1, z)) B.quad(X1, z, Z1, X0, z, Z1, X0, z1, Z1, X1, z1, Z1, 2, c);
+    if (!solid(i, j - 1, z)) B.quad(X0, z, Z0, X1, z, Z0, X1, z1, Z0, X0, z1, Z0, 3, c);
   }
   return B.finish();
 }
@@ -240,8 +237,6 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   const turned = TILES_ON && (meta.models || []).some((m) => m.rot);
   const tmat = tiles || turned ? voxelMaterial({ local: true, uniforms: mat.userData.uniforms }) : null;
   const index = sharedIndex();
-  // Shadow pass: drops the bare crowns too (material.js uBare).
-  const depthMat = voxelDepthMaterial(mat.userData.uniforms);
   const meshes = Array.from({ length: levels }, () => new Array(nc * nc)); // undefined: not built yet, null: empty
   const stats = { quads: [0, 0, 0], bytes: 0 };
   let dirty = true, mainLevel = -1, shadowLevel = -1, shadowCoarse = false;
@@ -263,7 +258,6 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     index.add(g);
     const m = new Mesh(g, material);
     m.castShadow = m.receiveShadow = true;
-    m.customDepthMaterial = depthMat;
     m.matrixAutoUpdate = false;
     m.userData.lod = level;
     stats.quads[level] += r.quads;
@@ -297,7 +291,6 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     index.add(g);
     const m = new Mesh(g, material);
     m.castShadow = m.receiveShadow = true;
-    m.customDepthMaterial = depthMat;
     scene.add(m);
     extra.push(r.quads);
     extraBytes += quadBytes(g);
@@ -430,7 +423,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   }
 
   // Meanwhile, here: props and models.
-  addExtra(propsGeometry(meta.props, L, new Builder(meta.palette, glow, snow), meta.pal.apple_fruit));
+  addExtra(propsGeometry(meta.props, L, new Builder(meta.palette, glow, snow)));
   for (const model of meta.models || []) {
     try {
       model.vol = await gunzip(base64Bytes(model.data));
@@ -506,7 +499,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   }
 
   return {
-    update, shadowSwap, idle, done, timing, depthMat,
+    update, shadowSwap, idle, done, timing,
     get level() { return mainLevel; },
     get levels() { return levels; },
     /** Quads of the full-detail scene (grid level 0 with the house tiles, props, models). */

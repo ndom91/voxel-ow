@@ -521,7 +521,7 @@ export function setupAdvent(ctx) {
     }),
     /** Doors [i, j, direction] of the decorated houses of a kind ("eave" | "window" | "garden"), for screenshots. */
     where: (kind) => deco.filter((dc) => dc.kind === kind).map((dc) => dc.at),
-    /** "advent" | "bare" | "summer", or null for the calendar. */
+    /** "advent" | "summer", or null for the calendar. */
     force: (kind) => forceSeason(kind),
   };
 }

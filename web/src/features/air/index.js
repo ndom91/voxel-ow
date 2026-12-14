@@ -33,6 +33,8 @@ const NEAR_M = 3000; // real cross-track distance that earns a pass
 const OFFSET_M = 650; // ... drawn at most this far from the centre
 const HALF_PATH_M = 1250; // a pass starts and ends this far from its midpoint (outside the 1.6 km square)
 const QUEUE_WAIT_MS = 120e3;
+// Seconds to cross the 1.6 km scene: CROSS_S at 450 kt, slower planes longer (by sqrt), clamped.
+const CROSS_S = 55, CROSS_MIN_S = 48, CROSS_MAX_S = 65;
 const LOOKAHEAD_S = 150; // schedule once the real aircraft is this close to abeam
 const MIN_PX_PER_M = 0.75; // planes hidden when zoomed out further
 const CONTRAIL_FT = 7600 / 0.3048; // above FL250
@@ -113,7 +115,7 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
     if (Math.abs(g.cross) > NEAR_M || g.along > HALF_PATH_M) return false;
     const eta = -g.along / kt(a.gs); // s until abeam
     if (!force && eta > LOOKAHEAD_S) return false;
-    const crossS = clamp(40 * Math.sqrt(450 / a.gs), 35, 45); // s to cross the 1.6 km scene
+    const crossS = clamp(CROSS_S * Math.sqrt(450 / a.gs), CROSS_MIN_S, CROSS_MAX_S);
     const v = 1600 / crossS; // visual m/s
     const offset = clamp(g.cross * (OFFSET_M / NEAR_M), -OFFSET_M, OFFSET_M) / RES; // cells
     const mid = [N / 2 - g.dj * offset, N / 2 + g.di * offset];

@@ -69,20 +69,6 @@ const SNOW_NAMES = {
   spruceTip: ["spruce_top"],
   spruce: ["spruce"],
 };
-// Bare trees (features/trees.js): every face of a deciduous crown (the
-// floating segment in a leaf colour) and of apple fruit carries
-// BARE_WN - (snow class) in wnrm (the snow class only on top faces), so the
-// shader can drop them all at once in winter (material.js uBare) and still
-// read the class as (-wnrm) & 15. Bushes and hedges are ground columns in the
-// same colours and stay.
-export const BARE_WN = -16;
-/** -> Uint8Array: 1 for the palette entries of deciduous leaves (leaf<k>*, apple_leaf*, birch_leaf*). */
-export function bareClasser(P) {
-  const c = new Uint8Array(256);
-  for (const [name, idx] of Object.entries(P)) if (/^(leaf\d|apple_leaf|birch_leaf)/.test(name)) c[idx] = 1;
-  return c;
-}
-
 /** -> Uint8Array: snow class (SNOW) per palette index, from the names in P (meta.pal). */
 export function snowClasser(P) {
   const c = new Uint8Array(256).fill(SNOW.cap);
@@ -124,8 +110,7 @@ function bounds(pos, v) {
 // else 1 + the horizontal normal's angle in 1/4096 turns (from +i towards +j;
 // the "wnrm" attribute in material.js). 12 bytes per vertex, all 4-byte
 // aligned. Every geometry shares one index buffer (mesher.js). Top faces
-// carry -(snow class) there instead (snowClasser; snow = null: none); wn =
-// BARE_WN marks a face that hides with the leaves (BARE_WN - class on tops).
+// carry -(snow class) there instead (snowClasser; snow = null: none).
 export class Builder {
   constructor(palette, glow, snow = null) {
     this.palette = palette;
@@ -135,7 +120,6 @@ export class Builder {
     this.pos = new Int16Array(this.cap * 4);
     this.col = new Uint8Array(this.cap * 4);
     this.vn = 0;
-    this.bare = 0; // quads that hide with the leaves
   }
   grow() {
     this.cap *= 2;
@@ -149,8 +133,7 @@ export class Builder {
     const pos = this.pos, col = this.col;
     // Face 6 = a side face lit like a top (direction in the glow bits, no glow).
     const a = face < 6 ? face | (this.glow(ci, ax, ay, az) << 3) : face;
-    if (wn === BARE_WN) { this.bare++; if (face === 4 && this.snow) wn -= this.snow[ci]; }
-    else if (face === 4 && this.snow) wn = -this.snow[ci];
+    if (face === 4 && this.snow) wn = -this.snow[ci];
     let o = this.vn * 4;
     pos[o] = ax; pos[o + 1] = ay; pos[o + 2] = az; pos[o + 3] = wn;
     pos[o + 4] = bx; pos[o + 5] = by; pos[o + 6] = bz; pos[o + 7] = wn;
@@ -161,13 +144,13 @@ export class Builder {
     }
     this.vn += 4;
   }
-  /** -> { pos, col, quads, bare (quads that hide with the leaves), box: [x0, y0, z0, x1, y1, z1],
-   *  sphere: [cx, cy, cz, r] } (bounds as three.js computes them), or null if empty. */
+  /** -> { pos, col, quads, box: [x0, y0, z0, x1, y1, z1], sphere: [cx, cy, cz, r] }
+   *  (bounds as three.js computes them), or null if empty. */
   finish() {
     const v = this.vn;
     if (!v) return null;
     const pos = this.pos.slice(0, v * 4), col = this.col.slice(0, v * 4);
-    return { pos, col, quads: v / 4, bare: this.bare, ...bounds(pos, v) };
+    return { pos, col, quads: v / 4, ...bounds(pos, v) };
   }
 }
 
@@ -215,9 +198,6 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
   // other levels' steps are about a pixel and blend. Marked in the run colour.
   const UPLIT = S >= 4 ? 256 : 0;
   const wx = tile ? (i) => i * S : (i) => i * S - HALF, wz = tile ? (j) => -j * S : (j) => HALF - j * S;
-  // Deciduous crowns hide in winter (BARE_WN): they never hide anything
-  // else's faces, so nothing behind them is missing when they're gone.
-  const BARE = bareClasser(P);
   const vox = (m) => Math.max(1, Math.round(m * U)), voxH = (m) => Math.max(1, Math.round(m * UH));
 
   // Facade pattern sizes in metres, as whole voxels (heights) or cells.
@@ -438,9 +418,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
     cube(i + DI[d], j + DJ[d], z, col, faces);
   }
   // Runs of equal colour on one side face of a cell, into RUN as (z0, z1,
-  // colour key): palette index | UPLIT | wall-normal override (wallNormal) << 9,
-  // or | BARE_RUN for a deciduous crown.
-  const BARE_RUN = 1 << 24;
+  // colour key): palette index | UPLIT | wall-normal override (wallNormal) << 9.
   let RUN = new Int32Array(3 * 512);
   const push = (n, z0, z1, col) => {
     if (n * 3 + 3 > RUN.length) { const r = new Int32Array(RUN.length * 2); r.set(RUN); RUN = r; }
@@ -448,13 +426,10 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
   };
   function cellRuns(i, j, d) {
     const k = j * N + i - OFF, ni = i + DI[d], nj = j + DJ[d];
-    // n0, n1: the neighbour's floating segment unless it's a deciduous crown
-    // (b0, b1: whichever it is).
-    let hn = 0, n0 = 0, n1 = 0, b0 = 0, b1 = 0, hg = 0;
+    let hn = 0, n0 = 0, n1 = 0, hg = 0;
     if (ni >= 0 && nj >= 0 && ni < N && nj < NH) {
       const nk = nj * N + ni - OFF;
-      hn = hg = h1(nk); b0 = canLo(nk); b1 = b0 ? ct[nk] : 0;
-      if (!BARE[cc[nk]]) { n0 = b0; n1 = b1; }
+      hn = hg = h1(nk); n0 = canLo(nk); n1 = n0 ? ct[nk] : 0;
       if (tile && top[nk] <= terr[nk]) hn = 0; // open ground: the wall shows down to its foot
     }
     let n = 0;
@@ -493,8 +468,8 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
     }
     const c0 = canLo(k);
     if (c0) {
-      const bare = BARE[cc[k]], nc = bare ? expose(c0, ct[k], hn, b0, b1) : expose(c0, ct[k], hn, n0, n1);
-      for (let s = 0; s < nc; s++) push(n++, EXP[s * 2], EXP[s * 2 + 1], cc[k] | (bare ? BARE_RUN : 0));
+      const nc = expose(c0, ct[k], hn, n0, n1);
+      for (let s = 0; s < nc; s++) push(n++, EXP[s * 2], EXP[s * 2 + 1], cc[k]);
     }
     return n;
   }
@@ -511,7 +486,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const k = (j0 + y) * N + i0 + x - OFF;
       const hh = h1(k);
-      keys[y * w + x] = (canLo(k) === hh && !BARE[cc[k]]) || (tile && top[k] <= terr[k]) ? -1 : hh * 256 + topColor(k);
+      keys[y * w + x] = canLo(k) === hh || (tile && top[k] <= terr[k]) ? -1 : hh * 256 + topColor(k);
     }
     greedy(keys, w, h, (x, y, ww, hh, key) => {
       const Y = key >> 8, X0 = wx(i0 + x), X1 = wx(i0 + x + ww), Z0 = wz(j0 + y), Z1 = wz(j0 + y + hh);
@@ -526,9 +501,8 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
       }
       greedy(keys, w, h, (x, y, ww, hh, key) => {
         const Y = key >> 8, X0 = wx(i0 + x), X1 = wx(i0 + x + ww), Z0 = wz(j0 + y), Z1 = wz(j0 + y + hh);
-        const ci = key & 255, wn = BARE[ci] ? BARE_WN : 0;
-        if (bottom) B.quad(X0, Y, Z0, X0, Y, Z1, X1, Y, Z1, X1, Y, Z0, 5, ci, wn);
-        else B.quad(X0, Y, Z0, X1, Y, Z0, X1, Y, Z1, X0, Y, Z1, 4, ci, wn);
+        if (bottom) B.quad(X0, Y, Z0, X0, Y, Z1, X1, Y, Z1, X1, Y, Z0, 5, key & 255);
+        else B.quad(X0, Y, Z0, X1, Y, Z0, X1, Y, Z1, X0, Y, Z1, 4, key & 255);
       }, used);
     }
 
@@ -539,7 +513,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
       const alongI = d >= 2; // north/south faces line up along i
       const lines = alongI ? h : w, lineLen = alongI ? w : h;
       const emit = (line, s0, s1, z0, z1, c) => {
-        const col = c & 255, face = c & 256 ? 6 | (d << 3) : d, wn = c & BARE_RUN ? BARE_WN : c >> 9;
+        const col = c & 255, face = c & 256 ? 6 | (d << 3) : d, wn = c >> 9;
         if (d === 0) { const X = wx(i0 + line + 1); B.quad(X, z0, wz(j0 + s0), X, z0, wz(j0 + s1), X, z1, wz(j0 + s1), X, z1, wz(j0 + s0), face, col, wn); }
         else if (d === 1) { const X = wx(i0 + line); B.quad(X, z0, wz(j0 + s1), X, z0, wz(j0 + s0), X, z1, wz(j0 + s0), X, z1, wz(j0 + s1), face, col, wn); }
         else if (d === 2) { const Z = wz(j0 + line + 1); B.quad(wx(i0 + s1), z0, Z, wx(i0 + s0), z0, Z, wx(i0 + s0), z1, Z, wx(i0 + s1), z1, Z, face, col, wn); }

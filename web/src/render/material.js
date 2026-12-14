@@ -1,5 +1,5 @@
 // The one material for all voxel geometry (grid, props, models, buses).
-import { DataTexture, MeshDepthMaterial, MeshLambertMaterial, RGBADepthPacking, RedFormat, ShaderChunk, Vector2, Vector3, Vector4 } from "three";
+import { DataTexture, MeshLambertMaterial, RedFormat, ShaderChunk, Vector2, Vector3, Vector4 } from "three";
 import { SNOW } from "./mesh-core.js";
 
 // Distance fog for every material with fog on (lighting.js keeps scene.fog
@@ -27,13 +27,6 @@ const snowUniforms = () => ({
   uSnow: { value: 0 }, uSnowDark: { value: 0 }, uSnowDusk: { value: 0 }, uKerb: { value: NO_KERB }, uGridN: { value: 1 },
   uPitch: { value: new Vector4(0, 0, 1, 0) }, uPitchHalf: { value: new Vector2(0, 0) }, uPitchClear: { value: 0 },
 });
-// Bare trees (features/trees.js): uBare 1 moves every vertex with wnrm <=
-// BARE_WN (deciduous crowns, apple fruit; mesh-core.js) outside clip space, so
-// their quads vanish without a fragment discard. The shadow pass does the same
-// (voxelDepthMaterial).
-const BARE_VERTEX = "#include <project_vertex>\nif (uBare > 0.5 && wnrm < -15.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);";
-const BARE_DECL = "#include <common>\nattribute float wnrm;\nuniform float uBare;";
-
 const C = Object.fromEntries(Object.entries(SNOW).map(([k, v]) => [k, `${v}.0`]));
 
 // local: for house tiles (mesh-core.js TileBuilder), whose positions are
@@ -48,7 +41,7 @@ export function voxelMaterial({ local = false, uniforms = null } = {}) {
   // uRoll: per-hour shift of which window classes count as lit. uSide: the
   // time-of-day grade of side faces relative to top faces (the lights carry
   // the top grade), 1 by day.
-  uniforms ??= { uNight: { value: 0 }, uLit: { value: 0.4 }, uRoll: { value: 0 }, uSide: { value: new Vector3(1, 1, 1) }, uBare: { value: 0 }, ...snowUniforms() };
+  uniforms ??= { uNight: { value: 0 }, uLit: { value: 0.4 }, uRoll: { value: 0 }, uSide: { value: new Vector3(1, 1, 1) }, ...snowUniforms() };
   m.userData.uniforms = uniforms;
   // Normals come from the face index in colour.a. Per-voxel brightness
   // jitter and soft edge lines in the shader, so greedy merged faces still
@@ -56,7 +49,7 @@ export function voxelMaterial({ local = false, uniforms = null } = {}) {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader
-      .replace("#include <common>", BARE_DECL + "\n#ifdef VOX_LOCAL\nattribute vec3 lpos;\n#endif\nvarying vec3 vWorld;\nvarying vec3 vNrm;\nvarying float vGlow;\nvarying float vTop;\nvarying float vSnow;")
+      .replace("#include <common>", "#include <common>\nattribute float wnrm;\n#ifdef VOX_LOCAL\nattribute vec3 lpos;\n#endif\nvarying vec3 vWorld;\nvarying vec3 vNrm;\nvarying float vGlow;\nvarying float vTop;\nvarying float vSnow;")
       .replace("#include <beginnormal_vertex>", `int fa = int(color.a * 255.0 + 0.5);
 int fi = fa & 7;
 vGlow = float(fa >> 3);
@@ -64,9 +57,8 @@ vGlow = float(fa >> 3);
 bool upLit = fi == 6;
 if (upLit) { fi = fa >> 3; vGlow = 0.0; }
 vTop = upLit || fi == 4 ? 1.0 : 0.0;
-// Top faces: -(snow class) in wnrm (mesh-core.js snowClasser), less 16 on
-// deciduous crowns (BARE_WN).
-vSnow = wnrm < -0.5 ? mod(-wnrm, 16.0) : 0.0;
+// Top faces: -(snow class) in wnrm (mesh-core.js snowClasser).
+vSnow = wnrm < -0.5 ? -wnrm : 0.0;
 vNrm = fi == 0 ? vec3(1.0, 0.0, 0.0) : fi == 1 ? vec3(-1.0, 0.0, 0.0) : fi == 2 ? vec3(0.0, 0.0, -1.0)
   : fi == 3 ? vec3(0.0, 0.0, 1.0) : fi == 4 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
 vec3 objectNormal = upLit ? vec3(0.0, 1.0, 0.0) : vNrm;
@@ -74,8 +66,7 @@ vec3 objectNormal = upLit ? vec3(0.0, 1.0, 0.0) : vNrm;
 // turns from +i towards +j): lit by the wall's own normal, so a stepped
 // facade shades as one plane.
 if (wnrm > 0.5) { float wa = (wnrm - 1.0) * (6.2831853 / 4096.0); objectNormal = vec3(cos(wa), 0.0, -sin(wa)); }`)
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\n#ifdef VOX_LOCAL\nvWorld = lpos;\n#else\nvWorld = position;\n#endif")
-      .replace("#include <project_vertex>", BARE_VERTEX);
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n#ifdef VOX_LOCAL\nvWorld = lpos;\n#else\nvWorld = position;\n#endif");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>
 varying vec3 vWorld;
@@ -177,18 +168,6 @@ if (uNight > 0.001) {
   else if (g > 0.5 && g < 1.5 && uLit > 0.0) outgoingLight += vec3(1.0, 0.7, 0.36) * 0.85 * uNight;
 }
 #include <opaque_fragment>`);
-  };
-  return m;
-}
-
-/** Shadow-pass material for voxel meshes (mesh.customDepthMaterial): three's
- *  depth material plus the uBare drop, sharing the voxel material's uniforms. */
-export function voxelDepthMaterial(uniforms) {
-  const m = new MeshDepthMaterial({ depthPacking: RGBADepthPacking });
-  m.customProgramCacheKey = () => "voxel-depth";
-  m.onBeforeCompile = (s) => {
-    s.uniforms.uBare = uniforms.uBare;
-    s.vertexShader = s.vertexShader.replace("#include <common>", BARE_DECL).replace("#include <project_vertex>", BARE_VERTEX);
   };
   return m;
 }
