@@ -2,6 +2,7 @@
 // the UI, then draw on demand (a frame only when something visible changed).
 import "./styles.css";
 import { PCFSoftShadowMap, Scene, WebGLRenderer } from "three";
+import { sweepCaches } from "./core/cache.js";
 import { createClock, initialTime } from "./core/clock.js";
 import { loadBuild } from "./core/data.js";
 import { on } from "./core/events.js";
@@ -97,7 +98,7 @@ async function main() {
   function renderNow() {
     if (lighting.takeShadowDirty()) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, nav.cam);
-    if (!frameCount()) performance.mark("ow:first-frame");
+    if (!frameCount()) { performance.mark("ow:first-frame"); sweepCaches(); }
     rendered();
   }
   function frame(t) {
