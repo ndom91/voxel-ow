@@ -1,6 +1,7 @@
 // Open-Meteo current conditions (free, no key, CORS *). Polled every 15 min
-// while the weather setting is on and the clock is live; any failure just
-// means no weather. New data emits "weather".
+// while the weather setting is on and the clock is live. A failed fetch keeps
+// the last conditions (or none) and retries after 1, 2, 4 and 8 min, then
+// waits for the poll again. New data emits "weather".
 //
 // A fixed override (the Dorfuhr's Wetter row, ?weather=rain|snow|fog|clear
 // with optional &amount=0..1, owViewer.setWeather) replaces it on any clock,
@@ -15,6 +16,8 @@ import { LAT, LON } from "../render/lighting.js";
 
 const URL = `https://api.open-meteo.com/v1/forecast?latitude=${LAT.toFixed(2)}&longitude=${LON.toFixed(2)}&current=temperature_2m,weather_code,cloud_cover,precipitation&timezone=Europe%2FBerlin`;
 const POLL_MS = 15 * 60e3;
+// Extra attempts after a failure, between polls (sum 15 min = one poll).
+const RETRY_MS = [1, 2, 4, 8].map((m) => m * 60e3);
 
 // Override presets, in the shape load() builds (code: WMO weather code).
 const PRESETS = {
@@ -43,6 +46,7 @@ function preset(kind, amount) {
 
 export function setupWeather(clock, settings) {
   let data = null, timer = null, busy = false, enabled = false;
+  let fails = 0, retry = null;
   let kind = "auto", override = null;
   async function load() {
     if (busy) return;
@@ -62,10 +66,16 @@ export function setupWeather(clock, settings) {
         amount, fog: fogOf(code, wet ? (snow ? "snow" : "rain") : null, amount),
         at: Date.now(),
       };
+      fails = 0;
     } catch (e) {
       console.info("weather unavailable:", e.message);
+      fails++;
     }
     busy = false;
+    clearTimeout(retry);
+    retry = null;
+    const delay = RETRY_MS[fails - 1]; // undefined after a success or once the retries are used up
+    if (delay && enabled && !signal.aborted) retry = setTimeout(load, delay);
     if (!override) emit("weather", data);
     invalidate();
   }
@@ -74,7 +84,9 @@ export function setupWeather(clock, settings) {
     if (want === enabled) return;
     enabled = want;
     clearInterval(timer);
-    timer = null;
+    clearTimeout(retry);
+    timer = retry = null;
+    fails = 0;
     if (!enabled) return;
     if (!data || Date.now() - data.at > POLL_MS) load();
     timer = every(POLL_MS, load);
