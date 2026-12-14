@@ -59,6 +59,31 @@ export function postBoxVoxels() {
   return { sx, sy, sz, vol, glow: new Map() };
 }
 
+/** SNOWMAN_VOXEL_M voxels: a snowman about 1.5 m tall (three stacked balls
+ *  under a hat in the winter board's orange-brown), coal eyes and buttons and
+ *  a carrot nose on the front (y = 0). */
+export const SNOWMAN_VOXEL_M = 0.125;
+export function snowmanVoxels() {
+  const snow = [238, 241, 244], shade = [214, 221, 232], coal = [34, 34, 40], carrot = [232, 122, 40], hat = [184, 112, 44];
+  const { sx, sy, sz, vol, set } = volume(7, 7, 14);
+  const c = 3.5;
+  // Balls: [centre z, radius] in voxels; the lower half of each a shade darker.
+  for (const [cz, r] of [[2.7, 2.9], [6.7, 2.1], [9.7, 1.75]]) {
+    for (let z = 0; z < sz; z++) for (let y = 0; y < sy; y++) for (let x = 0; x < sx; x++) {
+      if (Math.hypot(x + 0.5 - c, y + 0.5 - c, z + 0.5 - cz) <= r) set(x, y, z, z + 0.5 < cz - r * 0.45 ? shade : snow);
+    }
+  }
+  // Front-most voxel of column (x, z) recoloured.
+  const front = (x, z, col) => { for (let y = 0; y < sy; y++) if (vol[(z * sy + y) * sx + x]) { set(x, y, z, col); return y; } return -1; };
+  front(2, 10, coal); front(4, 10, coal);
+  const ny = front(3, 9, carrot);
+  if (ny > 0) set(3, ny - 1, 9, carrot);
+  front(3, 7, coal); front(3, 5, coal);
+  for (let y = 1; y < 6; y++) for (let x = 1; x < 6; x++) set(x, y, 11, hat); // brim
+  for (let z = 12; z < sz; z++) for (let y = 2; y < 5; y++) for (let x = 2; x < 5; x++) set(x, y, z, hat);
+  return { sx, sy, sz, vol, glow: new Map() };
+}
+
 // busMesh's faces (buses/model.js): neighbour step in the volume (x, y, z),
 // base offset and tangents u, v in output (X, Y, Z) = (x, z, y), u x v = normal.
 const FACES = [
