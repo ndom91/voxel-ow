@@ -279,7 +279,9 @@ dl.keys dd { margin: 0; }
   .panel-head .close.mob-only, .sheet-extra.mob-only { display: block !important; }
   .panel-head .close.mob-only { display: grid !important; }
 
-  .tl { width: 242px; gap: 12px; }
+  /* Up to 8 px from the minimap (12 + 116 + 8), the same gap as search
+     and settings in the bottom row. */
+  .tl { width: auto; right: 136px; gap: 12px; }
   .clock-slab { height: 64px; gap: 10px; padding: 0 8px 0 8px; }
   .clock-slab .wappen { width: 32px; height: 36px; }
   .clock-main { gap: 3px; }
@@ -328,7 +330,7 @@ dl.keys dd { margin: 0; }
   .sheet-handle { display: block; width: 44px; height: 6px; margin: 10px auto 6px; background: var(--px-ink); }
   .sheet .panel-head { margin: 0 0 14px; min-height: 44px; }
   .sheet .panel-head h2 { font-size: 18.6667px; }
-  .sheet .panel-head .close { margin: 0; }
+  .sheet .panel-head .close { margin: 0 0 0 auto; } /* right edge, also where the title doesn't stretch (settings) */
   .tray.sheet .panel-head .hint { display: none; }
   .tray.sheet .keypad .setkey { height: 76px; }
   .sheet .jump { height: 52px; }
