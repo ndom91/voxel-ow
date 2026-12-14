@@ -11,6 +11,9 @@
   "compatibility_date": "2026-12-03",
   "assets": { "directory": "./web/dist", "run_worker_first": ["/api/*"] },
   "routes": [{ "pattern": "voxel-woellstadt.de", "custom_domain": true }],
+  // AirFeed (worker/index.js): the one global caller of adsb.lol.
+  "durable_objects": { "bindings": [{ "name": "AIR", "class_name": "AirFeed" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AirFeed"] }],
   "workers_dev": false,
   "preview_urls": false
 }
