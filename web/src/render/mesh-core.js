@@ -52,6 +52,36 @@ export function glowClasser(P) {
   };
 }
 
+// Snow surface class of a top face (material.js), by palette entry: stored
+// as -class in the top faces' "wnrm" (the wall-normal override, always 0 on
+// tops), so the colour byte keeps its face and glow bits and a top face's
+// class costs nothing. Unlisted entries (roofs, chimneys, walls, stone,
+// church trim, props) take a white cap.
+export const SNOW = { none: 0, cap: 1, ridge: 2, ground: 3, road: 4, pitch: 5, crown: 6, spruceTip: 7, spruce: 8 };
+const SNOW_NAMES = {
+  none: ["none", "water", "water_deep", "pool", "rail", "window", "church_glass", "lamp", "flood_head", "bus_sign", "bus_sign_green",
+    "apple_fruit", "apple_leaf", "birch_leaf", "trunk", "apple_trunk", "spruce_trunk", "birch_trunk", "birch_band"],
+  ground: ["dirt", "slab", "grass0", "grass1", "grass2", "meadow", "forest_floor", "cemetery", "soil", "gravel", "sand", "farmyard",
+    "path", "track", "ballast", "clay", "bed_soil", "bed_plant", "flower0", "flower1", "flower2"],
+  road: ["asphalt", "asphalt_main", "road_line", "sidewalk", "parking", "paving", "paving_dark"],
+  pitch: ["turf", "turf_stripe", "pitch_line"],
+  crown: ["hedge", "apple_leaf_top", "birch_leaf_top"],
+  spruceTip: ["spruce_top"],
+  spruce: ["spruce"],
+};
+/** -> Uint8Array: snow class (SNOW) per palette index, from the names in P (meta.pal). */
+export function snowClasser(P) {
+  const c = new Uint8Array(256).fill(SNOW.cap);
+  for (const [name, idx] of Object.entries(P)) {
+    if (/^(field|fieldstripe)_/.test(name)) c[idx] = SNOW.ground;
+    else if (/_ridge$/.test(name)) c[idx] = SNOW.ridge;
+    // Deciduous crowns: only the light top bands (_l3.._l8) get a dusting.
+    else if (/^leaf\d/.test(name)) c[idx] = /_l[3-8]$/.test(name) ? SNOW.crown : SNOW.none;
+  }
+  for (const [cls, names] of Object.entries(SNOW_NAMES)) for (const n of names) if (P[n] !== undefined) c[P[n]] = SNOW[cls];
+  return c;
+}
+
 // wdir values whose walls are at least 8 degrees off the grid.
 const ROTATED = Array.from({ length: 256 }, (_, v) => v > 0 && v <= 181 && Math.min(v - 1, 181 - v) >= 16);
 
@@ -79,11 +109,13 @@ function bounds(pos, v) {
 // is a lighting-normal override for walls rotated against the grid: 0 = none,
 // else 1 + the horizontal normal's angle in 1/4096 turns (from +i towards +j;
 // the "wnrm" attribute in material.js). 12 bytes per vertex, all 4-byte
-// aligned. Every geometry shares one index buffer (mesher.js).
+// aligned. Every geometry shares one index buffer (mesher.js). Top faces
+// carry -(snow class) there instead (snowClasser; snow = null: none).
 export class Builder {
-  constructor(palette, glow) {
+  constructor(palette, glow, snow = null) {
     this.palette = palette;
     this.glow = glow;
+    this.snow = snow;
     this.cap = 1 << 14;
     this.pos = new Int16Array(this.cap * 4);
     this.col = new Uint8Array(this.cap * 4);
@@ -101,6 +133,7 @@ export class Builder {
     const pos = this.pos, col = this.col;
     // Face 6 = a side face lit like a top (direction in the glow bits, no glow).
     const a = face < 6 ? face | (this.glow(ci, ax, ay, az) << 3) : face;
+    if (face === 4 && this.snow) wn = -this.snow[ci];
     let o = this.vn * 4;
     pos[o] = ax; pos[o + 1] = ay; pos[o + 2] = az; pos[o + 3] = wn;
     pos[o + 4] = bx; pos[o + 5] = by; pos[o + 6] = bz; pos[o + 7] = wn;
@@ -684,9 +717,10 @@ export function untile(L, n, rows, r0 = 0, r1 = rows) {
  * also seeds the lit-window hash). 28 bytes per vertex.
  */
 export class TileBuilder {
-  constructor(palette, glow, n) {
+  constructor(palette, glow, n, snow = null) {
     this.palette = palette;
     this.glow = glow;
+    this.snow = snow;
     this.n = n;
     this.cap = 1 << 13;
     this.pos = new Float32Array(this.cap * 4);
@@ -713,7 +747,7 @@ export class TileBuilder {
     if (this.vn + 4 > this.cap) this.grow();
     const rgb = this.palette[ci] || [255, 0, 255];
     const [m0, m1, m2, m3, m4, m5] = this.m, oi = this.oi, oj = this.oj;
-    const wn = face < 4 ? this.wn[face] : 0;
+    const wn = face < 4 ? this.wn[face] : face === 4 && this.snow ? -this.snow[ci] : 0;
     const a = face | (this.glow(ci, ax + oi, ay, az - oj) << 3); // first corner, as in Builder
     const pos = this.pos, loc = this.loc, col = this.col;
     let o = this.vn * 4;
@@ -775,7 +809,7 @@ export function tileLayers(t, bytes, names, level) {
  * 4 x 4).
  */
 export function tileMesher(tiles, bytes, names, { n, U, palette, pal }) {
-  const CHUNK = chunkSize(U), nc = Math.ceil(n / CHUNK), glow = glowClasser(pal), byChunk = new Map();
+  const CHUNK = chunkSize(U), nc = Math.ceil(n / CHUNK), glow = glowClasser(pal), snow = snowClasser(pal), byChunk = new Map();
   for (const t of tiles) {
     const key = tileChunk(t, CHUNK, nc).join(",");
     if (!byChunk.has(key)) byChunk.set(key, []);
@@ -784,7 +818,7 @@ export function tileMesher(tiles, bytes, names, { n, U, palette, pal }) {
   return (ci, cj, level = 0) => {
     const list = byChunk.get(`${ci},${cj}`);
     if (!list) return null;
-    const B = new TileBuilder(palette, glow, n), S = LOD_FACTORS[level];
+    const B = new TileBuilder(palette, glow, n, snow), S = LOD_FACTORS[level];
     for (const t of list) {
       const { L, w, h } = tileLayers(t, bytes, names, level);
       B.setTile(t);
@@ -827,8 +861,8 @@ export function bandFor(L, n, U, r0, r1, extra = []) {
  */
 export function bandMesher(band, level, { n, U, palette, pal }) {
   const f = LOD_FACTORS[level], CHUNK = chunkSize(U);
-  const glow = glowClasser(pal);
-  const newBuilder = () => new Builder(palette, glow);
+  const glow = glowClasser(pal), snow = snowClasser(pal);
+  const newBuilder = () => new Builder(palette, glow, snow);
   // House tiles draw the marked houses at every level (tileMesher).
   const L = band.layers.tile_lo && band.layers.tile_hi ? (band.untiled ??= untile(band.layers, n, band.J1 - band.J0, band.S0, band.S1)) : band.layers;
   if (f === 1) return makeMesher(L, pal, newBuilder, CHUNK, { n, U, J0: band.J0 });

@@ -8,6 +8,9 @@
 // - Zoom gate: shown from 3 px per 0.5 m voxel, hidden below 2.5 px (the
 //   gap keeps it from flickering). The frame hook only compares two numbers;
 //   a redraw (and a shadow pass: they cast shadows) only when visibility flips.
+// - Snow: with a snow cover over 0.5 (features/snow.js), about 70% of the
+//   parked cars wear a white roof slab (a second instanced mesh, hidden
+//   otherwise). Moving cars stay clean.
 // - Always on, independent of the Verkehr setting: they're street furniture,
 //   static and free when hidden, and the parked cars keep the streets from
 //   looking empty when traffic is off.
@@ -16,13 +19,13 @@ import { invalidate, onFrame } from "../../core/frame.js";
 import { U, heightAt, wx, wz } from "../../core/grid.js";
 import { trafficMaterial } from "../traffic/index.js";
 import { VOXEL_M } from "../traffic/models.js";
-import { PARKED_COLORS, benchVoxels, greedyMesh, parkedCarVoxels, postBoxVoxels } from "./models.js";
+import { PARKED_COLORS, benchVoxels, carSnowVoxels, greedyMesh, parkedCarVoxels, postBoxVoxels } from "./models.js";
 import { placeProps } from "./place.js";
 
 const SHOW_PPU = 3, HIDE_PPU = 2.5; // screen px per grid voxel (0.5 m)
 
 export function setupProps(ctx) {
-  const { meta, L, scene, mat, nav, lighting } = ctx;
+  const { meta, L, scene, mat, nav, lighting, snow } = ctx;
   if (!meta.ways?.roads?.edges?.length) return null;
   let platforms = [];
   try { platforms = ctx.buses?.stops?.().filter((p) => p.placed) ?? []; } catch { platforms = []; }
@@ -59,10 +62,19 @@ export function setupProps(ctx) {
     benches: instanced(benchVoxels(), placed.benches),
     boxes: instanced(postBoxVoxels(), placed.boxes),
   };
+  // Which cars get snow: a hash of their cell, so it's stable between loads.
+  const snowy = (p) => ((Math.imul(Math.round(p.i), 73856093) ^ Math.imul(Math.round(p.j), 19349663)) >>> 0) % 100 < 70;
+  meshes.carSnow = instanced(carSnowVoxels(), placed.cars.filter(snowy));
+  if (meshes.carSnow) meshes.carSnow.visible = false;
   scene.add(group);
 
   let shown = false, flips = 0;
   onFrame(() => {
+    const snowOn = Boolean(snow && snow.cover > 0.5);
+    if (meshes.carSnow && meshes.carSnow.visible !== snowOn) {
+      meshes.carSnow.visible = snowOn;
+      if (shown) { lighting?.markShadowDirty?.(); invalidate(); }
+    }
     const ppu = nav.pxPerUnit();
     const want = shown ? ppu >= HIDE_PPU : ppu >= SHOW_PPU;
     if (want === shown) return;

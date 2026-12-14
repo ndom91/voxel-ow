@@ -23,6 +23,17 @@ export function parkedCarVoxels() {
   return { ...v, vol: v.vol.map((c) => (same(c, GLASS) ? WINDOW : c)), glow: new Map() };
 }
 
+/** Snow on a parked car's roof: one voxel over each column of the highest
+ *  layer, in snow white (not pure white, which would take the body colour). */
+export function carSnowVoxels() {
+  const { sx, sy, sz, vol } = carVoxels();
+  let zt = -1;
+  for (let k = 0; k < vol.length; k++) if (vol[k]) zt = Math.max(zt, Math.floor(k / (sx * sy)));
+  const out = volume(sx, sy, zt + 2), snow = [238, 241, 244];
+  for (let y = 0; y < sy; y++) for (let x = 0; x < sx; x++) if (vol[(zt * sy + y) * sx + x]) out.set(x, y, zt + 1, snow);
+  return { ...out, glow: new Map() };
+}
+
 /** A 1.5 x 0.5 m park bench (#8a6239): four legs, the seat at 0.5 m and a
  *  backrest along the back (y = 1). */
 export function benchVoxels() {

@@ -14,6 +14,9 @@
 // the horizon, which the sky turns to as well (see material.js for the
 // shader side). It thickens with view depth beyond the ground at the bottom
 // of the screen, so the foreground stays clear and the far fields fade.
+// Snow cover (lighting.snow = 0..1, features/snow.js): more bounce from the
+// ground and sky, a little less key light, so the scene reads brighter and
+// flatter, like real snow light.
 import { Color, DirectionalLight, Fog, HemisphereLight, Matrix4, SRGBColorSpace, Vector3 } from "three";
 import { villageHour } from "../core/clock.js";
 import { emit } from "../core/events.js";
@@ -106,12 +109,12 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   const MOON_DIR = skyDir(200, 42), REF_SKY = 1.8, REF_KEY = 1.2;
   const dir = DAY_DIR.clone();
   const u = mat.userData.uniforms;
-  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, fog: 0, glow: 0, lamps: 0, shadowOn: false, shadowFade: 1, shadowDirty: true, casters: null };
+  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, fog: 0, snow: 0, glow: 0, lamps: 0, shadowOn: false, shadowFade: 1, shadowDirty: true, casters: null };
   const gTop = new Color(), gSide = new Color(), sky = new Color(), gnd = new Color(), key = new Color(), tmp = new Color();
   const sunDir = new Vector3();
   // Lighting values as of the last reported change.
-  const seen = new Float32Array(27).fill(NaN);
-  const now = new Float32Array(27);
+  const seen = new Float32Array(29).fill(NaN);
+  const now = new Float32Array(29);
 
   function update(ms) {
     let el = 45, az = null;
@@ -131,6 +134,12 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     sky.copy(K.hemi).lerp(K.hemiDusk, golden * 0.6).lerp(K.hemiCloud, cloud * 0.7).multiplyScalar(1.9 * day);
     sky.add(tmp.copy(K.hemi).lerp(K.hemiCloud, cloud * 0.7).multiply(gTop).multiplyScalar(REF_SKY * dim * (1 - day)));
     gnd.copy(K.gnd).multiplyScalar(1.9 * day).add(tmp.copy(K.gnd).multiply(gTop).multiplyScalar(REF_SKY * dim * (1 - day)));
+    // Snow: the ground bounces sky-coloured light back up.
+    const sn = st.snow;
+    if (sn > 0) {
+      gnd.lerp(tmp.copy(sky).multiplyScalar(0.85), 0.5 * sn);
+      sky.multiplyScalar(1 + 0.1 * sn);
+    }
     hemi.color.copy(sky);
     hemi.groundColor.copy(gnd);
     hemi.intensity = 1;
@@ -140,6 +149,7 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     dir.copy(MOON_DIR).lerp(sunDir, day).normalize();
     key.copy(K.sunHigh).lerp(K.sunLow, golden).multiplyScalar(2.3 * (1 - 0.72 * cloud) * day);
     key.add(tmp.copy(K.sunHigh).multiply(gTop).multiplyScalar(REF_KEY * dim * (1 - day)));
+    key.multiplyScalar(1 - 0.12 * sn);
     sun.color.copy(key);
     sun.intensity = 1;
     const side = (s, t) => 1 + (s / t - 1) * (1 - day);
@@ -169,13 +179,14 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     if (on && !st.shadowOn) st.shadowDirty = true; // the map is stale from earlier
     st.shadowOn = on;
     st.night = st.dayNight ? night : 0;
+    u.uSnowDark.value = st.dayNight ? 1 - smooth(-8, -2, el) : 0;
     st.sunEl = el;
     if ((st.night > 0.5) !== st.isNight) { st.isNight = !st.isNight; emit("night", st.isNight); }
     const bg = scene.background, us = u.uSide.value;
     now.set([dir.x, dir.y, dir.z, sun.color.r, sun.color.g, sun.color.b,
       hemi.color.r, hemi.color.g, hemi.color.b, hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b,
       bg.r, bg.g, bg.b, us.x, us.y, us.z, u.uNight.value, u.uLit.value, u.uRoll.value, st.lamps, on ? st.shadowFade : -1,
-      fog.color.r, fog.color.g, fog.color.b, fog.far * 1e3]);
+      fog.color.r, fog.color.g, fog.color.b, fog.far * 1e3, sn, u.uSnowDark.value]);
     let changed = false;
     for (let k = 0; k < now.length; k++) if (!(Math.abs(now[k] - seen[k]) <= 2e-3)) { changed = true; break; }
     if (changed) seen.set(now);
@@ -261,6 +272,8 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     set cloud(c) { st.cloud = c; },
     /** 0 .. 1: fog density (weather fog, or a haze in heavy rain or snow). */
     set fog(f) { st.fog = f; },
+    /** 0 .. 1: snow cover (more ground bounce, softer key light). */
+    set snow(c) { st.snow = c; },
     /** (on) => swap the shadow pass's casters in (true) or back out (false). */
     set shadowCasters(f) { st.casters = f; },
   };

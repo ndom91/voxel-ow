@@ -17,7 +17,7 @@ const longDay = (ms) => new Intl.DateTimeFormat(LOCALE[lang()], { timeZone: "Eur
 export function setupClockUI(root, { clock, meta, weather, settings, buses, nav }) {
   const input = $("clockInput"), panel = $("clockPanel"), chip = $("clockChip");
   const modeBtns = [...panel.querySelectorAll("[data-mode]")], speedBtns = [...panel.querySelectorAll("[data-speed]")];
-  const weatherBtns = [...panel.querySelectorAll("[data-weather]")];
+  const weatherBtns = [...panel.querySelectorAll("[data-weather]")], snowBtn = $("snowCover");
   const customBtn = modeBtns.find((b) => b.dataset.mode === "custom");
 
   // ---- clock slab
@@ -70,6 +70,7 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
     setRadios(modeBtns, (b) => (b.dataset.mode === "live") === clock.live);
     setRadios(speedBtns, (b) => +b.dataset.speed === clock.speed);
     setRadios(weatherBtns, (b) => b.dataset.weather === weather.kind);
+    snowBtn.setAttribute("aria-pressed", String(weather.cover > 0.5));
     if (document.activeElement !== input) input.value = fmtVillageTime(clock.ms());
   }
   // In Live, a step or a jump switches to Eigene Zeit; flash that key.
@@ -84,6 +85,8 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
   for (const b of panel.querySelectorAll("[data-step]")) b.addEventListener("click", () => { leavingLive(); clock.set(clock.ms() + +b.dataset.step); });
   for (const b of speedBtns) b.addEventListener("click", () => clock.setSpeed(+b.dataset.speed));
   for (const b of weatherBtns) b.addEventListener("click", () => weather.set(b.dataset.weather));
+  // Schneedecke: snow lying (or not) on top of whatever the Wetter row says.
+  snowBtn.addEventListener("click", () => weather.setCover(weather.cover > 0.5 ? 0 : 1));
   for (const g of panel.querySelectorAll('[role="radiogroup"]')) radioKeys(g);
   for (const b of panel.querySelectorAll(".key")) wire(b, "hi75-soft");
   input.addEventListener("change", (e) => {

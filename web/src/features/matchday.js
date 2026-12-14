@@ -142,9 +142,11 @@ export function setupMatchday({ scene, renderer, meta, view, L, clock }) {
   }
 
   let manual = null; // floodlight setting: null = by the fixtures, true/false = forced
+  let live = false;
   function refresh() {
     const now = clock.now();
     const state = matchState(fixtures, now);
+    live = Boolean(state.live);
     const on = manual ?? Boolean(state.live);
     const lightsChanged = on !== lights.visible;
     lights.visible = on;
@@ -157,5 +159,9 @@ export function setupMatchday({ scene, renderer, meta, view, L, clock }) {
   // Floodlights and board follow the clock; at 50x a second is under a minute.
   every(1000, refresh);
   onFrame((t) => { if (board.tick(t)) invalidate(); });
-  return { refresh };
+  return {
+    refresh,
+    /** A home game is on (45 min before kickoff to 2h15 after), by the fixtures. */
+    get live() { return live; },
+  };
 }

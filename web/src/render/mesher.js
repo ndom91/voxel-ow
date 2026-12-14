@@ -30,7 +30,7 @@ import {
 } from "three";
 import { gunzip, base64Bytes } from "../core/data.js";
 import { N, U, wx, wz } from "../core/grid.js";
-import { Builder, LOD_FACTORS, TILE_MARK, TileBuilder, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, tileChunk, tileMesher } from "./mesh-core.js";
+import { Builder, LOD_FACTORS, TILE_MARK, TileBuilder, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, snowClasser, tileChunk, tileMesher } from "./mesh-core.js";
 import { voxelMaterial } from "./material.js";
 import MeshWorker from "./mesh-worker.js?worker&inline";
 
@@ -282,7 +282,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   }
 
   // Props and models: always shown, at every level.
-  const glow = glowClasser(meta.pal);
+  const glow = glowClasser(meta.pal), snow = snowClasser(meta.pal);
   const extra = [];
   let extraBytes = 0;
   const addExtra = (r, material = mat) => {
@@ -423,7 +423,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   }
 
   // Meanwhile, here: props and models.
-  addExtra(propsGeometry(meta.props, L, new Builder(meta.palette, glow)));
+  addExtra(propsGeometry(meta.props, L, new Builder(meta.palette, glow, snow)));
   for (const model of meta.models || []) {
     try {
       model.vol = await gunzip(base64Bytes(model.data));
@@ -432,8 +432,8 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
         model.rot.vol = await gunzip(base64Bytes(model.rot.data));
         delete model.rot.data;
       }
-      if (turned && model.rot) addExtra(modelGeometry(model.rot, null, new TileBuilder(meta.palette, glow, N)), tmat);
-      else addExtra(modelGeometry(model, L, new Builder(meta.palette, glow)));
+      if (turned && model.rot) addExtra(modelGeometry(model.rot, null, new TileBuilder(meta.palette, glow, N, snow)), tmat);
+      else addExtra(modelGeometry(model, L, new Builder(meta.palette, glow, snow)));
     } catch (e) { console.error(e); }
   }
   await firstP;

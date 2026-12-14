@@ -62,6 +62,7 @@ export function setupLamps(scene, meta, L) {
     vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
   });
   const pools = new Mesh(pg, poolMat);
+  let snow = 0, last = { light: -1, snow: -1 };
   pools.renderOrder = 1;
   group.add(pools, halos);
   scene.add(group);
@@ -72,7 +73,14 @@ export function setupLamps(scene, meta, L) {
       if (!group.visible) return;
       haloMat.opacity = light * 0.85;
       haloMat.size = Math.min(160, Math.max(6, 4.5 * U * pxPerUnit));
-      poolMat.opacity = light * 0.7;
+      if (light === last.light && snow === last.snow) return;
+      last = { light, snow };
+      // On snow the pools read warmer and a little stronger (white
+      // ground under a sodium-ish lamp).
+      poolMat.opacity = light * (0.7 + 0.15 * snow);
+      poolMat.color.setRGB(1, 1 - 0.1 * snow, 1 - 0.28 * snow);
     },
+    /** 0..1 snow cover (features/snow.js). */
+    set snow(c) { snow = c; },
   };
 }
