@@ -47,6 +47,8 @@ export const skyDir = (az, el, out = new Vector3()) =>
 
 // Share of house windows lit, by village hour (capped at dusk, see update).
 // Which windows are lit re-rolls on the hour (uRoll in material.js).
+// Every hour (and the dusk cap) times LIT_SCALE: 15% fewer windows than the curve.
+const LIT_SCALE = 0.85;
 const LIT = [[0, 0.45], [1, 0.3], [3, 0.06], [5, 0.06], [6, 0.28], [7.5, 0.45], [9, 0.15], [15, 0.3], [17.5, 0.75], [21.5, 0.75], [23, 0.6], [24, 0.45]];
 function litFraction(h) {
   let k = 1;
@@ -170,8 +172,8 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     u.uNight.value = st.glow;
     // Lamp light (halos, pools): faint at dusk, full at night.
     st.lamps = st.glow * (0.35 + 0.65 * nk);
-    // About 35% of windows lit at dusk, the hour's share at night.
-    u.uLit.value = Math.min(litFraction(villageHour(ms)), 0.35 + 0.4 * nk);
+    // About 30% of windows lit at dusk, the hour's share at night.
+    u.uLit.value = LIT_SCALE * Math.min(litFraction(villageHour(ms)), 0.35 + 0.4 * nk);
     u.uRoll.value = (Math.floor(ms / 3600e3) * 4) % 29;
     // Sun shadows only, fading out as the sun sets.
     const on = day > 0.15;
