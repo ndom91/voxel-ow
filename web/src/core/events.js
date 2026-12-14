@@ -6,6 +6,7 @@
 //   "lang"      UI language switched; arg = "de" | "en"
 //   "weather"   new weather data (or none)
 //   "maptap"    clicks.js handled a map click; arg { event, hit }
+//   "season"    core/season.js forced a season (?debug); arg = kind or null
 
 const subs = new Map();
 
