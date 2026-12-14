@@ -14,6 +14,7 @@ import { setupProps } from "./features/props/index.js";
 import { setupLamps } from "./features/lamps.js";
 import { setupLandmarks } from "./features/landmarks/index.js";
 import { setupMatchday } from "./features/matchday.js";
+import { setupSnow } from "./features/snow.js";
 import { makePrecip } from "./features/precip.js";
 import { setupWeather } from "./features/weather.js";
 import { setupLighting } from "./render/lighting.js";
@@ -126,9 +127,10 @@ async function main() {
     }
   });
 
-  const ctx = { meta, view, L, scene, renderer, mat, geo: meta.geo, labels, lighting, clock, settings, weather, nav };
+  const ctx = { meta, view, L, scene, renderer, mat, geo: meta.geo, labels, lighting, lamps, clock, settings, weather, nav };
   ctx.capture = () => { renderNow(); return renderer.domElement; }; // canvas readable until this task ends
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
+  ctx.snow = optional("snow", () => setupSnow(ctx)); // reads the ground layer, before it goes below
   ctx.buses = optional("buses", () => setupBuses(ctx));
   ctx.traffic = optional("traffic", () => setupTraffic(ctx)); // cars and pedestrians (meta.ways)
   ctx.props = optional("props", () => setupProps(ctx)); // parked cars, benches, post boxes (close zoom)
@@ -164,15 +166,18 @@ async function main() {
   if (new URLSearchParams(location.search).has("debug")) {
     window.owViewer = {
       meta, N, L, clock, renderer, scene, cam: nav.cam, controls: nav.controls, lighting, weather,
-      matchday: ctx.matchday, buses: ctx.buses, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
+      matchday: ctx.matchday, snow: ctx.snow, buses: ctx.buses, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
       get stats() { return statsLine; },
       homeView: nav.homeView, getView: nav.getView, setView: nav.setView, flyTo: nav.flyTo, footprint: nav.footprint, zoomFor: nav.zoomFor, heightAt,
       get settings() { return settings.values; },
       get viewVersion() { return nav.version; },
       get frames() { return frameCount(); },
       applySettings: (s) => settings.set(s, false),
-      /** Weather override on any clock: "rain" | "snow" | "fog" | "clear", or "auto" / null for live weather; amount 0..1 (rain, snow, fog). */
-      setWeather: (kind, amount) => weather.set(kind ?? "auto", amount),
+      /** Weather override on any clock: "rain" | "snow" | "fog" | "clear", or "auto" / null for live weather; amount 0..1 (rain, snow, fog);
+       *  cover 0..1: a snow cover override (else the kind's own: 1 for snow, live snow depth for auto). */
+      setWeather: (kind, amount, cover) => weather.set(kind ?? "auto", amount, cover),
+      /** Snow cover override 0..1 without falling snow; null: the weather's own. */
+      setSnowCover: (c) => weather.setCover(c),
       invalidate, capture: ctx.capture, onFrame,
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },
     };
