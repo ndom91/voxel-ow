@@ -56,7 +56,7 @@ function boardRig(pitch, board, L) {
   const bx = pitch.x + nx * off, by = pitch.y + ny * off;
   const bi = Math.round(bx), bj = Math.round(by);
   const gz = inGrid(bi, bj) ? L.terr[bj * N + bi] : pitch.z;
-  const W = 40 * U, H = (W * board.canvas.height) / board.canvas.width, post = 4 * U, th = 0.8 * U, sink = 2 * U;
+  const W = 30 * U, H = (W * board.canvas.height) / board.canvas.width, post = 4 * U, th = 0.8 * U, sink = 2 * U;
   const rig = new Group();
   toWorld(bx, by, gz, rig.position);
   rig.rotation.y = Math.atan2(-nx, ny); // local +Z faces the pitch centre

@@ -35,17 +35,24 @@ TO_WGS = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
 
 @dataclass(frozen=True)
 class Grid:
-    """Square voxel grid in UTM32. Row j grows northwards, column i eastwards.
+    """Voxel grid in UTM32. Row j grows northwards, column i eastwards.
 
-    The origin is snapped to whole metres so cells line up exactly with the
-    HVBG 1 m rasters (whose pixel centres sit on .5 m): 1 m cells match pixels,
-    0.5 m cells split each pixel into four.
+    The world grid is square and its origin is snapped to whole metres so
+    cells line up exactly with the HVBG 1 m rasters (whose pixel centres sit
+    on .5 m): 1 m cells match pixels, 0.5 m cells split each pixel into four.
+
+    A house tile (build.house_tiles) is a small grid turned by `rot` degrees
+    (its +i axis runs along the house's wall, measured from east towards
+    north) with a float origin (x0, y0) and `nj` rows. Its "local" frame is
+    metres from the origin along +i and +j.
     """
 
     x0: float
     y0: float
-    n: int
+    n: int  # columns (and rows, unless nj is set)
     res: float
+    rot: float = 0.0  # degrees from UTM +x towards +y
+    nj: int = 0  # rows; 0 = n (square)
 
     @classmethod
     def around(cls, lat: float, lon: float, size_m: float, res: float) -> "Grid":
@@ -55,12 +62,30 @@ class Grid:
         return cls(x0, y0, int(round(size_m / res)), res)
 
     @property
+    def rows(self) -> int:
+        return self.nj or self.n
+
+    @property
     def size(self) -> float:
         return self.n * self.res
 
+    def cs(self) -> tuple[float, float]:
+        """cos and sin of rot."""
+        r = math.radians(self.rot)
+        return math.cos(r), math.sin(r)
+
+    def to_local(self, x, y):
+        """UTM -> metres from the origin along the grid's +i and +j axes."""
+        dx, dy = np.asarray(x) - self.x0, np.asarray(y) - self.y0
+        if self.rot == 0:
+            return dx, dy
+        c, s = self.cs()
+        return dx * c + dy * s, -dx * s + dy * c
+
     def to_cell(self, x, y):
         """UTM -> fractional cell coordinates (cell (i, j) spans [i, i+1))."""
-        return (np.asarray(x) - self.x0) / self.res, (np.asarray(y) - self.y0) / self.res
+        u, v = self.to_local(x, y)
+        return u / self.res, v / self.res
 
     def lonlat_to_cell(self, lon, lat):
         x, y = TO_UTM.transform(lon, lat)

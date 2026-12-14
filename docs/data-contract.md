@@ -28,7 +28,10 @@ Bump it when a change here would break an existing viewer.
 
 The file is gzip of the layers concatenated in `meta.layers` order. Each layer is
 `n * n` uint8 values. The order comes from the `Layers` dataclass in `build.py`:
-`terr, top, eave, roof, wall, ground, flags, cb, ct, cc, wdir`.
+`terr, top, eave, roof, wall, ground, flags, cb, ct, cc, wdir`, followed by
+`tile_lo, tile_hi` when the build has house tiles (the default; not with
+`--no-tiles`, see [House tiles](#house-tiles)). The file holds exactly
+`meta.layers.length * n * n` bytes; the tiles' own layers are in the meta.
 
 The viewer finds layers by name, so a layer added at the end doesn't break old
 viewers. `wdir` was added in version 1 without a bump, and the viewer treats it
@@ -51,6 +54,7 @@ A cell has up to two solid segments:
 | `cb`, `ct` | height | Floating segment `[cb, ct)`. `ct = 0` = none. |
 | `cc` | palette | Colour of the floating segment. |
 | `wdir` | angle | Wall direction of the LoD2 building on the cell, for flat shading of rotated walls (see below). `0` = none. |
+| `tile_lo`, `tile_hi` | index | House tile marker: `tile_lo + 256 * tile_hi` = tile index + 1 when the cell's building is drawn by that house tile, `0` = no tile. Only in builds with tiles. |
 
 **Dual use of `cb`/`ct`/`cc`:** the floating segment holds one of two things.
 
@@ -143,7 +147,7 @@ direction.
 | `layers` | [str] | Layer order in the blob |
 | `palette` | [[r, g, b]] | Palette colours, by index |
 | `pal` | {name: index} | Palette names |
-| `props` | [[i, j, z, c]] | Single voxels: lamp posts, bus-stop signs, floodlight masts, chimneys (one per pitched house at least 3 m wide, a third of the way along the ridge, 2 voxels above it), headstones, apples |
+| `props` | [[i, j, z, c]] | Single voxels: lamp posts, bus-stop signs, floodlight masts, chimneys (one per pitched house at least 3 m wide, a third of the way along the ridge, 2 voxels above it; on the tile ridge for tiled houses), headstones, apples |
 | `labels` | [label] | See [Labels](#labels) |
 | `floodlights` | [[i, j, z]] | Floodlight head voxels (lower head voxel) at the lit pitch |
 | `pitch` | object or null | Home pitch: `{x, y, L, W, angle, z}` |
@@ -153,6 +157,9 @@ direction.
 | `landmarks` | [landmark] | See [Landmarks](#landmarks) |
 | `ways` | object | Road and footpath graphs for the ambient traffic, see [Ways](#ways) |
 | `buildings` | int | LoD2 building count (shown in the stats) |
+| `tiles` | [tile] | House tiles `{x, y, a, w, h}`, see [House tiles](#house-tiles). Absent with `--no-tiles`. |
+| `tile_layers` | [str] | Layer order of each tile in `tile_data` |
+| `tile_data` | str | base64 of the gzipped tile layers |
 | `attribution` | str | Credits, `" · "`-separated, in German. The viewer's credits read it. |
 
 `pitch` fields:
@@ -311,6 +318,87 @@ Each graph is:
     right.
   - `street`: other roads (living streets, service, unclassified); `off` is
     just inside the carriageway edge, `width / 2 - 0.6` (at least 0).
+
+### House tiles
+
+Almost no house stands square to the grid, so its walls come out as voxel
+staircases. A **house tile** is a small voxel grid turned to a house's real
+wall angle, with the same column layers as the world, so the viewer can run
+the same column mesher on it and draw straight walls. `build.house_tiles`
+makes them; `--no-tiles` turns them off and gives exactly the output of builds
+before them. Added in version 1 without a bump: old viewers ignore `tiles`,
+`tile_layers`, `tile_data` and the two marker layers, and keep drawing the
+stepped houses, which stay in the world layers unchanged.
+
+**Which buildings:** LoD2 buildings whose wall angle (the `wdir` angle, mod 90°)
+is more than 4° off the grid, except those under a model (the church).
+Buildings within 2 cells of each other (a gap of at most one cell) whose angles
+agree within 3° share one tile, transitively, so terraced rows and attached
+barns have no seams. A tile can hold buildings that aren't houses (garages,
+barns, schools).
+
+**Frame.** Each `meta.tiles` entry is `{x, y, a, w, h}`:
+
+- `w`, `h`: columns and rows, in cells of the world's `res`.
+- `a`: degrees, the angle from world `+i` towards world `+j` of the tile's
+  `+i` axis, in `(-45, 45]`: the group's mean wall angle (cell-weighted, mod
+  90°), turned the short way. The tile's `+j` axis is `+i` turned 90° towards
+  world `+j`, so tile rows grow roughly north like the world's.
+- `(x, y)`: the world position of the tile's corner `(0, 0)`, in fractional
+  world cells.
+- Tile point `(ti, tj)` (fractional tile cells; cell `(ti, tj)` spans
+  `[ti, ti+1) × [tj, tj+1)`) sits at fractional world cell
+  `(x, y) + ti * (cos a, sin a) + tj * (-sin a, cos a)`. The same formula maps
+  the corners and the centres (`ti + 0.5`, `tj + 0.5`). In viewer world space
+  that is `X = wx - n/2`, `Z = n/2 - wy`.
+- The tile is the rectangle at angle `a` around the group's LoD2 roof outline
+  points plus a 2-cell margin (eave overhangs, door steps). No building cell
+  touches the tile's outermost ring.
+- **Heights** are in the world's units: whole voxels of `res` above the same
+  base, so a tile height `z` is world height `z`.
+
+**Layers.** `tile_data` is base64 of a gzip stream: for each tile in
+`meta.tiles` order, its layers in `meta.tile_layers` order (currently
+`terr, top, eave, roof, wall, ground, flags, cb, ct, cc`), each `w * h` uint8,
+row-major with `tj` rows and `ti` columns (index `tj * w + ti`), like the world
+layers. Tile `t` starts at byte `10 * sum(w * h of tiles before t)`. The layers
+mean what they mean in the world, with these differences:
+
+| layer | in a tile |
+|---|---|
+| `terr` | The smoothed DGM1 the world `terr` quantises, sampled bilinearly at the tile cell centre (water carved like the world's, from the nearest world cell). Filled on every cell. |
+| `top`, `eave` | From the LoD2 roof planes rasterised in the tile frame, quantised exactly like the world (same rules for missing and below-ground eaves). `top = 0` off the tile's buildings: tiles hold buildings only, no bushes, hedges, fences or trees. |
+| `roof` | The nearest world cell's roof colour where that cell is the same building (DOP colour, solar panels), else the building's base roof colour. Ridge caps are recomputed on the tile, along its straight ridges. |
+| `wall`, `flags` | Per building: the most common wall colour and facade flags (windows, Fachwerk, shutter colour) of its world cells. Door and flower-box bits are re-placed, see below. |
+| `ground` | Ground colour of the nearest world cell, or of the nearest non-building world cell where that one is a building (the world's ground under houses is meaningless). Only within 2 cells of the tile's buildings; `0` further out. |
+| `cb`, `ct`, `cc` | Eave/verge overhangs only, computed on the tile like the world's. No canopies. |
+| `wdir` | Not stored: all 0, the walls are straight. |
+
+**Doors.** Each building's world door is moved onto the tile:
+
+- The facing is the building's street wall normal (the wall normal nearest the
+  world door direction), turned into the tile frame and snapped to the nearest
+  tile axis.
+- It's encoded exactly like the world flags: bit 2 plus `(flags >> 3) & 3` as
+  the direction, `0` = tile `+i`, `1` = tile `−i`, `2` = tile `+j`,
+  `3` = tile `−j` (the same `DIRS` order, read in the tile frame).
+- The door is a 1 m run (2 cells at 0.5 m) along the outer wall with that
+  facing, nearest the world door, preferring cells with room for it. The cell
+  in the facing direction is never a building cell of the tile.
+- Flower boxes (bit 7) go on every outer wall cell of the building facing the
+  door's direction, if the world house had them.
+
+**World marker.** The world cells of every tiled building (its `bid` cells,
+the stepped footprint) carry `tile index + 1` in `tile_lo`/`tile_hi`. The
+viewer draws those buildings from the tile at full detail and from the world
+columns elsewhere (coarse LOD, picking, traffic). The tile's straight
+footprint and the world's stepped one differ by up to about half a cell at the
+walls. The world `ground` under marked cells is the photo colour of the roof,
+not a ground colour.
+
+**Chimneys** of tiled buildings are placed on the tile ridge (a third or two
+thirds along it, one cell down the slope) and exported as ordinary `props` at
+the world cell under that tile cell's centre, from the tile roof height up.
 
 ### Dropped keys (version 1)
 

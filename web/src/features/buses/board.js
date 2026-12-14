@@ -61,12 +61,12 @@ export function makeBoard(stop) {
   // Panel origin at its bottom edge, so scaling grows it upwards off the pole.
   const panel = new Group();
   panel.position.y = bottom;
-  // Drawn on top (like the POI labels) so houses never hide it; transparent
-  // sorts it into the pass after the (transparent) street labels.
-  const box = new Mesh(new BoxGeometry(W + 0.08 * U, H + 0.08 * U, th), new MeshLambertMaterial({ color: 0x3a3f47, depthTest: false, transparent: true }));
+  // Depth-tested, so houses in front hide it (it only shows up close);
+  // transparent sorts it into the pass after the (transparent) street labels.
+  const box = new Mesh(new BoxGeometry(W + 0.08 * U, H + 0.08 * U, th), new MeshLambertMaterial({ color: 0x3a3f47, transparent: true }));
   box.position.y = H / 2;
   box.renderOrder = 8;
-  const face = new Mesh(new PlaneGeometry(W, H), new MeshBasicMaterial({ map: tex, depthTest: false, transparent: true }));
+  const face = new Mesh(new PlaneGeometry(W, H), new MeshBasicMaterial({ map: tex, transparent: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
   face.position.set(0, H / 2, th / 2 + 0.01 * U);
   face.renderOrder = 9;
   panel.add(box, face);

@@ -15,12 +15,22 @@
 // buildTerrain resolves and the rest streams in. A chunk shows the nearest
 // level that is ready. Hidden geometry is uploaded to the GPU while the
 // renderer idles (idle()), so the CPU copies can go.
+//
+// House tiles (meta.tiles, docs/data-contract.md): at level 0 the houses
+// askew to the grid are drawn from their own turned grids, so their walls
+// and roofs come out straight. The level-0 chunk mesh leaves the marked
+// houses out (open ground; mesh-core.js untile) and carries the tiles whose
+// centre is in the chunk as one child mesh (Float32 positions, voxel shading
+// in tile-local units: voxelMaterial({ local })), so they show, hide and cast
+// shadows with it. Levels 1 and 2 keep the stepped houses of the world grid.
+// ?tiles=0 turns the tiles off.
 import {
   BufferAttribute, BufferGeometry, Box3, InterleavedBuffer, InterleavedBufferAttribute, Mesh, MeshBasicMaterial, Scene, Sphere, Vector3, WebGLRenderTarget,
 } from "three";
 import { gunzip, base64Bytes } from "../core/data.js";
 import { N, U, wx, wz } from "../core/grid.js";
-import { Builder, LOD_FACTORS, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk } from "./mesh-core.js";
+import { Builder, LOD_FACTORS, TILE_MARK, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, tileChunk, tileMesher } from "./mesh-core.js";
+import { voxelMaterial } from "./material.js";
 import MeshWorker from "./mesh-worker.js?worker&inline";
 
 export { GLOW_LAMP } from "./mesh-core.js";
@@ -33,6 +43,8 @@ const params = new URLSearchParams(location.search);
 // ?lod=0: full detail only; ?lod=1 / ?lod=2: pin that level (comparisons).
 const LOD_ON = params.get("lod") !== "0";
 const LOD_PIN = /^[12]$/.test(params.get("lod") ?? "") ? +params.get("lod") : -1;
+// ?tiles=0: stepped grid houses at full detail too (comparisons).
+const TILES_ON = params.get("tiles") !== "0";
 
 // ---- worker pool, started before the build data arrives (startMeshWorkers)
 let pool = null;
@@ -62,8 +74,15 @@ function toGeometry(r) {
   g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
   g.boundingSphere = new Sphere(new Vector3(cx, cy, cz), rad);
   g.userData.quads = r.quads;
+  if (r.loc) g.setAttribute("lpos", new InterleavedBufferAttribute(new InterleavedBuffer(r.loc, 4), 3, 0)); // house tiles
   return g;
 }
+
+// Vertex bytes per quad: Int16x4 + Uint8x4, or for house tiles Float32x4 +
+// Int16x4 + Uint8x4 (mesh-core.js TileBuilder).
+const quadBytes = (g) => g.userData.quads * (g.attributes.lpos ? 112 : 48);
+// A chunk's mesh and its house tile mesh, if any.
+const parts = (m) => [m, ...m.children];
 
 // All quads use the same index pattern, so one index buffer (sized for the
 // largest geometry, grown if one comes in bigger) serves every mesh, each
@@ -91,6 +110,7 @@ function sharedIndex() {
       g.setDrawRange(0, g.userData.quads * 6);
       g.attributes.position.data.onUpload(free);
       g.attributes.color.onUpload(free);
+      g.attributes.lpos?.data.onUpload(free);
     },
     get bytes() { return index ? index.array.byteLength : 0; },
   };
@@ -197,10 +217,17 @@ function levelFor(ppu, cur, levels) {
 export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () => {} }) {
   const t0 = performance.now();
   startMeshWorkers();
-  const opts = { n: N, U, palette: meta.palette, pal: meta.pal };
+  const opts = { n: N, U, palette: meta.palette, pal: meta.pal, tileLayers: meta.tile_layers };
   const CHUNK = chunkSize(U), nc = Math.ceil(N / CHUNK);
   const levels = LOD_ON && lodOk(N, U) ? LOD_FACTORS.length : 1;
   let layers = { ...L }; // main.js drops the layers it no longer needs from L; ours go once all is meshed
+  // House tiles, each with the offset of its layers in meta.tileBytes.
+  const tileSize = (t) => meta.tile_layers.length * t.w * t.h;
+  const withOffsets = (ts) => { let off = 0; return ts.map((t) => { const o = { ...t, off }; off += tileSize(t); return o; }); };
+  let tiles = null;
+  if (TILES_ON && meta.tiles?.length && meta.tileBytes && L.tile_lo && L.tile_hi) tiles = withOffsets(meta.tiles);
+  else for (const k of TILE_MARK) delete layers[k];
+  const tmat = tiles ? voxelMaterial({ local: true, uniforms: mat.userData.uniforms }) : null;
   const index = sharedIndex();
   const meshes = Array.from({ length: levels }, () => new Array(nc * nc)); // undefined: not built yet, null: empty
   const stats = { quads: [0, 0, 0], bytes: 0 };
@@ -218,19 +245,27 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     return null;
   };
 
-  function add(cj, ci, level, r) {
-    let m = null;
-    if (r) {
-      const g = toGeometry(r);
-      index.add(g);
-      m = new Mesh(g, mat);
-      m.castShadow = m.receiveShadow = true;
+  const newMesh = (r, material, level) => {
+    const g = toGeometry(r);
+    index.add(g);
+    const m = new Mesh(g, material);
+    m.castShadow = m.receiveShadow = true;
+    m.matrixAutoUpdate = false;
+    m.userData.lod = level;
+    stats.quads[level] += r.quads;
+    stats.bytes += quadBytes(g);
+    return m;
+  };
+  // r: the chunk's grid geometry, tr: its house tiles' (level 0).
+  function add(cj, ci, level, r, tr = null) {
+    let m = r ? newMesh(r, mat, level) : null;
+    if (tr) {
+      const t = newMesh(tr, tmat, level);
+      if (m) m.add(t); else m = t;
+    }
+    if (m) {
       m.visible = false;
-      m.matrixAutoUpdate = false;
-      m.userData.lod = level;
       scene.add(m);
-      stats.quads[level] += r.quads;
-      stats.bytes += r.quads * 48;
     }
     const q = cj * nc + ci;
     meshes[level][q] = m;
@@ -279,8 +314,8 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   later.sort((a, b) => Math.abs(a.level - want) - Math.abs(b.level - want));
   const firstChunks = first.reduce((s, j) => s + j.cis.length, 0);
   let firstGot = 0;
-  const got = (job, cj, ci, level, r) => {
-    add(cj, ci, level, r);
+  const got = (job, cj, ci, level, r, tr) => {
+    add(cj, ci, level, r, tr);
     if (job.first) onProgress(++firstGot / firstChunks);
   };
   for (const j of first) j.first = true;
@@ -294,13 +329,14 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   // Chunk by chunk, yielding every ~12 ms so the page stays responsive.
   async function onMain(jobs) {
     const band = { J0: 0, J1: N, layers }, meshers = new Map(); // all rows are here
+    const tm = tiles && tileMesher(tiles, meta.tileBytes, meta.tile_layers, opts);
     let slice = performance.now();
     for (const job of jobs) {
       const key = job.level;
       if (!meshers.has(key)) meshers.set(key, bandMesher(band, job.level, opts));
       for (const ci of job.cis) {
         if (meshes[job.level][job.cj * nc + ci] !== undefined) continue;
-        got(job, job.cj, ci, job.level, meshers.get(key)(ci, job.cj));
+        got(job, job.cj, ci, job.level, meshers.get(key)(ci, job.cj), job.level === 0 && tm ? tm(ci, job.cj) : null);
         if (performance.now() - slice > 12) {
           await new Promise((r) => setTimeout(r));
           slice = performance.now();
@@ -338,7 +374,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
       w.onmessage = ({ data }) => {
         if (failed) return;
         const job = jobs[data.job];
-        if (!data.done) { got(job, data.cj, data.ci, data.level, data.g); return; }
+        if (!data.done) { got(job, data.cj, data.ci, data.level, data.g, data.tg); return; }
         if (firstOpen.delete(job.id) && !firstOpen.size) { timing.first = performance.now() - t0; resolveFirst(); }
         if (!--open) finish();
       };
@@ -347,10 +383,22 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     // Rows round-robin over the workers; each gets its rows' layer bands
     // once (transferred) and then its jobs, the first ones first.
     const owner = (cj) => pool[cj % P];
+    // House tiles by chunk row (of their centre), each row's layer bytes
+    // copied out for its worker.
+    const rowTiles = Array.from({ length: nc }, () => []);
+    for (const t of tiles || []) rowTiles[tileChunk(t, CHUNK, nc)[1]].push(t);
     for (let cj = 0; cj < nc; cj++) {
-      const band = bandFor(layers, N, U, cj * CHUNK, Math.min(N, (cj + 1) * CHUNK));
+      const band = bandFor(layers, N, U, cj * CHUNK, Math.min(N, (cj + 1) * CHUNK), tiles ? TILE_MARK : []);
       band.cj = cj;
-      owner(cj).postMessage({ band }, Object.values(band.layers).map((a) => a.buffer));
+      const transfer = Object.values(band.layers).map((a) => a.buffer);
+      if (rowTiles[cj].length) {
+        const list = withOffsets(rowTiles[cj]), last = list.at(-1);
+        const bytes = new Uint8Array(last.off + tileSize(last));
+        rowTiles[cj].forEach((t, q) => bytes.set(meta.tileBytes.subarray(t.off, t.off + tileSize(t)), list[q].off));
+        band.tiles = { list, bytes };
+        transfer.push(bytes.buffer);
+      }
+      owner(cj).postMessage({ band }, transfer);
       for (const j of first) if (j.cj === cj) owner(cj).postMessage({ job: j.id, cj, level: j.level, cis: j.cis });
     }
     for (const j of later) owner(j.cj).postMessage({ job: j.id, cj: j.cj, level: j.level, cis: j.cis });
@@ -374,7 +422,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     } catch (e) { console.error(e); }
   }
   await firstP;
-  done.then(() => { layers = null; });
+  done.then(() => { layers = null; delete meta.tileBytes; });
 
   // ---- level selection
   function update(ppu) {
@@ -406,7 +454,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   function idle(renderer, budget = 8e6) {
     if (mainLevel < 0) return;
     const todo = [];
-    for (let l = 0; l < levels; l++) for (const m of meshes[l]) if (m && !m.userData.up && m.geometry.attributes.position.array) todo.push(m);
+    for (let l = 0; l < levels; l++) for (const c of meshes[l]) if (c) for (const m of parts(c)) if (!m.userData.up && m.geometry.attributes.position.array) todo.push(m);
     if (!todo.length) return;
     todo.sort((a, b) => Math.abs(a.userData.lod - mainLevel) - Math.abs(b.userData.lod - mainLevel));
     if (!upScene) {
@@ -424,7 +472,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
       upScene.add(p);
       proxies.push(p);
       m.userData.up = true;
-      bytes += m.geometry.userData.quads * 48;
+      bytes += quadBytes(m.geometry);
     }
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(upTarget);
@@ -437,7 +485,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     update, shadowSwap, idle, done, timing,
     get level() { return mainLevel; },
     get levels() { return levels; },
-    /** Quads of the full-detail scene (grid level 0, props, models). */
+    /** Quads of the full-detail scene (grid level 0 with the house tiles, props, models). */
     get quads() { return stats.quads[0] + extra.reduce((a, b) => a + b, 0); },
     get levelQuads() { return stats.quads.slice(0, levels); },
     get bytes() { return stats.bytes + extra.reduce((a, b) => a + b, 0) * 48 + index.bytes; },

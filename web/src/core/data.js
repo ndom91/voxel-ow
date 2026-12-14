@@ -53,10 +53,31 @@ function checkContract(meta, buf) {
   if (buf.length !== want) throw new Error(`build data: ${buf.length} layer bytes, expected ${want}`);
 }
 
-/** -> { meta, view, L } with L.<layer> = Uint8Array(N * N) views into one buffer. */
+// House tiles' layers (meta.tile_data, base64 gzip) -> meta.tileBytes, laid
+// out as in docs/data-contract.md ("House tiles"); the viewer then draws the
+// stepped houses instead if they're broken.
+async function loadTiles(meta) {
+  const b64 = meta.tile_data;
+  delete meta.tile_data;
+  if (!b64 || !meta.tiles?.length || !meta.tile_layers) return;
+  try {
+    const bytes = await gunzip(base64Bytes(b64));
+    const want = meta.tile_layers.length * meta.tiles.reduce((s, t) => s + t.w * t.h, 0);
+    if (bytes.length !== want) throw new Error(`${bytes.length} bytes, expected ${want}`);
+    meta.tileBytes = bytes;
+  } catch (e) {
+    console.warn("house tiles unusable, drawing stepped houses:", e.message || e);
+    delete meta.tiles;
+  }
+}
+
+/** -> { meta, view, L } with L.<layer> = Uint8Array(N * N) views into one
+ *  buffer; with house tiles, meta.tileBytes holds their layers. */
 export async function loadBuild() {
   const { meta, view, gz } = document.getElementById("meta") ? inlinedBuild() : await fetchBuild();
+  const tilesP = loadTiles(meta);
   const buf = await gunzip(gz).catch((e) => { throw new Error(`build data: voxel layers don't unzip (${e.message})`); });
+  await tilesP;
   checkContract(meta, buf);
   const nn = meta.n * meta.n, L = {};
   meta.layers.forEach((k, idx) => (L[k] = buf.subarray(idx * nn, (idx + 1) * nn)));

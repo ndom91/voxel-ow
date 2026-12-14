@@ -63,6 +63,7 @@ OLD_CORE_RADIUS_M = 420
 ORTSKERN_CHURCH_M = 150
 FACHWERK_SHARE = 0.5  # of the old-core houses that qualify; plus every OSM start_date < 1900
 # Building footprint areas (m²) that switch styling on or off.
+PITCH_FEATHER_M = 4.0  # ground around a levelled pitch eases into it over this
 OVERHANG_MIN_M2 = 25  # pitched roofs at least this big get eave/verge overhangs
 SMALL_M2 = 40  # below: garage/shed-like, no windows or doors
 FACHWERK_MIN_M2 = 50  # half-timbering only on old-core houses this big
@@ -104,8 +105,9 @@ class Layers:
     wdir: np.ndarray  # building's wall direction mod 90 degrees: 1 + half-degrees, 0 = none
 
     @classmethod
-    def zeros(cls, n: int) -> Layers:
-        return cls(**{f.name: np.zeros((n, n), np.int16 if f.name in HEIGHT_LAYERS else np.uint8) for f in fields(cls)})
+    def zeros(cls, n: int, rows: int | None = None) -> Layers:
+        shape = (rows or n, n)
+        return cls(**{f.name: np.zeros(shape, np.int16 if f.name in HEIGHT_LAYERS else np.uint8) for f in fields(cls)})
 
 
 LAYERS = [f.name for f in fields(Layers)]
@@ -130,6 +132,8 @@ class Sources:
     osm: osm.OsmResult
     btags: dict[int, dict]  # building index -> tags of its OSM building
     village: np.ndarray  # built-up area (gets sidewalks, gardens)
+    terr_m: np.ndarray | None = None  # smoothed terrain (m) that L.terr quantises; for the house tiles
+    low_eave: np.ndarray | None = None  # per building: LoD2 eave at or below the ground (quantise)
 
     def drop(self, *names: str) -> None:
         for k in names:
@@ -146,6 +150,7 @@ class BuildingStyle:
     chimneys: list  # (i, j, z, height in voxels)
     house: np.ndarray  # residential with windows (gardens, fences, beds)
     street_dir: np.ndarray  # (n_buildings, 2): outward normal of the street-facing wall, 0 if unknown
+    ang: np.ndarray | None = None  # per building: long-side angle of its footprint rectangle (radians)
 
 
 @dataclass
@@ -308,30 +313,67 @@ def load_sources(grid: Grid, pal: Palette) -> Sources:
 def quantise(src: Sources) -> tuple[Layers, float]:
     """Heights -> voxels: terrain, building tops and eaves. Returns fresh
     layers (the rest still zero) and zmin, the height (m) of voxel 0."""
-    res, is_b, bid = src.grid.res, src.is_b, src.bid
+    res = src.grid.res
     zmin = float(np.floor(src.dgm.min())) - 4 * res
-    q = lambda a: np.clip(np.round((a - zmin) / res), 0, 255).astype(np.int16)
     L = Layers.zeros(src.grid.n)
-    L.terr = terr = q(ndi.gaussian_filter(src.dgm, 0.7 / res))
+    src.terr_m = flatten_pitches(ndi.gaussian_filter(src.dgm, 0.7 / res), src.osm.pitch_id, src.grid)
+    L.terr = terr = quantiser(zmin, res)(src.terr_m)
     terr[src.osm.water] -= 1
+    pitched = np.array([b.pitched for b in src.buildings], bool)
+    src.low_eave = building_heights(L, src.lod2_top, src.lod2_eave, src.bid, pitched, zmin, res)
+    return L, zmin
 
-    top, eave = L.top, L.eave
-    top[is_b] = np.maximum(q(src.lod2_top[is_b]), terr[is_b] + 1)
-    has_eave = is_b & np.isfinite(src.lod2_eave)
+
+def flatten_pitches(terr_m: np.ndarray, pitch_id: np.ndarray, grid: Grid) -> np.ndarray:
+    """Sports pitches are levelled in reality, but the DGM slopes across
+    them: set each pitch to its median height and ease the ground around it
+    into that over PITCH_FEATHER_M, so there's no wall at the edge."""
+    out = terr_m.copy()
+    feather = PITCH_FEATHER_M / grid.res
+    for k in range(1, int(pitch_id.max()) + 1):
+        m = pitch_id == k
+        if not m.any():
+            continue
+        flat = float(np.median(terr_m[m]))
+        jj, ii = np.nonzero(m)
+        pad = int(np.ceil(feather)) + 1
+        sl = (slice(max(jj.min() - pad, 0), jj.max() + pad + 1), slice(max(ii.min() - pad, 0), ii.max() + pad + 1))
+        d = ndi.distance_transform_edt(~m[sl])  # 0 on the pitch
+        w = np.clip(1 - d / feather, 0, 1)
+        out[sl] = out[sl] * (1 - w) + flat * w
+    return out
+
+
+def quantiser(zmin: float, res: float):
+    """Heights (m) -> whole voxels above zmin, clipped to a byte (int16)."""
+    return lambda a: np.clip(np.round((a - zmin) / res), 0, 255).astype(np.int16)
+
+
+def building_heights(L: Layers, top_m: np.ndarray, eave_m: np.ndarray, bid: np.ndarray, pitched: np.ndarray, zmin: float, res: float,
+                     low: np.ndarray | None = None) -> np.ndarray:
+    """Building tops and eaves (voxels) into L.top / L.eave from the LoD2
+    heights (m), over L.terr. bid indexes `pitched`. `low` (per building: its
+    eave lies at or below the ground somewhere) is worked out from these
+    cells unless given; returns it."""
+    q = quantiser(zmin, res)
+    is_b = bid >= 0
+    terr, top, eave = L.terr, L.top, L.eave
+    top[is_b] = np.maximum(q(top_m[is_b]), terr[is_b] + 1)
+    has_eave = is_b & np.isfinite(eave_m)
     eave[is_b] = top[is_b]
-    eave[has_eave] = np.minimum(q(src.lod2_eave[has_eave]), top[has_eave])
+    eave[has_eave] = np.minimum(q(eave_m[has_eave]), top[has_eave])
     # Some LoD2 eaves sit at or below the ground (~40 buildings, flat or with
     # no roof type: the attribute holds the ground height). Every visible
     # voxel is then "above the eave", so the viewer draws no storeys, windows
     # or doors. Flat roofs drop such an eave as if it were missing (eave =
     # top, like flat roofs without one); pitched roofs clamp it to the ground.
-    pitched = np.array([b.pitched for b in src.buildings], bool)
-    low = np.zeros(len(src.buildings), bool)
-    low[bid[is_b & (eave <= terr)]] = True
+    if low is None:
+        low = np.zeros(len(pitched), bool)
+        low[bid[is_b & (eave <= terr)]] = True
     flat_low = is_b & (low & ~pitched)[np.maximum(bid, 0)]
     eave[flat_low] = top[flat_low]
     eave[is_b] = np.maximum(eave[is_b], terr[is_b])
-    return L, zmin
+    return low
 
 
 def canopy_height(src: Sources) -> np.ndarray:
@@ -500,7 +542,7 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
     dop_flat = src.dop.reshape(-1, 3)
     nb = len(buildings)
     style = BuildingStyle(np.zeros(nb, np.uint8), np.zeros(nb, bool), np.zeros(nb, bool), [],
-                          np.zeros(nb, bool), np.zeros((nb, 2)))
+                          np.zeros(nb, bool), np.zeros((nb, 2)), np.zeros(nb))
     doors = houses = fachwerk = shuttered = 0
     for k, b in enumerate(buildings):
         cells = order[starts[k] : ends[k]]
@@ -514,6 +556,7 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
         church = fcode in CHURCH_FUNCTIONS or btype in ("church", "chapel") or tags.get("amenity") == "place_of_worship"
         h = stable_hash(b.gid)
         _, short_m, ang = footprint_rect(b)
+        style.ang[k] = ang
         L.wdir[cj, ci] = wdir_code(ang)
 
         # Roof: sunlit half of the orthophoto pixels, snapped to the palette.
@@ -598,15 +641,25 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
     return style
 
 
-def add_ridge_caps(src: Sources, L: Layers, ridged: np.ndarray) -> None:
-    """Darker variant of the roof colour along pitched ridges."""
-    pal = src.pal
-    ridge_lut = np.arange(256, dtype=np.uint8)
+def ridge_lut(pal: Palette, inverse: bool = False) -> np.ndarray:
+    """Palette index map: roof colour -> its ridge-cap variant (or back)."""
+    lut = np.arange(256, dtype=np.uint8)
     for name in RIDGED_ROOFS:
-        ridge_lut[pal[f"roof_{name}"]] = pal[f"roof_{name}_ridge"]
-    ridge = ridge_mask(L.top, src.bid) & src.is_b & ridged[src.bid] & (L.roof != pal["roof_solar"])
-    L.roof[ridge] = ridge_lut[L.roof[ridge]]
-    log(f"ridge caps: {ridge.sum()} cells")
+        a, b = pal[f"roof_{name}"], pal[f"roof_{name}_ridge"]
+        lut[b if inverse else a] = a if inverse else b
+    return lut
+
+
+def ridge_caps(pal: Palette, L: Layers, bid: np.ndarray, ridged: np.ndarray) -> int:
+    """Darker variant of the roof colour along pitched ridges (L.top and
+    L.roof over the building index bid). -> number of cells."""
+    ridge = ridge_mask(L.top, bid) & (bid >= 0) & ridged[bid] & (L.roof != pal["roof_solar"])
+    L.roof[ridge] = ridge_lut(pal)[L.roof[ridge]]
+    return int(ridge.sum())
+
+
+def add_ridge_caps(src: Sources, L: Layers, ridged: np.ndarray) -> None:
+    log(f"ridge caps: {ridge_caps(src.pal, L, src.bid, ridged)} cells")
 
 
 def place_models(src: Sources, L: Layers, zmin: float) -> Models:
@@ -964,16 +1017,21 @@ def add_flowers(src: Sources, L: Layers, g: Gardens) -> None:
 
 
 def add_overhangs(src: Sources, L: Layers, block: np.ndarray, style: BuildingStyle) -> None:
+    log(f"overhangs: {overhangs(L, src.bid, block, style, src.grid.cells(1))} cells")
+
+
+def overhangs(L: Layers, bid: np.ndarray, block: np.ndarray, style: BuildingStyle, clear: int) -> int:
     """Eave/verge overhangs: a one-voxel roof slab on free cells around
-    pitched roofs, at the lowest adjacent roof top, so it steps along gables.
-    Stored in the floating-segment layers the trees use."""
-    n, is_b, bid = src.grid.n, src.is_b, src.bid
+    pitched roofs, at the lowest adjacent roof top, so it steps along gables,
+    and only where it clears the ground by more than `clear` voxels. Stored
+    in the floating-segment layers the trees use. -> number of cells."""
+    is_b = bid >= 0
     eligible = is_b & style.overhang[bid] & ~block
     free = ~is_b & (L.top == 0) & (L.ct == 0) & ~block
     base_cell = np.where(is_b, style.base_roof[bid], 0).astype(np.uint8)
     BIG = 1 << 14  # above any height; fits the int16 layers
-    oh_h = np.full((n, n), BIG, np.int32)
-    oh_c = np.zeros((n, n), np.uint8)
+    oh_h = np.full(bid.shape, BIG, np.int32)
+    oh_c = np.zeros(bid.shape, np.uint8)
     for di in (-1, 0, 1):
         for dj in (-1, 0, 1):
             if di or dj:
@@ -981,10 +1039,240 @@ def add_overhangs(src: Sources, L: Layers, block: np.ndarray, style: BuildingSty
                 lower = t < oh_h
                 oh_h[lower] = t[lower]
                 oh_c[lower] = shift(base_cell, di, dj, 0)[lower]
-    oh = free & (oh_h < BIG) & (oh_h - 1 > L.terr + src.grid.cells(1))
+    oh = free & (oh_h < BIG) & (oh_h - 1 > L.terr + clear)
     L.cb[oh], L.ct[oh], L.cc[oh] = oh_h[oh] - 1, oh_h[oh], oh_c[oh]
     L.cb[block] = L.ct[block] = L.cc[block] = 0
-    log(f"overhangs: {oh.sum()} cells")
+    return int(oh.sum())
+
+
+# --------------------------------------------------------------------------
+# House tiles: rotated grids for houses that stand askew to the world grid
+
+
+TILE_MIN_OFF_DEG = 4  # buildings this far off the grid (wall angle mod 90) get a tile
+TILE_MERGE_DEG = 3  # touching buildings this close in angle share a tile
+TILE_TOUCH = 2  # "touching": within this many cells (Chebyshev), i.e. a gap of up to one cell
+TILE_MARGIN = 2  # cells around the footprints: eave overhangs and door steps
+TILE_GROUND = 2  # tile ground colours only this many cells (Chebyshev) around its buildings, else 0
+TILE_LAYERS = ["terr", "top", "eave", "roof", "wall", "ground", "flags", "cb", "ct", "cc"]  # wdir is 0: walls are straight
+DOOR_BITS = FLAG_DOOR | (3 << DOOR_DIR_SHIFT)
+
+
+@dataclass
+class Tiles:
+    """House tiles (see docs/data-contract.md, "House tiles")."""
+
+    meta: list  # {x, y, a, w, h} per tile
+    layers: list  # Layers per tile (h rows x w columns)
+    marker: np.ndarray  # n x n uint16: tile index + 1 on the world cells of tiled buildings, 0 elsewhere
+    chimneys: list  # style.chimneys with tiled buildings' chimneys moved onto their tile ridge
+
+
+def tile_groups(src: Sources, style: BuildingStyle, block: np.ndarray, cnt: np.ndarray) -> list[list[int]]:
+    """Buildings askew to the grid, grouped: touching buildings whose wall
+    angles (mod 90) agree within TILE_MERGE_DEG share a tile (union-find)."""
+    bid, n, nb = src.bid, src.grid.n, len(src.buildings)
+    theta = np.degrees(style.ang) % 90
+    blocked = np.zeros(nb, bool)
+    blocked[bid[block & src.is_b]] = True
+    cand = (np.minimum(theta, 90 - theta) > TILE_MIN_OFF_DEG) & (cnt > 0) & ~blocked
+
+    def at(i, j):
+        inside = (i >= 0) & (i < n) & (j >= 0) & (j < n)
+        return np.where(inside, bid[j.clip(0, n - 1), i.clip(0, n - 1)], -1)
+
+    cj, ci = np.nonzero(src.is_b & cand[np.maximum(bid, 0)])
+    k = bid[cj, ci]
+    edge = np.zeros(len(k), bool)
+    for di, dj in DIRS:
+        edge |= at(ci + di, cj + dj) != k
+    cj, ci, k = cj[edge], ci[edge], k[edge]
+    pairs = []
+    for dj in range(-TILE_TOUCH, TILE_TOUCH + 1):
+        for di in range(-TILE_TOUCH, TILE_TOUCH + 1):
+            o = at(ci + di, cj + dj)
+            sel = (o >= 0) & (o != k)
+            sel[sel] &= cand[o[sel]]
+            pairs.append(np.minimum(k[sel], o[sel]).astype(np.int64) * nb + np.maximum(k[sel], o[sel]))
+    parent = list(range(nb))
+
+    def root(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for code in np.unique(np.concatenate(pairs)):
+        a, b = divmod(int(code), nb)
+        d = abs(theta[a] - theta[b]) % 90
+        if min(d, 90 - d) <= TILE_MERGE_DEG:
+            parent[root(b)] = root(a)
+    groups: dict[int, list[int]] = {}
+    for b in np.nonzero(cand)[0]:
+        groups.setdefault(root(int(b)), []).append(int(b))
+    return sorted(groups.values())
+
+
+def tile_frame(src: Sources, members: list[int], style: BuildingStyle, cnt: np.ndarray) -> tuple[Grid, dict]:
+    """The tile grid for a group: turned to the group's mean wall angle (the
+    representative in (-45, 45] degrees), around its LoD2 footprint points
+    plus TILE_MARGIN cells. -> (grid, meta entry)."""
+    grid = src.grid
+    res = grid.res
+    th = np.radians(np.degrees(style.ang[members]) % 90)
+    a = math.degrees(np.angle((cnt[members] * np.exp(4j * th)).sum()) / 4) % 90
+    a = round(a - 90 if a > 45 else a, 3)
+    c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+    pts = np.vstack([np.vstack(src.buildings[k].roofs)[:, :2] for k in members]) - (grid.x0, grid.y0)
+    u, v = pts @ (c, s), pts @ (-s, c)
+    m = TILE_MARGIN * res
+    u0, v0 = u.min() - m, v.min() - m
+    w, h = int(np.ceil((u.max() + m - u0) / res)), int(np.ceil((v.max() + m - v0) / res))
+    x, y = round((u0 * c - v0 * s) / res, 4), round((u0 * s + v0 * c) / res, 4)  # world cells, as exported
+    return Grid(grid.x0 + x * res, grid.y0 + y * res, w, res, rot=a, nj=h), {"x": x, "y": y, "a": a, "w": w, "h": h}
+
+
+def majority(a: np.ndarray) -> int:
+    return int(np.bincount(a).argmax())
+
+
+def house_tiles(src: Sources, L: Layers, block: np.ndarray, style: BuildingStyle, chimneys: list, zmin: float) -> Tiles:
+    """A rotated voxel grid per askew house (or row of touching houses), with
+    the world layers recomputed in its frame: LoD2 heights, the world's
+    colours and facade flags per building, the door on the nearest straight
+    wall, ridge caps and overhangs. The world grid is left as it is."""
+    grid, pal, bid = src.grid, src.pal, src.bid
+    n, res, nb = grid.n, grid.res, len(src.buildings)
+    order = np.argsort(bid.ravel(), kind="stable")
+    bounds = np.searchsorted(bid.ravel()[order], np.arange(-1, nb) + 1)  # building k: order[bounds[k]:bounds[k + 1]]
+    cnt = np.diff(bounds)
+    groups = tile_groups(src, style, block, cnt)
+    pitched = np.array([b.pitched for b in src.buildings], bool)
+    unridge = ridge_lut(pal, inverse=True)
+    q = quantiser(zmin, res)
+    door_h = grid.cells(2.5)
+    chim_at = {int(bid[c[1], c[0]]): x for x, c in enumerate(chimneys)}
+    chimneys = list(chimneys)
+    marker = np.zeros((n, n), np.uint16)
+    meta, layers = [], []
+    for t, members in enumerate(groups):
+        tg, entry = tile_frame(src, members, style, cnt)
+        w, h = tg.n, tg.rows
+        c, s = tg.cs()
+        TI, TJ = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+        wx, wy = entry["x"] + TI * c - TJ * s, entry["y"] + TI * s + TJ * c  # cell centres, world cells
+        inside = (wx >= 0) & (wx < n) & (wy >= 0) & (wy < n)
+        wi, wj = np.floor(wx).astype(int).clip(0, n - 1), np.floor(wy).astype(int).clip(0, n - 1)
+
+        T = Layers.zeros(w, h)
+        T.terr = q(ndi.map_coordinates(src.terr_m, [wy - 0.5, wx - 0.5], order=1, mode="nearest"))
+        T.terr[src.osm.water[wj, wi]] -= 1
+        hits, top_m, eave_m, lb = bld.rasterize(tg, only=[src.buildings[k] for k in members])
+        kid = {id(src.buildings[k]): k for k in members}
+        tbid = np.array([kid[id(b)] for b in hits] + [-1], np.int32)[lb]
+        tbid[~inside] = -1
+        building_heights(T, top_m, eave_m, tbid, pitched, zmin, res, low=src.low_eave)
+        isb = tbid >= 0
+        kb = tbid[isb]
+        same = bid[wj[isb], wi[isb]] == kb
+        T.roof[isb] = np.where(same, unridge[L.roof[wj[isb], wi[isb]]], style.base_roof[kb])
+        T.ground = tile_ground(src, L, wi, wj, isb)
+
+        outer = [isb & ~shift(isb, di, dj, False) for di, dj in DIRS]  # open neighbour in DIRS[d]
+        for k in members:
+            cells = order[bounds[k] : bounds[k + 1]]
+            mine = tbid == k
+            marker.ravel()[cells] = t + 1
+            if not mine.any():
+                continue
+            wf = L.flags.ravel()[cells]
+            T.wall[mine] = majority(L.wall.ravel()[cells])
+            T.flags[mine] = majority(wf & (0xFF ^ DOOR_BITS ^ FLAG_BOXES))
+            door = (wf & FLAG_DOOR) > 0
+            if door.any():
+                dj_, di_ = np.divmod(cells[door], n)
+                dd = int(wf[door][0] >> DOOR_DIR_SHIFT) & 3
+                sd = style.street_dir[k] if style.street_dir[k].any() else np.array(DIRS[dd], float)
+                dt = int(np.argmax([(sd[0] * c + sd[1] * s) * a + (-sd[0] * s + sd[1] * c) * b for a, b in DIRS]))
+                px, py = di_.mean() + 0.5 + DIRS[dd][0] / 2 - entry["x"], dj_.mean() + 0.5 + DIRS[dd][1] / 2 - entry["y"]
+                tile_door(T, mine & outer[dt], door_h, dt, (px * c + py * s, -px * s + py * c), grid.cells(1.0))
+                if (wf & FLAG_BOXES).any():
+                    T.flags[mine & outer[dt]] |= FLAG_BOXES
+        ridge_caps(pal, T, tbid, style.ridged)
+        overhangs(T, tbid, np.zeros((h, w), bool), style, grid.cells(1))
+        for k in members:
+            if k in chim_at:
+                chimneys[chim_at[k]] = tile_chimney(src, T, tbid, k, style, tg, entry)
+        meta.append(entry)
+        layers.append(T)
+    sizes = np.bincount([len(g) for g in groups])
+    covered = (marker > 0).sum() / max(1, src.is_b.sum())
+    log(f"house tiles: {len(groups)} tiles, {sum(map(len, groups))} buildings, group sizes {({k: int(v) for k, v in enumerate(sizes) if v})}, "
+        f"{covered:.0%} of building cells, {sum(m['w'] * m['h'] for m in meta)} tile cells")
+    return Tiles(meta, layers, marker, chimneys)
+
+
+def tile_ground(src: Sources, L: Layers, wi: np.ndarray, wj: np.ndarray, isb: np.ndarray) -> np.ndarray:
+    """Tile ground colours: the world ground under each tile cell (wi, wj),
+    or the nearest open cell's where that is a building; 0 further than
+    TILE_GROUND cells from the tile's buildings (isb)."""
+    i0, j0 = max(0, wi.min() - 3), max(0, wj.min() - 3)
+    win_b = src.is_b[j0 : wj.max() + 4, i0 : wi.max() + 4]
+    _, (nj, ni) = ndi.distance_transform_edt(win_b, return_indices=True)
+    g = L.ground[nj[wj - j0, wi - i0] + j0, ni[wj - j0, wi - i0] + i0]
+    g[~ndi.binary_dilation(isb, np.ones((3, 3), bool), iterations=TILE_GROUND)] = 0
+    return g
+
+
+def tile_door(T: Layers, wall: np.ndarray, door_h: int, dt: int, p: tuple[float, float], width: int) -> None:
+    """Door on a tile: the run of `width` cells on the outer wall facing
+    DIRS[dt] (cells `wall`) nearest point p (tile cells), preferring cells
+    with room for the door."""
+    di, dj = DIRS[dt]
+    ai, aj = abs(dj), abs(di)  # runs along the wall
+    tall = wall & (T.eave - T.terr >= door_h)
+    cand = tall if tall.any() else wall
+    cj, ci = np.nonzero(cand)
+    if not len(ci):
+        return
+    # Distance from each cell's wall face to p.
+    d = np.hypot(ci + 0.5 + di / 2 - p[0], cj + 0.5 + dj / 2 - p[1])
+    i, j = int(ci[d.argmin()]), int(cj[d.argmin()])
+    h, w = cand.shape
+    best = None
+    for off in range(-(width - 1), 1):
+        run = [(i + (off + x) * ai, j + (off + x) * aj) for x in range(width)]
+        if all(0 <= a < w and 0 <= b < h and cand[b, a] for a, b in run):
+            centre = np.mean(run, axis=0) + 0.5
+            dist = abs((centre[0] - p[0]) * ai + (centre[1] - p[1]) * aj)
+            if best is None or dist < best[0]:
+                best = (dist, run)
+    for a, b in best[1] if best else [(i, j)]:
+        T.flags[b, a] |= FLAG_DOOR | (dt << DOOR_DIR_SHIFT)
+
+
+def tile_chimney(src: Sources, T: Layers, tbid: np.ndarray, k: int, style: BuildingStyle, tg: Grid, entry: dict) -> tuple:
+    """style_buildings' chimney for building k, placed on its tile ridge
+    instead: a third (or two thirds) of the way along, one cell down the
+    slope. -> the world prop column (i, j, z, height)."""
+    h = stable_hash(src.buildings[k].gid)
+    cj, ci = np.nonzero(tbid == k)
+    tv = T.top[cj, ci]
+    ridge = int(tv.max())
+    on = np.nonzero(tv == ridge)[0]
+    rel = (math.degrees(style.ang[k]) - tg.rot) % 180
+    along_i = min(rel, 180 - rel) < 45  # the ridge runs along the tile's i axis
+    u = (ci if along_i else cj)[on]
+    frac = 1 / 3 if h & 1 else 2 / 3
+    r = on[np.argmin(np.abs(u - (u.min() + frac * (u.max() - u.min()))))]
+    side = 1 if h & 2 else -1
+    i2, j2 = (ci[r], cj[r] + side) if along_i else (ci[r] + side, cj[r])
+    ok = 0 <= i2 < tg.n and 0 <= j2 < tg.rows and tbid[j2, i2] == k and T.top[j2, i2] < ridge
+    ti, tj = (i2, j2) if ok else (ci[r], cj[r])
+    z = int(T.top[tj, ti])
+    c, s = tg.cs()
+    x, y = entry["x"] + (ti + 0.5) * c - (tj + 0.5) * s, entry["y"] + (ti + 0.5) * s + (tj + 0.5) * c
+    return (math.floor(x), math.floor(y), z, ridge + src.grid.cells(1.0) - z)
 
 
 def place_props(src: Sources, L: Layers, block: np.ndarray, col_top: np.ndarray, chimneys: list, fruit: list):
@@ -1065,18 +1353,21 @@ def place_labels(src: Sources, L: Layers, model_top: dict, col_top: np.ndarray, 
     return labels + bus_labels
 
 
-def export(name: str, src: Sources, L: Layers, models: Models, **parts) -> None:
+def export(name: str, src: Sources, L: Layers, models: Models, tiles: Tiles | None = None, **parts) -> None:
     """Write data/build/<name>.{bin.gz,json} and the preview. `parts` are the
     remaining meta entries (props, labels, floodlights, pitch, landmarks)."""
     grid, pal = src.grid, src.pal
     over = max([int(a.max()) for a in (L.terr, L.top, L.ct)] + [v[4] for v in models.top.values()])
     if over > 255:
         raise SystemExit(f"height {over} exceeds 255 voxels; raise --res")
-    blob = gzip.compress(b"".join(u8(k, getattr(L, k)).tobytes() for k in LAYERS), 6)
+    world = [(k, getattr(L, k)) for k in LAYERS]
+    if tiles:
+        world += [("tile_lo", tiles.marker & 0xFF), ("tile_hi", tiles.marker >> 8)]
+    blob = gzip.compress(b"".join(u8(k, a).tobytes() for k, a in world), 6)
 
     meta = {
         "version": FORMAT_VERSION, "name": name, "n": grid.n, "res": grid.res,
-        "layers": LAYERS, "palette": pal.colors, "pal": pal.names,
+        "layers": [k for k, _ in world], "palette": pal.colors, "pal": pal.names,
         "props": [list(p) for p in parts["props"]], "labels": parts["labels"], "floodlights": parts["floodlights"],
         "pitch": parts["pitch"], "fixtures": json.loads((ROOT / "data/fixtures.json").read_text()),
         "models": [
@@ -1091,6 +1382,10 @@ def export(name: str, src: Sources, L: Layers, models: Models, **parts) -> None:
         "geo": geo_affine(grid), "landmarks": parts["landmarks"], "ways": src.osm.ways,
         "buildings": len(src.buildings), "attribution": "Geodaten: © HVBG Hessen (dl-de/by-2-0) · Karte: © OpenStreetMap-Mitwirkende (ODbL)",
     }
+    if tiles:
+        tile_blob = gzip.compress(b"".join(u8(f"tile {t} {k}", getattr(T, k)).tobytes() for t, T in enumerate(tiles.layers) for k in TILE_LAYERS), 6)
+        meta |= {"tiles": tiles.meta, "tile_layers": TILE_LAYERS, "tile_data": base64.b64encode(tile_blob).decode()}
+        log(f"house tiles: {len(tile_blob) / 1e6:.2f} MB gz")
     out_dir = ROOT / "data/build"
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"{name}.bin.gz").write_bytes(blob)
@@ -1105,6 +1400,7 @@ def main() -> None:
     ap.add_argument("--size", type=float, default=CROP_M)
     ap.add_argument("--center", type=str, default=f"{CENTER[0]},{CENTER[1]}")
     ap.add_argument("--name", type=str, default=None)
+    ap.add_argument("--no-tiles", action="store_true", help="no rotated house tiles (the output of builds before them)")
     args = ap.parse_args()
 
     lat, lon = map(float, args.center.split(","))
@@ -1128,13 +1424,17 @@ def main() -> None:
     add_overhangs(src, L, models.block, style)
     add_beds(src, L, g, style)
     add_flowers(src, L, g)
+    # Before place_props, which turns the chimneys into props; nothing after it changes L.
+    tiles = None if args.no_tiles else house_tiles(src, L, models.block, style, chimneys, zmin)
+    if tiles:
+        chimneys = tiles.chimneys
 
     col_top = np.maximum(L.terr, L.top)
     props, bus_labels, floodlights, pitch = place_props(src, L, models.block, col_top, chimneys, fruit)
     labels = place_labels(src, L, models.top, col_top, bus_labels)
     # Clickable landmarks (data/landmarks.json, from fetch_wiki.py).
     landmarks = lm.export(grid, src.bid, models.block, models.top, labels, col_top, L.terr, log)
-    export(args.name or f"ow_{grid.res:g}m", src, L, models,
+    export(args.name or f"ow_{grid.res:g}m", src, L, models, tiles,
            props=props, labels=labels, floodlights=floodlights, pitch=pitch, landmarks=landmarks)
 
 

@@ -16,8 +16,11 @@ const FACE_ANGLE = [0, Math.PI, Math.PI / 2, 1.5 * Math.PI]; // face index -> no
 
 /** Layers the chunk mesher reads (wdir is optional: older builds lack it). */
 export const MESH_LAYERS = ["terr", "top", "eave", "roof", "wall", "ground", "flags", "cb", "ct", "cc", "wdir"];
-/** Layers whose facade walk (isHouse) reaches up to wallCap(U) cells along a wall. */
-export const WALK_LAYERS = ["terr", "top", "flags"];
+/** House tile marker layers (docs/data-contract.md, "House tiles"). */
+export const TILE_MARK = ["tile_lo", "tile_hi"];
+/** Layers whose facade walk (isHouse) reaches up to wallCap(U) cells along a
+ *  wall; the tile marker clears top and flags, so it comes along. */
+export const WALK_LAYERS = ["terr", "top", "flags", ...TILE_MARK];
 /** Longest wall the facade pattern measures, in cells. */
 export const wallCap = (U) => Math.round(60 * U);
 /** Chunk edge in cells. */
@@ -38,6 +41,24 @@ export function glowClasser(P) {
     if (ci !== P.window) return 0;
     return 1 + ((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0) % 30;
   };
+}
+
+/** Bounding box and sphere of the first v vertices of pos (4 values each, x y z first). */
+function bounds(pos, v) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let o = 0; o < v * 4; o += 4) {
+    const x = pos[o], y = pos[o + 1], z = pos[o + 2];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  let r2 = 0;
+  for (let o = 0; o < v * 4; o += 4) {
+    const dx = pos[o] - cx, dy = pos[o + 1] - cy, dz = pos[o + 2] - cz, d = dx * dx + dy * dy + dz * dz;
+    if (d > r2) r2 = d;
+  }
+  return { box: [x0, y0, z0, x1, y1, z1], sphere: [cx, cy, cz, Math.sqrt(r2)] };
 }
 
 // Compact vertices: Int16x4 position (voxel corners are integers, |x| <= N/2)
@@ -84,20 +105,7 @@ export class Builder {
     const v = this.vn;
     if (!v) return null;
     const pos = this.pos.slice(0, v * 4), col = this.col.slice(0, v * 4);
-    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-    for (let o = 0; o < v * 4; o += 4) {
-      const x = pos[o], y = pos[o + 1], z = pos[o + 2];
-      if (x < x0) x0 = x; if (x > x1) x1 = x;
-      if (y < y0) y0 = y; if (y > y1) y1 = y;
-      if (z < z0) z0 = z; if (z > z1) z1 = z;
-    }
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
-    let r2 = 0;
-    for (let o = 0; o < v * 4; o += 4) {
-      const dx = pos[o] - cx, dy = pos[o + 1] - cy, dz = pos[o + 2] - cz, d = dx * dx + dy * dy + dz * dz;
-      if (d > r2) r2 = d;
-    }
-    return { pos, col, quads: v / 4, box: [x0, y0, z0, x1, y1, z1], sphere: [cx, cy, cz, Math.sqrt(r2)] };
+    return { pos, col, quads: v / 4, ...bounds(pos, v) };
   }
 }
 
@@ -125,20 +133,25 @@ export function greedy(keys, w, h, emit, used = new Uint8Array(w * h)) {
  * cell (i, j) is at index (j - J0) * N + i, and every row the chunk's faces
  * look at must be present (the facade walk needs wallCap(U) rows of terr,
  * top and flags beyond the chunk, the rest one row). n is the grid size in
- * cells; S the cell size in world units (1, or 2 / 4 for the coarse LODs,
- * whose heights stay in voxels). U = voxels per metre (vertical facade
- * sizes; the horizontal ones use cells per metre, U / S).
- * Returns chunk(ci, cj) -> Builder.finish() result.
+ * cells (nh its rows, if not square); S the cell size in world units (1,
+ * or 2 / 4 for the coarse LODs, whose heights stay in voxels). U = voxels
+ * per metre (vertical facade sizes; the horizontal ones use cells per metre,
+ * U / S). tile: a house tile, see below.
+ * Returns chunk(ci, cj, into?) -> Builder.finish() result.
  */
-export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) {
+export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 0, S = 1, tile = false }) {
   const { terr, top, eave, roof, wall, ground, flags, cb, ct, cc } = L;
   const wdir = L.wdir || null;
   const OFF = J0 * N, HALF = (N * S) / 2, UH = U / S;
+  // tile: a house tile (N x NH cells, see TileBuilder), buildings only. No
+  // ground columns: building walls go down to one voxel below their terr (the
+  // world's ground meets them there), and the ground beside a wall doesn't
+  // hide it. Corners in tile-local units, X = i, Z = -j.
   // Coarsest level: the step faces of a roof are lit like its top. Its steps
   // are 4 cells wide and would show as bright and dark bands, where the
   // other levels' steps are about a pixel and blend. Marked in the run colour.
   const UPLIT = S >= 4 ? 256 : 0;
-  const wx = (i) => i * S - HALF, wz = (j) => HALF - j * S;
+  const wx = tile ? (i) => i : (i) => i * S - HALF, wz = tile ? (j) => -j : (j) => HALF - j * S;
   const vox = (m) => Math.max(1, Math.round(m * U)), voxH = (m) => Math.max(1, Math.round(m * UH));
 
   // Facade pattern sizes in metres, as whole voxels (heights) or cells.
@@ -169,8 +182,8 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     const a = Math.max(cb[k], h1(k));
     return ct[k] > a ? a : 0;
   };
-  const isBuilding = (i, j) => i >= 0 && j >= 0 && i < N && j < N && top[j * N + i - OFF] > terr[j * N + i - OFF];
-  const isHouse = (i, j) => i >= 0 && j >= 0 && i < N && j < N && flags[j * N + i - OFF] !== 0 && top[j * N + i - OFF] > terr[j * N + i - OFF];
+  const isBuilding = (i, j) => i >= 0 && j >= 0 && i < N && j < NH && top[j * N + i - OFF] > terr[j * N + i - OFF];
+  const isHouse = (i, j) => i >= 0 && j >= 0 && i < N && j < NH && flags[j * N + i - OFF] !== 0 && top[j * N + i - OFF] > terr[j * N + i - OFF];
 
   function topColor(k) {
     return top[k] > terr[k] ? roof[k] : ground[k] || P.grass1;
@@ -178,7 +191,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
 
   // wdir values whose walls are at least 8 degrees off the grid.
   const ROTATED = Array.from({ length: 256 }, (_, v) => v > 0 && v <= 181 && Math.min(v - 1, 181 - v) >= 16);
-  const isWdir = (i, j) => i >= 0 && j >= 0 && i < N && j < N && wdir[j * N + i - OFF] !== 0 && top[j * N + i - OFF] > terr[j * N + i - OFF];
+  const isWdir = (i, j) => i >= 0 && j >= 0 && i < N && j < NH && wdir[j * N + i - OFF] !== 0 && top[j * N + i - OFF] > terr[j * N + i - OFF];
   // Lighting-normal override (Builder.quad's wn) for side face d of cell
   // (i, j) of a building whose walls run at an angle to the grid (wdir).
   // A rotated wall is a staircase of faces in two grid directions; every face
@@ -198,7 +211,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
 
   // Does cell (i, j) hold a door facing d?
   const isDoor = (i, j, d) => {
-    if (i < 0 || j < 0 || i >= N || j >= N) return false;
+    if (i < 0 || j < 0 || i >= N || j >= NH) return false;
     const g = flags[j * N + i - OFF];
     return (g & FLAG_DOOR) !== 0 && ((g >> 3) & 3) === d;
   };
@@ -369,13 +382,16 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
   };
   function cellRuns(i, j, d) {
     const k = j * N + i - OFF, ni = i + DI[d], nj = j + DJ[d];
-    let hn = 0, n0 = 0, n1 = 0;
-    if (ni >= 0 && nj >= 0 && ni < N && nj < N) {
+    let hn = 0, n0 = 0, n1 = 0, hg = 0;
+    if (ni >= 0 && nj >= 0 && ni < N && nj < NH) {
       const nk = nj * N + ni - OFF;
-      hn = h1(nk); n0 = canLo(nk); n1 = n0 ? ct[nk] : 0;
+      hn = hg = h1(nk); n0 = canLo(nk); n1 = n0 ? ct[nk] : 0;
+      if (tile && top[nk] <= terr[nk]) hn = 0; // open ground: the wall shows down to its foot
     }
     let n = 0;
-    const ne = expose(0, h1(k), hn, n0, n1);
+    // Tile walls go down to one voxel below their terr; tile ground has none.
+    const foot = tile ? Math.max(0, terr[k] - 1) : 0;
+    const ne = tile && top[k] <= terr[k] ? 0 : expose(foot, h1(k), hn, n0, n1);
     if (ne) {
       // Rotated walls: the wall's normal, except on roof steps.
       const wnv = wdir && wdir[k] && top[k] > terr[k] ? wallNormal(i, j, d, wdir[k]) : 0, wn = wnv << 9;
@@ -397,12 +413,12 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
         const ai = d < 2 ? 0 : 1, aj = 1 - ai, t = fT;
         // Flower box in front of the ground-floor window's sill row.
         if (fBoxM >= 0 && fBoxHash < BOX_SHARE && !fNearDoor && t + SILL + WIN_H <= fEv - 1) {
-          onWall(i, j, d, t + SILL - 1, P.flower_box, fBoxM > 0, fBoxM < WIN_W - 1, hn, n0, n1);
+          onWall(i, j, d, t + SILL - 1, P.flower_box, fBoxM > 0, fBoxM < WIN_W - 1, hg, n0, n1);
         }
         // Step in front of the door, where the ground outside is level with
         // the house or one voxel lower.
-        if (fDoor && hn <= t && hn >= t - 1) {
-          onWall(i, j, d, hn, P.step, isDoor(i - ai, j - aj, d), isDoor(i + ai, j + aj, d), hn, n0, n1);
+        if (fDoor && hg <= t && hg >= t - 1) {
+          onWall(i, j, d, hg, P.step, isDoor(i - ai, j - aj, d), isDoor(i + ai, j + aj, d), hg, n0, n1);
         }
       }
     }
@@ -414,17 +430,19 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     return n;
   }
 
-  return function chunk(ci, cj) {
-    B = newBuilder();
+  // into: a builder to add to (house tiles of a chunk share one); then the
+  // result is that builder's to finish.
+  return function chunk(ci, cj, into = null) {
+    B = into || newBuilder();
     const i0 = ci * CHUNK, j0 = cj * CHUNK;
-    const w = Math.min(CHUNK, N - i0), h = Math.min(CHUNK, N - j0);
+    const w = Math.min(CHUNK, N - i0), h = Math.min(CHUNK, NH - j0);
     const keys = new Int32Array(w * h), used = new Uint8Array(w * h);
 
     // Tops of the ground/building column.
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const k = (j0 + y) * N + i0 + x - OFF;
       const hh = h1(k);
-      keys[y * w + x] = canLo(k) === hh ? -1 : hh * 256 + topColor(k);
+      keys[y * w + x] = canLo(k) === hh || (tile && top[k] <= terr[k]) ? -1 : hh * 256 + topColor(k);
     }
     greedy(keys, w, h, (x, y, ww, hh, key) => {
       const Y = key >> 8, X0 = wx(i0 + x), X1 = wx(i0 + x + ww), Z0 = wz(j0 + y), Z1 = wz(j0 + y + hh);
@@ -479,7 +497,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
         for (let o = 0; o < no; o++) emit(line, open[o * 4 + 3], lineLen, open[o * 4], open[o * 4 + 1], open[o * 4 + 2]);
       }
     }
-    return B.finish();
+    return into ? null : B.finish();
   };
 }
 
@@ -569,6 +587,155 @@ export function downsample(L, n, J0, c0, c1, f) {
   return out;
 }
 
+/**
+ * Full-detail world layers with the tiled houses taken out (they're drawn
+ * from their house tiles instead): a copy of the band's layers in which every
+ * marked cell (tile_lo/tile_hi) is open ground at its terr, coloured like
+ * the nearest open ground (the world ground under a house is the photo's
+ * roof colour), and the world's one-voxel eave overhangs of those houses are
+ * gone (the tiles have their own). rows = rows in the band. Returns L itself
+ * if nothing is marked.
+ */
+export function untile(L, n, rows) {
+  const lo = L.tile_lo, hi = L.tile_hi, { terr, top, cb, ct } = L, len = rows * n;
+  const mk = (k) => (lo[k] | hi[k]) !== 0, marked = [];
+  for (let k = 0; k < len; k++) if (mk(k)) marked.push(k);
+  if (!marked.length) return L;
+  const out = { ...L, top: top.slice(), flags: L.flags.slice(), ground: L.ground.slice(), ct: ct.slice() };
+  for (const k of marked) { out.top[k] = 0; out.flags[k] = 0; out.ground[k] = 0; }
+  // Overhangs: one-voxel slabs on free cells next to a marked cell whose roof
+  // top they hang from (pipeline overhangs()).
+  for (let k = 0; k < len; k++) {
+    if (!ct[k] || ct[k] - cb[k] !== 1 || top[k] || mk(k)) continue;
+    const i = k % n, j = (k - i) / n;
+    search: for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const ii = i + a, jj = j + b;
+      if ((a || b) && ii >= 0 && jj >= 0 && ii < n && jj < rows && mk(jj * n + ii) && top[jj * n + ii] === ct[k]) { out.ct[k] = 0; break search; }
+    }
+  }
+  // Ground: grown in from the open cells around, a ring per pass.
+  const g = out.ground, D = [1, -1, n, -n];
+  let todo = marked;
+  for (let pass = 0; todo.length && pass < 64; pass++) {
+    const left = [], got = [];
+    for (const k of todo) {
+      const i = k % n;
+      let c = 0;
+      for (let d = 0; d < 4 && !c; d++) {
+        const m = k + D[d];
+        if (m < 0 || m >= len || (d === 0 && i === n - 1) || (d === 1 && i === 0)) continue;
+        if (g[m] && (mk(m) || top[m] <= terr[m])) c = g[m];
+      }
+      if (c) got.push(k, c); else left.push(k);
+    }
+    if (!got.length) break;
+    for (let q = 0; q < got.length; q += 2) g[got[q]] = got[q + 1];
+    todo = left;
+  }
+  return out;
+}
+
+/**
+ * Vertices of house tiles: the column mesher's quads in tile-local units
+ * (X = tile i, Z = -tile j, see makeMesher's tile mode), turned and moved
+ * to where the tile stands. Float32x4 position (x, y, z, wall-normal override
+ * as in Builder: side faces get their real, turned direction, so a wall
+ * lights as its own plane; tops and bottoms 0), Uint8x4 colour as in
+ * Builder (face index in the tile frame), and Int16x4 "lpos": the local
+ * corner plus the tile origin rounded to whole cells, which the shader's
+ * per-voxel shading and edge lines use instead of the world position (it
+ * also seeds the lit-window hash). 28 bytes per vertex.
+ */
+export class TileBuilder {
+  constructor(palette, glow, n) {
+    this.palette = palette;
+    this.glow = glow;
+    this.n = n;
+    this.cap = 1 << 13;
+    this.pos = new Float32Array(this.cap * 4);
+    this.loc = new Int16Array(this.cap * 4);
+    this.col = new Uint8Array(this.cap * 4);
+    this.vn = 0;
+  }
+  /** Tile {x, y, a, w, h} (meta.tiles) that the next quads belong to. */
+  setTile(t) {
+    const a = (t.a * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    // Viewer X = wi - n/2, Z = n/2 - wj, with world cell (wi, wj) =
+    // (x, y) + ti (c, s) + tj (-s, c) and ti = X, tj = -Z (local).
+    this.m = [c, s, t.x - this.n / 2, -s, c, this.n / 2 - t.y];
+    this.oi = Math.round(t.x); this.oj = Math.round(t.y);
+    this.wn = FACE_ANGLE.map((f) => 1 + (Math.round(((f + a) / (2 * Math.PI)) * 4096) & 4095));
+  }
+  grow() {
+    this.cap *= 2;
+    const p = new Float32Array(this.cap * 4); p.set(this.pos); this.pos = p;
+    const l = new Int16Array(this.cap * 4); l.set(this.loc); this.loc = l;
+    const c = new Uint8Array(this.cap * 4); c.set(this.col); this.col = c;
+  }
+  quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, face, ci) {
+    if (this.vn + 4 > this.cap) this.grow();
+    const rgb = this.palette[ci] || [255, 0, 255];
+    const [m0, m1, m2, m3, m4, m5] = this.m, oi = this.oi, oj = this.oj;
+    const wn = face < 4 ? this.wn[face] : 0;
+    // Seeded by one corner: the corner sums Builder uses come out with the
+    // same parity on every tile window (whole 1 m runs), which would leave
+    // half the glow classes empty.
+    const a = face | (this.glow(ci, ax + oi, ay, az - oj) << 3);
+    const pos = this.pos, loc = this.loc, col = this.col;
+    let o = this.vn * 4;
+    const v = (x, y, z) => {
+      pos[o] = m2 + x * m0 + z * m1; pos[o + 1] = y; pos[o + 2] = m5 + x * m3 + z * m4; pos[o + 3] = wn;
+      loc[o] = x + oi; loc[o + 1] = y; loc[o + 2] = z - oj; loc[o + 3] = 0;
+      col[o] = rgb[0]; col[o + 1] = rgb[1]; col[o + 2] = rgb[2]; col[o + 3] = a;
+      o += 4;
+    };
+    v(ax, ay, az); v(bx, by, bz); v(cx, cy, cz); v(dx, dy, dz);
+    this.vn += 4;
+  }
+  /** -> { pos, loc, col, quads, box, sphere } (see Builder.finish), or null. */
+  finish() {
+    const v = this.vn;
+    if (!v) return null;
+    const pos = this.pos.slice(0, v * 4);
+    return { pos, loc: this.loc.slice(0, v * 4), col: this.col.slice(0, v * 4), quads: v / 4, ...bounds(pos, v) };
+  }
+}
+
+/** World chunk [ci, cj] of a tile: the one its centre is in (nc chunks a side). */
+export function tileChunk(t, CHUNK, nc) {
+  const a = (t.a * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const x = t.x + (t.w / 2) * c - (t.h / 2) * s, y = t.y + (t.w / 2) * s + (t.h / 2) * c;
+  const cl = (v) => Math.max(0, Math.min(nc - 1, Math.floor(v / CHUNK)));
+  return [cl(x), cl(y)];
+}
+
+/**
+ * House tile meshes per world chunk: tiles = [{x, y, a, w, h, off}] (meta.tiles
+ * entries plus the byte offset of their layers in bytes, laid out like
+ * meta.tile_data), names = meta.tile_layers. -> chunk(ci, cj): one merged
+ * TileBuilder.finish() of the tiles whose centre is in that chunk, or null.
+ */
+export function tileMesher(tiles, bytes, names, { n, U, palette, pal }) {
+  const CHUNK = chunkSize(U), nc = Math.ceil(n / CHUNK), glow = glowClasser(pal), byChunk = new Map();
+  for (const t of tiles) {
+    const key = tileChunk(t, CHUNK, nc).join(",");
+    if (!byChunk.has(key)) byChunk.set(key, []);
+    byChunk.get(key).push(t);
+  }
+  return (ci, cj) => {
+    const list = byChunk.get(`${ci},${cj}`);
+    if (!list) return null;
+    const B = new TileBuilder(palette, glow, n);
+    for (const t of list) {
+      const wh = t.w * t.h, L = {};
+      names.forEach((k, q) => (L[k] = bytes.subarray(t.off + q * wh, t.off + (q + 1) * wh)));
+      B.setTile(t);
+      makeMesher(L, pal, null, Math.max(t.w, t.h), { n: t.w, nh: t.h, U, tile: true })(0, 0, B);
+    }
+    return B.finish();
+  };
+}
+
 /** Rows of halo a band needs: the facade walk (terr/top/flags) and the rest. */
 const bandHalo = (U) => [wallCap(U) + 4, 4];
 
@@ -579,11 +746,11 @@ const bandHalo = (U) => [wallCap(U) + 4, 4];
  * facade-walk halo filled; the other layers just the few rows around the
  * band that the neighbour faces and the downsampling look at.
  */
-export function bandFor(L, n, U, r0, r1) {
+export function bandFor(L, n, U, r0, r1, extra = []) {
   const [H, h] = bandHalo(U);
   const J0 = Math.max(0, r0 - H), J1 = Math.min(n, r1 + H);
   const layers = {};
-  for (const k of MESH_LAYERS) {
+  for (const k of [...MESH_LAYERS, ...extra]) {
     if (!L[k]) continue; // optional layer missing from an older build
     const walk = WALK_LAYERS.includes(k);
     const lo = walk ? J0 : Math.max(0, r0 - h), hi = walk ? J1 : Math.min(n, r1 + h);
@@ -603,7 +770,11 @@ export function bandMesher(band, level, { n, U, palette, pal }) {
   const f = LOD_FACTORS[level], CHUNK = chunkSize(U);
   const glow = glowClasser(pal);
   const newBuilder = () => new Builder(palette, glow);
-  if (f === 1) return makeMesher(band.layers, pal, newBuilder, CHUNK, { n, U, J0: band.J0 });
+  if (f === 1) {
+    // House tiles draw the marked houses at this level (tileMesher).
+    const L = band.layers.tile_lo && band.layers.tile_hi ? untile(band.layers, n, band.J1 - band.J0) : band.layers;
+    return makeMesher(L, pal, newBuilder, CHUNK, { n, U, J0: band.J0 });
+  }
   const c0 = Math.ceil(band.J0 / f), c1 = band.J1 === n ? n / f : Math.floor(band.J1 / f);
   const CL = downsample(band.layers, n, band.J0, c0, c1, f);
   return makeMesher(CL, pal, newBuilder, CHUNK / f, { n: n / f, U, J0: c0, S: f });

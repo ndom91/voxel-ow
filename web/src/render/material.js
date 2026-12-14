@@ -1,14 +1,19 @@
 // The one material for all voxel geometry (grid, props, models, buses).
 import { MeshLambertMaterial, Vector3 } from "three";
 
-export function voxelMaterial() {
+// local: for house tiles (mesh-core.js TileBuilder), whose positions are
+// turned: the per-voxel shading and edge lines use their "lpos" attribute
+// (tile-local corners) instead. uniforms: share another voxel material's.
+export function voxelMaterial({ local = false, uniforms = null } = {}) {
   const m = new MeshLambertMaterial({ vertexColors: true });
+  if (local) m.defines = { VOX_LOCAL: "" };
+  m.customProgramCacheKey = () => (local ? "voxel-local" : "voxel");
   // Set by lighting.js from the clock. uNight: 0 day .. 1 night, how far lit
   // windows and lamp heads glow. uLit: share of windows lit at this hour;
   // uRoll: per-hour shift of which window classes count as lit. uSide: the
   // time-of-day grade of side faces relative to top faces (the lights carry
   // the top grade), 1 by day.
-  const uniforms = { uNight: { value: 0 }, uLit: { value: 0.4 }, uRoll: { value: 0 }, uSide: { value: new Vector3(1, 1, 1) } };
+  uniforms ??= { uNight: { value: 0 }, uLit: { value: 0.4 }, uRoll: { value: 0 }, uSide: { value: new Vector3(1, 1, 1) } };
   m.userData.uniforms = uniforms;
   // Normals come from the face index in colour.a. Per-voxel brightness
   // jitter and soft edge lines in the shader, so greedy merged faces still
@@ -16,7 +21,7 @@ export function voxelMaterial() {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float wnrm;\nvarying vec3 vWorld;\nvarying vec3 vNrm;\nvarying float vGlow;\nvarying float vTop;")
+      .replace("#include <common>", "#include <common>\nattribute float wnrm;\n#ifdef VOX_LOCAL\nattribute vec3 lpos;\n#endif\nvarying vec3 vWorld;\nvarying vec3 vNrm;\nvarying float vGlow;\nvarying float vTop;")
       .replace("#include <beginnormal_vertex>", `int fa = int(color.a * 255.0 + 0.5);
 int fi = fa & 7;
 vGlow = float(fa >> 3);
@@ -31,7 +36,7 @@ vec3 objectNormal = upLit ? vec3(0.0, 1.0, 0.0) : vNrm;
 // turns from +i towards +j): lit by the wall's own normal, so a stepped
 // facade shades as one plane.
 if (wnrm > 0.5) { float wa = (wnrm - 1.0) * (6.2831853 / 4096.0); objectNormal = vec3(cos(wa), 0.0, -sin(wa)); }`)
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWorld = position;");
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n#ifdef VOX_LOCAL\nvWorld = lpos;\n#else\nvWorld = position;\n#endif");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>
 varying vec3 vWorld;

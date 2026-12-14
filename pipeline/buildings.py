@@ -83,33 +83,42 @@ def _plane_z(poly, px, py):
     return c[2] - (n[0] * (px - c[0]) + n[1] * (py - c[1])) / n[2]
 
 
-def rasterize(grid: Grid):
+def rasterize(grid: Grid, only: list[Building] | None = None):
     """Returns (buildings, top, eave, bid).
 
     top/eave are absolute heights (NaN where no building); bid is the index
-    into `buildings` (-1 where none).
+    into `buildings` (-1 where none). `only` rasterises just those buildings
+    instead of the whole GML; a rotated grid (a house tile) works in its
+    local frame (Grid.to_local).
     """
-    n, res = grid.n, grid.res
-    xs = grid.x0 + (np.arange(n) + 0.5) * res
-    ys = grid.y0 + (np.arange(n) + 0.5) * res
-    top = np.full((n, n), -np.inf, np.float32)
-    eave = np.full((n, n), np.nan, np.float32)
-    bid = np.full((n, n), -1, np.int32)
+    ni, nj, res = grid.n, grid.rows, grid.res
+    local = grid.rot != 0
+    ox, oy = (0.0, 0.0) if local else (grid.x0, grid.y0)
+    xs = ox + (np.arange(ni) + 0.5) * res
+    ys = oy + (np.arange(nj) + 0.5) * res
+    top = np.full((nj, ni), -np.inf, np.float32)
+    eave = np.full((nj, ni), np.nan, np.float32)
+    bid = np.full((nj, ni), -1, np.int32)
     buildings: list[Building] = []
-    x1, y1 = grid.x0 + grid.size, grid.y0 + grid.size
+    x1, y1 = ox + ni * res, oy + nj * res
 
-    for b in iter_buildings():
-        if b.xy_max[0] < grid.x0 or b.xy_max[1] < grid.y0 or b.xy_min[0] > x1 or b.xy_min[1] > y1:
+    for b in iter_buildings() if only is None else only:
+        roofs, lo, hi = b.roofs, b.xy_min, b.xy_max
+        if local:
+            roofs = [np.column_stack([*grid.to_local(p[:, 0], p[:, 1]), p[:, 2]]) for p in b.roofs]
+            allxy = np.vstack(roofs)[:, :2]
+            lo, hi = allxy.min(0), allxy.max(0)
+        if hi[0] < ox or hi[1] < oy or lo[0] > x1 or lo[1] > y1:
             continue
-        i0 = max(0, int((b.xy_min[0] - grid.x0) / res))
-        i1 = min(n, int(np.ceil((b.xy_max[0] - grid.x0) / res)) + 1)
-        j0 = max(0, int((b.xy_min[1] - grid.y0) / res))
-        j1 = min(n, int(np.ceil((b.xy_max[1] - grid.y0) / res)) + 1)
+        i0 = max(0, int((lo[0] - ox) / res))
+        i1 = min(ni, int(np.ceil((hi[0] - ox) / res)) + 1)
+        j0 = max(0, int((lo[1] - oy) / res))
+        j1 = min(nj, int(np.ceil((hi[1] - oy) / res)) + 1)
         if i0 >= i1 or j0 >= j1:
             continue
         px, py = np.meshgrid(xs[i0:i1], ys[j0:j1])
         btop = np.full(px.shape, -np.inf)
-        for poly in b.roofs:
+        for poly in roofs:
             inside = points_in_polygon(px, py, poly)
             if not inside.any():
                 continue

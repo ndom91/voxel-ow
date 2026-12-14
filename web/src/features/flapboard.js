@@ -6,7 +6,7 @@ const COLS = 22, ROWS = 5, CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ0123456789.
 export class FlapBoard {
   // instant: show new text at once, no flipping (screenshots).
   constructor(anisotropy = 4, instant = false) {
-    // Big cells so the texture stays sharp on a 40 m board seen up close.
+    // Big cells so the texture stays sharp on a 30 m board seen up close.
     this.cw = 84; this.ch = 120; this.pad = 44;
     this.instant = instant;
     this.canvas = document.createElement("canvas");

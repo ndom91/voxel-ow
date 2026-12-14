@@ -193,6 +193,7 @@ class OsmResult:
     raise_h: np.ndarray  # metres above terrain (hedges, walls)
     raise_c: np.ndarray  # palette index for raised cells
     pitches: list  # (centre, L, W, angle, tags) in cell coords
+    pitch_id: np.ndarray  # int16, k + 1 on the cells of the k-th leisure=pitch area (any sport), 0 elsewhere
     street_labels: list
     pois: list
     bus_stops: list
@@ -305,6 +306,7 @@ def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.nda
 
     # ---- pitches
     pitches = []
+    pitch_id = np.zeros((n, n), np.int16)
     for f in features:
         t = f.tags
         if f.closed and t.get("leisure") == "pitch":
@@ -324,6 +326,7 @@ def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.nda
                 fill = "turf"
             mask = _mask(n, lambda d: d.polygon(_pts(ln), fill=1))
             ground[mask] = pal[fill]
+            pitch_id[mask] = pitch_id.max() + 1
             if fill == "turf" and sport == "soccer":
                 # Mowing stripes across the long axis, 5 m wide.
                 jj, ii = np.nonzero(mask)
@@ -399,6 +402,7 @@ def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.nda
         raise_h=raise_h,
         raise_c=raise_c,
         pitches=pitches,
+        pitch_id=pitch_id,
         street_labels=street_labels(features, grid),
         pois=pois(features, grid),
         bus_stops=[(f.lines[0][0], f.tags.get("name", "")) for f in features if f.kind == "node" and f.tags.get("highway") == "bus_stop"],
