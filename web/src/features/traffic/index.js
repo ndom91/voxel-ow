@@ -1571,6 +1571,14 @@ export function setupTraffic(ctx) {
       const c = enabled && cars.find((a) => a.uid === id);
       return c && c.i != null && !c.gone ? { i: c.i, j: c.j, y: c.y, heading: c.heading, h: carVox.sz * scale } : null;
     },
+    /** Highlight shell (follow.js): car uid's instance matrix (the centred
+     *  car model, base at 0) into matrix m -> drawn? */
+    carMatrix(id, m) {
+      const n = enabled ? instCar.findIndex((c) => c.uid === id) : -1;
+      if (n < 0) return false;
+      carMesh.getMatrixAt(n, m);
+      return true;
+    },
     /** Pin car uid (on) or let it go: a pinned car is never thinned out or
      *  refilled away and avoids roads out of the crop. Only
      *  leaving the crop (no other way on) still takes it. */
