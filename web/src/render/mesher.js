@@ -15,7 +15,9 @@
 // buildTerrain resolves and the rest streams in. A chunk shows the nearest
 // level that is ready. Hidden geometry is uploaded to the GPU while the
 // renderer idles (idle()), so the CPU copies can go.
-import { BufferAttribute, BufferGeometry, Box3, Mesh, MeshBasicMaterial, Scene, Sphere, Vector3, WebGLRenderTarget } from "three";
+import {
+  BufferAttribute, BufferGeometry, Box3, InterleavedBuffer, InterleavedBufferAttribute, Mesh, MeshBasicMaterial, Scene, Sphere, Vector3, WebGLRenderTarget,
+} from "three";
 import { gunzip, base64Bytes } from "../core/data.js";
 import { N, U, wx, wz } from "../core/grid.js";
 import { Builder, LOD_FACTORS, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk } from "./mesh-core.js";
@@ -50,7 +52,11 @@ export function startMeshWorkers() {
 // ---- geometry
 function toGeometry(r) {
   const g = new BufferGeometry();
-  g.setAttribute("position", new BufferAttribute(r.pos, 4));
+  // Int16x4: x, y, z and the wall-normal override (mesh-core.js Builder),
+  // which the shader reads as "wnrm".
+  const ib = new InterleavedBuffer(r.pos, 4);
+  g.setAttribute("position", new InterleavedBufferAttribute(ib, 3, 0));
+  g.setAttribute("wnrm", new InterleavedBufferAttribute(ib, 1, 3));
   g.setAttribute("color", new BufferAttribute(r.col, 4, true));
   const [x0, y0, z0, x1, y1, z1] = r.box, [cx, cy, cz, rad] = r.sphere;
   g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
@@ -83,7 +89,7 @@ function sharedIndex() {
       geoms.push(g);
       g.setIndex(index);
       g.setDrawRange(0, g.userData.quads * 6);
-      g.attributes.position.onUpload(free);
+      g.attributes.position.data.onUpload(free);
       g.attributes.color.onUpload(free);
     },
     get bytes() { return index ? index.array.byteLength : 0; },

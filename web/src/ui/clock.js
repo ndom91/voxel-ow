@@ -45,13 +45,23 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
     const w = weather.active;
     // A forced Wetter choice has no temperature (temp null): text only.
     const hasTemp = Boolean(w) && Number.isFinite(w.temp);
-    const key = w ? `${hasTemp ? Math.round(w.temp) : "-"}|${w.code}|${lang()}` : "";
+    let key = `${lang()}|${villageDay(ms, 0)}`; // the day is in the tooltip
+    if (w) key += `|${hasTemp ? Math.round(w.temp) : "-"}|${w.code}`;
     if (key !== lastWeather) {
       lastWeather = key;
       const text = w ? tOr(`weather.${w.code}`, "") : "";
-      $("weatherTemp").textContent = hasTemp ? ` · ${t("weather.temp", { temp: fmtNum(Math.round(w.temp)) })}` : "";
-      $("weatherText").textContent = text ? `${hasTemp ? "," : " ·"} ${text}` : "";
+      const temp = hasTemp ? t("weather.temp", { temp: fmtNum(Math.round(w.temp)) }) : "";
+      const sep = temp ? "," : " ·";
+      $("weatherTemp").textContent = temp ? ` · ${temp}` : "";
+      $("weatherText").textContent = text ? `${sep} ${text}` : "";
       chip.querySelector(".clock-sub").classList.toggle("has-weather", Boolean(w));
+      // The chip cuts long descriptions ("leichter Regen") off: the full
+      // line goes in its tooltip and in the Dorfuhr panel.
+      const line = [temp, text].filter(Boolean).join(", ");
+      chip.title = t("clock.title") + (line ? `\n${fmtDay(ms)} · ${line}` : "");
+      const box = $("weatherNow");
+      box.textContent = line;
+      box.hidden = !line;
     }
   }
 

@@ -10,6 +10,7 @@ import { N, heightAt, heightRange, initGrid } from "./core/grid.js";
 import { createLabels, labelFontReady } from "./labels.js";
 import { setupBuses } from "./features/buses/index.js";
 import { setupTraffic } from "./features/traffic/index.js";
+import { setupProps } from "./features/props/index.js";
 import { setupLamps } from "./features/lamps.js";
 import { setupLandmarks } from "./features/landmarks/index.js";
 import { setupMatchday } from "./features/matchday.js";
@@ -107,7 +108,7 @@ async function main() {
     if (terrain.update(ppu)) { lighting.markShadowDirty(); draw = true; } // LOD level or new chunks
     lighting.fit(nav.cam);
     labels.update(nav.cam, ppu);
-    lamps?.update(lighting.night, ppu);
+    lamps?.update(lighting.lamps, ppu);
     precip.update(t / 1000, w, nav.controls.target, innerWidth / ppu, lighting.night, renderer.getPixelRatio());
     if (precip.obj.visible || precipShown) draw = true; // animated, plus one frame to clear it
     precipShown = precip.obj.visible;
@@ -129,6 +130,8 @@ async function main() {
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
   ctx.buses = optional("buses", () => setupBuses(ctx));
   ctx.traffic = optional("traffic", () => setupTraffic(ctx)); // cars and pedestrians (meta.ways)
+  ctx.props = optional("props", () => setupProps(ctx)); // parked cars, benches, post boxes (close zoom)
+  if (ctx.props) optional("parked-cars", () => ctx.traffic?.setObstacles(ctx.props.parked)); // walkers step round them
   ctx.landmarks = optional("landmarks", () => setupLandmarks(ctx)); // before the UI: search uses it
 
   // Stats: quads of the full-detail scene, MB of all LOD levels, load and

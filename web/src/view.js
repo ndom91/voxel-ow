@@ -1,13 +1,21 @@
 // Camera and view state: { cx, cy (grid cells), zoom, az, el (degrees) }.
 // az 0 = looking from the south, el = angle above the ground; ty is the
-// orbit target's height (defaults to the terrain there). Every camera
-// change emits "view".
+// height of that point (defaults to the terrain there). cx, cy, ty is where
+// the screen-centre line meets the terrain, so a share link (no ty) puts
+// back the same picture. Every camera change emits "view".
+//
+// Rotation pivots on what is under the screen centre (map-style): panning
+// moves along the ground, and at the start of every drag, wheel step or
+// flight end the orbit target slides along the centre line onto the first
+// surface it meets (roof, tree, church or ground). The camera slides with
+// it, so the picture doesn't move (orthographic camera).
 import { OrthographicCamera, Quaternion, Vector3 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { emit } from "./core/events.js";
 import { onResize } from "./core/frame.js";
 import { N, RES, gridI, gridJ, heightAt, toWorld } from "./core/grid.js";
 import { RAD, clamp } from "./core/util.js";
+import { createPicker } from "./features/landmarks/pick.js";
 import { skyDir } from "./render/lighting.js";
 
 const VIEW_KEYS = ["cx", "cy", "zoom", "az", "el"];
@@ -47,21 +55,75 @@ export function createView(renderer, L, meta, preset) {
   const fitMaxZoom = () => { controls.maxZoom = Math.max(80, (160 * N * RES) / innerHeight); }; // close-ups to ~150 px per metre
   fitMaxZoom();
 
+  // Map-style panning: the target moves on the ground plane, never up or
+  // down. A vertical drag moves the ground by dy / sin(el) so it stays under
+  // the cursor (capped at 3.3x near the horizon). Zoom-to-cursor then keeps
+  // the target on that plane too; below 20° three.js would turn the camera
+  // instead (lookAt), so under 25° the zoom step uses its screen-space
+  // placement and the next anchor() puts the target back on the surface.
+  controls.screenSpacePanning = false;
+  const rel = new Vector3();
+  const sinEl = () => { rel.copy(cam.position).sub(controls.target); return rel.y / (rel.length() || 1); };
+  const panUp = controls._panUp.bind(controls);
+  controls._panUp = (dist, m) => panUp(dist / Math.max(0.3, sinEl()), m);
+  const update = controls.update.bind(controls), LOW_TILT = Math.sin(25 * RAD);
+  controls.update = (dt) => {
+    controls.screenSpacePanning = sinEl() < LOW_TILT;
+    try { return update(dt); } finally { controls.screenSpacePanning = false; }
+  };
+
   let version = 0;
   const changed = () => { version++; emit("view"); };
 
   const fixed = pickView(preset);
   const homeView = () => ({ ...defaultView(), ...fixed });
 
+  // The grid ray marcher (buildings, canopies, models). Rebuilt once the
+  // models' voxels are decoded (render/mesher.js does that after start-up).
+  const models = meta.models || [];
+  let picker = null, pickerModels = -1;
+  function surface() {
+    const n = models.filter((m) => m.vol).length;
+    if (!picker || n !== pickerModels) { picker = createPicker(L, models); pickerModels = n; }
+    return picker;
+  }
+  // Slide target and camera along the centre line onto the first surface
+  // it meets (from the near plane, 4N behind the target); off the grid,
+  // onto the terrain height at the target.
+  const dir = new Vector3(), from = new Vector3(), go = new Vector3(), o = new Vector3(), d = new Vector3();
+  const lookDir = () => dir.copy(controls.target).sub(cam.position).normalize(); // the centre line, into dir
+  function anchor() {
+    lookDir();
+    if (!(dir.y < -1e-3)) return;
+    from.copy(controls.target).addScaledVector(dir, -4 * N);
+    o.set(gridI(from.x), gridJ(from.z), from.y);
+    d.set(dir.x, -dir.z, dir.y);
+    const hit = surface().cast(o, d);
+    const t = hit ? hit.t : (heightAt(gridI(controls.target.x), gridJ(controls.target.z)) - from.y) / dir.y;
+    go.copy(from).addScaledVector(dir, t).sub(controls.target);
+    controls.target.add(go);
+    cam.position.add(go);
+  }
+  // Where the centre line meets the terrain (a few fixed-point steps; the
+  // ground here is gentle).
+  const ground = new Vector3();
+  function groundPoint() {
+    lookDir();
+    ground.copy(controls.target);
+    if (dir.y < -0.05) for (let k = 0; k < 4; k++) ground.addScaledVector(dir, (heightAt(gridI(ground.x), gridJ(ground.z)) - ground.y) / dir.y);
+    return ground;
+  }
+
   const off = new Vector3();
   function getView() {
     off.copy(cam.position).sub(controls.target);
+    const g = groundPoint();
     return {
-      cx: gridI(controls.target.x), cy: gridJ(controls.target.z), zoom: cam.zoom,
-      az: Math.atan2(off.x, off.z) / RAD, el: Math.asin(clamp(off.y / off.length(), -1, 1)) / RAD, ty: controls.target.y,
+      cx: gridI(g.x), cy: gridJ(g.z), zoom: cam.zoom,
+      az: Math.atan2(off.x, off.z) / RAD, el: Math.asin(clamp(off.y / off.length(), -1, 1)) / RAD, ty: g.y,
     };
   }
-  function setView(p) {
+  function applyView(p) {
     const v = { ...getView(), ...p };
     toWorld(v.cx, v.cy, p.ty ?? heightAt(v.cx, v.cy), controls.target);
     skyDir(180 - v.az, clamp(v.el, 6, 89), off); // az 0 = camera south of the target
@@ -69,6 +131,10 @@ export function createView(renderer, L, meta, preset) {
     cam.zoom = clamp(v.zoom, controls.minZoom, controls.maxZoom);
     cam.updateProjectionMatrix();
     controls.update();
+  }
+  function setView(p) {
+    applyView(p);
+    anchor();
     changed();
   }
 
@@ -91,11 +157,13 @@ export function createView(renderer, L, meta, preset) {
     const u = clamp((t - fly.t0) / fly.ms, 0, 1), e = fly.ease(u);
     const mix = (x, y) => x + (y - x) * e;
     const zoom = a.zoom * (b.zoom / a.zoom) ** e * (1 - (1 - dip) * Math.sin(Math.PI * e));
-    setView({ cx: mix(a.cx, b.cx), cy: mix(a.cy, b.cy), ty: mix(a.ty, b.ty), az: mix(a.az, b.az), el: mix(a.el, b.el), zoom });
-    if (u >= 1) fly = null;
+    applyView({ cx: mix(a.cx, b.cx), cy: mix(a.cy, b.cy), ty: mix(a.ty, b.ty), az: mix(a.az, b.az), el: mix(a.el, b.el), zoom });
+    if (u >= 1) { fly = null; anchor(); }
+    changed();
   }
   let held = false;
-  controls.addEventListener("start", () => { fly = null; held = true; });
+  // Every gesture (drag, wheel step, touch) starts with the pivot on the surface.
+  controls.addEventListener("start", () => { fly = null; held = true; anchor(); });
   controls.addEventListener("end", () => { held = false; });
   controls.addEventListener("change", changed);
 
@@ -118,8 +186,9 @@ export function createView(renderer, L, meta, preset) {
   function footprint() {
     cam.updateMatrixWorld();
     fwd.set(0, 0, -1).transformDirection(cam.matrixWorld);
+    const gy = groundPoint().y;
     return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => {
-      ray.set(x, y, -1).unproject(cam).addScaledVector(fwd, (controls.target.y - ray.y) / Math.min(-1e-3, fwd.y));
+      ray.set(x, y, -1).unproject(cam).addScaledVector(fwd, (gy - ray.y) / Math.min(-1e-3, fwd.y));
       return [gridI(ray.x), gridJ(ray.z)];
     });
   }

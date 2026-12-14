@@ -88,30 +88,34 @@ export function scaleBoard(b, s) {
   return true;
 }
 
-/** Redraw the display if anything visible changed; true if it did. */
-export function drawBoard(b, rows, now, offline) {
+/** Redraw the display if anything visible changed; true if it did. dir:
+ *  where this side's buses go ("Friedberg / Bad Nauheim"), or "". */
+export function drawBoard(b, rows, now, offline, dir = "") {
   const { canvas, stop } = b;
-  const sig = `${fmtHM(now)}|${offline}|${rows.map((r) => `${r.line}${r.dest}${r.cancelled}${when(r.dep, now)}`).join("|")}`;
+  const sig = `${fmtHM(now)}|${offline}|${dir}|${rows.map((r) => `${r.line}${r.dest}${r.cancelled}${when(r.dep, now)}`).join("|")}`;
   if (sig === b.drawn) return false;
   b.drawn = sig;
   const g = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  // Header: the stop and the clock, then this side's direction.
+  const top = dir ? 112 : 86, ty = dir ? 38 : 45;
   g.fillStyle = "#0e1622"; g.fillRect(0, 0, W, H);
-  g.fillStyle = "#1b2a40"; g.fillRect(0, 0, W, 86);
+  g.fillStyle = "#1b2a40"; g.fillRect(0, 0, W, top);
   g.textBaseline = "middle";
-  g.font = "700 44px system-ui, sans-serif"; g.fillStyle = "#ffffff";
-  g.textAlign = "left"; g.fillText(stop.name, 22, 45, W - 190);
-  g.textAlign = "right"; g.fillStyle = "#ffc23a"; g.fillText(fmtHM(now), W - 22, 45);
+  g.font = `700 ${dir ? 40 : 44}px system-ui, sans-serif`; g.fillStyle = "#ffffff";
+  g.textAlign = "left"; g.fillText(stop.name, 22, ty, W - 190);
+  g.textAlign = "right"; g.fillStyle = "#ffc23a"; g.fillText(fmtHM(now), W - 22, ty);
   g.textAlign = "left";
+  if (dir) { g.font = "600 30px system-ui, sans-serif"; g.fillStyle = "#9fc4ff"; g.fillText(`Richtung ${dir}`, 22, 84, W - 44); }
   if (offline || !rows.length) {
     g.fillStyle = "#9fb0c4"; g.font = "600 42px system-ui, sans-serif";
-    g.textAlign = "center"; g.fillText(offline ? "keine Daten" : "keine Abfahrten", W / 2, 86 + (H - 86) / 2);
+    g.textAlign = "center"; g.fillText(offline ? "keine Daten" : "keine Abfahrten", W / 2, top + (H - top) / 2);
     b.tex.needsUpdate = true;
     return true;
   }
-  const rh = (H - 96) / 3;
+  const y0 = top + 8, rh = (H - y0) / 3;
   rows.slice(0, 3).forEach((r, q) => {
-    const y = 96 + rh * q + rh / 2;
-    if (q) { g.fillStyle = "#24344c"; g.fillRect(16, 96 + rh * q - 1, W - 32, 2); }
+    const y = y0 + rh * q + rh / 2;
+    if (q) { g.fillStyle = "#24344c"; g.fillRect(16, y0 + rh * q - 1, W - 32, 2); }
     g.fillStyle = rgbCss(lineColor(r.line));
     g.beginPath(); g.roundRect(16, y - 30, 128, 60, 10); g.fill();
     g.fillStyle = "#fff"; g.font = "800 36px system-ui, sans-serif"; g.textAlign = "center";

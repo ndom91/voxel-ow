@@ -13,7 +13,8 @@
 // - Pedestrians wander towards the old core, the school, the bus stops and
 //   (on match days) the pitch, and sometimes wait at a bus stop (spread
 //   along the kerb). They sidestep oncoming walkers, follow or overtake
-//   slower ones, turn on the spot at dead ends, and carry umbrellas in rain.
+//   slower ones, step out round parked cars (props, setObstacles), turn on
+//   the spot at dead ends, and carry umbrellas in rain.
 // - Everything moves at real speed whatever the clock speed; a fast clock
 //   thins traffic out instead (density.js).
 // - Draws: one InstancedMesh for all cars (the white voxels take the body
@@ -28,6 +29,7 @@ import { on } from "../../core/events.js";
 import { invalidate, onFrame } from "../../core/frame.js";
 import { RES, U, heightAt, wx, wz } from "../../core/grid.js";
 import { voxelMaterial } from "../../render/material.js";
+import { CAR_L, CAR_W } from "../props/place.js";
 import { PEAK_CARS, PEAK_PEDS, targets } from "./density.js";
 import { buildGraph, endNode, pickWeighted, sampleRoute, startNode, tangent } from "./graph.js";
 import { CAR_COLORS, SHIRT_COLORS, UMBRELLA_COLORS, VOXEL_M, carVoxels, centredGlow, centredMesh, pedVoxels } from "./models.js";
@@ -48,10 +50,13 @@ const STOP_M = 4, CLAIM_M = 12, RELEASE_M = 6, MAX_WAIT_S = 6;
 const UTURN_V = 2, KTURN_V = 1.8, KTURN_W = 5;
 // Pedestrians: lookahead, sidestep, following distance.
 const LOOK_M = 3, DODGE_M = 0.6, PASS_M = 0.8, FOLLOW_M = 1.2, BUCKET_M = 8;
+// Parked cars: clearance to a walker's centre, step-out lead, step speed.
+const PARK_CLEAR_M = 0.35, PARK_LEAD_M = 1.2, PARK_STEP = 1.5; // m, m, m/s
 
 // The shared voxel material, plus: pure white vertex colours take the
 // instance colour (car bodies, shirts). Night uniforms are the scene's.
-function trafficMaterial(base) {
+// Also the parked cars' (props/index.js), under their own cache key.
+export function trafficMaterial(base, cacheKey = "traffic-voxel") {
   const m = voxelMaterial();
   const compile = m.onBeforeCompile;
   m.onBeforeCompile = (s, r) => {
@@ -62,7 +67,7 @@ function trafficMaterial(base) {
 if (min(min(color.r, color.g), color.b) > 0.996) vColor.rgb *= instanceColor;
 #endif`);
   };
-  m.customProgramCacheKey = () => "traffic-voxel";
+  m.customProgramCacheKey = () => cacheKey;
   return m;
 }
 
@@ -241,7 +246,7 @@ export function setupTraffic(ctx) {
     const p = {
       e, dir, s, prev: null, next: null, appear, leaving: false, pause: 0, phase: Math.random() * 2,
       v: rnd(1.15, 1.5), jitter: rnd(-0.3, 0.3) * U, color: Math.floor(Math.random() * SHIRT_COLORS.length), init: true,
-      side: 1, dodge: 0, dodgeT: 0, turn: 0, vEff: 0, fx: 1, fy: 0, umbrella: Math.random() < 0.85, stopAt: null, waitNode: -1, waitLen: 0,
+      side: 1, dodge: 0, dodgeT: 0, park: 0, turn: 0, vEff: 0, fx: 1, fy: 0, umbrella: Math.random() < 0.85, stopAt: null, waitNode: -1, waitLen: 0,
       id: ++pedIds,
     };
     p.next = nextPed(e, dir);
@@ -571,6 +576,84 @@ export function setupTraffic(ctx) {
     return v;
   }
 
+  // Parked cars on the walks: per walk edge id, the stretches where a parked
+  // car reaches into the walking lane, in the edge's own frame (s in cells
+  // from node a, lateral > 0 to the right of a -> b): { s0, s1, lat, lo, hi },
+  // lo..hi the band of lateral offsets the car (plus clearance) blocks.
+  let parkedOn = null;
+  const SEG_B = 32; // cells per bucket of walkSegments
+  // Walk segments as [edge, index], by bucket (bi * 4096 + bj).
+  function walkSegments() {
+    const segs = new Map();
+    for (const e of walks.edges) {
+      const p = e.pts;
+      for (let q = 0; q < p.length / 2 - 1; q++) {
+        const x0 = Math.min(p[2 * q], p[2 * q + 2]), x1 = Math.max(p[2 * q], p[2 * q + 2]);
+        const y0 = Math.min(p[2 * q + 1], p[2 * q + 3]), y1 = Math.max(p[2 * q + 1], p[2 * q + 3]);
+        for (let bi = Math.floor(x0 / SEG_B); bi <= Math.floor(x1 / SEG_B); bi++) for (let bj = Math.floor(y0 / SEG_B); bj <= Math.floor(y1 / SEG_B); bj++) push(segs, bi * 4096 + bj, [e, q]);
+      }
+    }
+    return segs;
+  }
+  // Each walk edge's nearest segment to (x, y) within reach -> Map(edge -> [dist, q, u]).
+  function nearestPerEdge(segs, x, y, reach) {
+    const best = new Map();
+    for (let bi = Math.floor((x - reach) / SEG_B); bi <= Math.floor((x + reach) / SEG_B); bi++) {
+      for (let bj = Math.floor((y - reach) / SEG_B); bj <= Math.floor((y + reach) / SEG_B); bj++) {
+        for (const [e, q] of segs.get(bi * 4096 + bj) || []) {
+          const p = e.pts, ax = p[2 * q], ay = p[2 * q + 1], dx = p[2 * q + 2] - ax, dy = p[2 * q + 3] - ay;
+          const l2 = dx * dx + dy * dy;
+          const u = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+          const d = Math.hypot(ax + u * dx - x, ay + u * dy - y);
+          if (d < reach && !(best.get(e)?.[0] <= d)) best.set(e, [d, q, u]);
+        }
+      }
+    }
+    return best;
+  }
+  function setObstacles(list) {
+    parkedOn = null;
+    if (!list?.length) return 0;
+    const segs = walkSegments(), reach = 8 * U;
+    let n = 0;
+    parkedOn = new Map();
+    for (const c of list) {
+      const hx = Math.cos(c.h), hy = Math.sin(c.h);
+      for (const [e, [, q, u]] of nearestPerEdge(segs, c.i, c.j, reach)) {
+        const p = e.pts, ax = p[2 * q], ay = p[2 * q + 1];
+        let tx = p[2 * q + 2] - ax, ty = p[2 * q + 3] - ay;
+        const tl = Math.hypot(tx, ty) || 1;
+        tx /= tl; ty /= tl;
+        const px = ax + u * tx * tl, py = ay + u * ty * tl;
+        const lat = (c.i - px) * ty - (c.j - py) * tx;
+        const cos = Math.abs(hx * tx + hy * ty), sin = Math.sqrt(Math.max(0, 1 - cos * cos));
+        const along = (cos * CAR_L / 2 + sin * CAR_W / 2 + PARK_CLEAR_M + PARK_LEAD_M) * U;
+        const half = (sin * CAR_L / 2 + cos * CAR_W / 2 + PARK_CLEAR_M) * U;
+        const lo = Math.abs(lat) - half, hi = Math.abs(lat) + half;
+        // Only where the band can reach the lane (offset, jitter, sidestep).
+        if (lo > (e.off + 1.2) * U || hi < Math.max(0, e.off - 1.2) * U) continue;
+        const s = e.cum[q] + u * tl;
+        push(parkedOn, e.id, { s0: s - along, s1: s + along, lat, lo: Math.max(0, lo), hi });
+        n++;
+      }
+    }
+    return n;
+  }
+  /** Lateral correction (cells, travel frame) that takes a walker at
+   *  offset off clear of a parked car beside it, or 0. */
+  function parkedStep(p, off) {
+    const ob = parkedOn?.get(p.e.id);
+    if (!ob) return 0;
+    const sF = p.dir > 0 ? p.s : p.e.len - p.s, L = p.dir * off, a = Math.abs(L);
+    for (const o of ob) {
+      if (sF <= o.s0 || sF >= o.s1 || L * o.lat <= 0 || a <= o.lo || a >= o.hi) continue;
+      // Step to the nearer side of the car: usually outward, away from the road.
+      const want = a < Math.abs(o.lat) && o.lo > 0.3 * U ? o.lo : o.hi;
+      return p.dir * Math.sign(L) * (want - a);
+    }
+    return 0;
+  }
+
   function stepPeds(dt, cam) {
     fillBuckets();
     pedMinM = Infinity;
@@ -616,7 +699,9 @@ export function setupTraffic(ctx) {
       const tl = Math.hypot(tx, ty);
       if (tl > 1e-3) { tx /= tl; ty /= tl; } else { tx = p.fx; ty = p.fy; }
       p.fx = tx; p.fy = ty;
-      const off = p.side * (p.e.off * U + p.jitter) + p.dodge * U;
+      let off = p.side * (p.e.off * U + p.jitter) + p.dodge * U;
+      p.park += Math.max(-PARK_STEP * dt * U, Math.min(PARK_STEP * dt * U, parkedStep(p, off) - p.park));
+      off += p.park;
       p.di = P[0] + ty * off; p.dj = P[1] - tx * off;
       if (p.init) { p.ri = p.di; p.rj = p.dj; p.heading = Math.atan2(ty, tx); p.init = false; }
       const dx = p.di - p.ri, dy = p.dj - p.rj, d = Math.hypot(dx, dy);
@@ -754,6 +839,8 @@ export function setupTraffic(ctx) {
       // Closest two (drawn) walkers in the last step, metres.
       pedMinM: Number.isFinite(pedMinM) ? +pedMinM.toFixed(3) : null,
     }),
+    /** Parked cars ({i, j, h}, props) for the walkers to step round -> stretches registered. */
+    setObstacles,
     cars, peds, roads, walks,
   };
   if (new URLSearchParams(location.search).has("debug")) window.owTraffic = api;

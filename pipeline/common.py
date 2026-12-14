@@ -148,6 +148,9 @@ class Palette:
         return np.array(candidates)[d.argmin(1)]
 
 
+# Per-tree leaf shade variants "leaf<k><suffix>" (handoff: +-8 % per tree).
+LEAF_SHADES = {"_d2": 0.92, "_d1": 0.96, "_l1": 1.04, "_l2": 1.08}
+
 # Pitched roof colours that get a darker ridge-cap variant "roof_<name>_ridge".
 RIDGED_ROOFS = ("terracotta", "redbrown", "orange", "brown", "anthracite", "grey", "slate")
 
@@ -203,8 +206,20 @@ def make_palette() -> Palette:
     # Vegetation
     for k, c in enumerate([(56, 98, 46), (74, 122, 54), (98, 142, 62), (46, 80, 50)]):
         p.add(f"leaf{k}", c)
-    p.add("hedge", (60, 104, 52))
+    p.add("hedge", (95, 143, 72))  # handoff #5f8f48
     p.add("trunk", (96, 70, 50))
+    # Tree species (handoff part sheets) and per-tree leaf shades.
+    p.add("apple_leaf", (156, 192, 112))  # #9cc070
+    p.add("apple_fruit", (217, 70, 58))  # #d9463a
+    p.add("apple_trunk", (122, 90, 64))  # #7a5a40
+    p.add("spruce", (60, 100, 62))  # handoff #4d7a46, darkened: our default leaves are darker than the handoff's
+    p.add("spruce_trunk", (107, 74, 50))  # #6b4a32
+    p.add("birch_trunk", (238, 234, 226))  # #eeeae2
+    p.add("birch_band", (58, 58, 58))  # #3a3a3a
+    p.add("birch_leaf", (183, 210, 122))  # #b7d27a
+    for k in range(4):
+        for s, f in LEAF_SHADES.items():
+            p.add(f"leaf{k}{s}", tuple(min(255, round(v * f)) for v in p.colors[p[f"leaf{k}"]]))
     # Roofs
     for name, c in {
         "terracotta": (176, 74, 52),
@@ -236,9 +251,20 @@ def make_palette() -> Palette:
         "metal": (176, 184, 190),
     }.items():
         p.add(f"wall_{name}", c)
-    p.add("window", (70, 88, 108))
-    p.add("timber", (92, 60, 40))
-    p.add("chimney", (120, 60, 48))
+    p.add("window", (102, 120, 143))  # handoff #66788f
+    p.add("timber", (91, 58, 38))  # #5b3a26
+    p.add("infill", (239, 230, 210))  # #efe6d2, Fachwerk walls
+    p.add("chimney", (168, 69, 47))  # #a8452f
+    for k, c in enumerate([(79, 122, 60), (91, 127, 166), (138, 59, 46)]):  # #4f7a3c #5b7fa6 #8a3b2e
+        p.add(f"shutter{k + 1}", c)
+    p.add("flower_box", (208, 80, 106))  # #d0506a
+    p.add("step", (189, 183, 171))  # #bdb7ab
+    # Garden details
+    p.add("fence", (138, 98, 57))  # #8a6239
+    p.add("bed_soil", (122, 90, 64))  # #7a5a40
+    p.add("bed_plant", (106, 168, 79))  # #6aa84f
+    for k, c in enumerate([(244, 239, 227), (241, 217, 138), (197, 143, 208)]):  # #f4efe3 #f1d98a #c58fd0
+        p.add(f"flower{k}", c)
     # Props
     p.add("pole", (90, 92, 96))
     p.add("lamp", (255, 226, 150))
@@ -248,7 +274,7 @@ def make_palette() -> Palette:
     p.add("stone", (150, 150, 150))
     p.add("stone_wall", (168, 160, 148))
     # House details
-    p.add("door", (98, 68, 50))
+    p.add("door", (107, 74, 50))  # #6b4a32
     p.add("window_frame", (236, 234, 228))
     p.add("plinth", (150, 146, 140))
     for name in RIDGED_ROOFS:

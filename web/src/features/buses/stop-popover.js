@@ -1,9 +1,10 @@
-// The departures popover of a bus stop, in the pixel RMV look of the stele
-// panels: a green header band with the H roundel and the stop's name, the
-// next departure on an amber dot-matrix strip (like the bus's destination
-// display), the next five as rows (line badge, destination and the first
-// stop beyond the village, time), and the data source. It follows
-// the village clock while open. The shell (placement, close key, focus,
+// The departures popover of one side of a bus stop's street, in the pixel
+// RMV look of the stele panels: a green header band with the H roundel, the
+// stop's name and the direction ("Richtung Friedberg / Bad Nauheim"), a
+// keycap to the other side's departures, the next departure on an amber
+// dot-matrix strip (like the bus's destination display), the next five as
+// rows (line badge, destination and the first stop beyond the village,
+// time), and the data source. It follows the village clock while open. The shell (placement, close key, focus,
 // mobile bottom sheet, one popover at a time) is the landmark popover's.
 import "./stops.css";
 import { TZ, fmtHM } from "../../core/clock.js";
@@ -11,6 +12,8 @@ import { on } from "../../core/events.js";
 import { every, signal } from "../../core/frame.js";
 import { el, link } from "../../ui/dom.js";
 import { lang, t } from "../../ui/i18n.js";
+import { iconEl } from "../../ui/icons.js";
+import { wire } from "../../ui/sound.js";
 import { createPopover } from "../landmarks/popover.js";
 import { lineColor } from "./board.js";
 
@@ -116,24 +119,36 @@ function whenText(r, now) {
   return m < 1 ? t("stop.now") : t("stop.in", { n: m });
 }
 
-/** data(stop) -> { state: "loading" | "offline" | "none" | "ok", rows: [{ line, dest, via, dep, cancelled }], stale, endOfDay, now }. */
+/** data(stop) -> { state: "loading" | "offline" | "none" | "ok", rows: [{ line, dest, via, dep, cancelled }], stale, endOfDay, now,
+ *  side (0 / 1, also stop.side), dir and otherDir (towns, or "") }. The keycap flips stop.side. */
 export function createStopPopover(cam, data, onChange = () => {}) {
   let ledCv = null, ledSpec = null;
   function render(head, body, stop) {
     const d = data(stop);
     const rows = d.rows.slice(0, 5);
     const minute = Math.floor(d.now / 60e3);
-    const sig = JSON.stringify([lang(), stop.id, d.state, d.stale, d.endOfDay, minute, rows.map((r) => [r.line, r.dest, r.via, r.dep, r.cancelled])]);
-    if (body.dataset.sig === sig) return;
-    body.dataset.sig = sig;
-    if (head.dataset.stop !== `${stop.id}|${lang()}`) {
-      head.dataset.stop = `${stop.id}|${lang()}`;
+    const sig = JSON.stringify([lang(), stop.id, d.side, d.state, d.stale, d.endOfDay, minute, rows.map((r) => [r.line, r.dest, r.via, r.dep, r.cancelled])]);
+    const headKey = JSON.stringify([stop.id, lang(), d.side, d.dir, d.otherDir]);
+    if (head.dataset.stop !== headKey) {
+      head.dataset.stop = headKey;
+      const hadFocus = head.contains(document.activeElement);
+      // The pixel fonts have no arrows: icons.js draws the →.
+      const flip = el("button", { type: "button", className: "key key-sm sp-flip" }, iconEl("x/arrow"),
+        el("span", { textContent: d.otherDir ? `${t("stop.otherSide")} · ${d.otherDir}` : t("stop.otherSide") }));
+      flip.title = t("stop.otherSideTitle");
+      flip.addEventListener("click", () => { stop.side = 1 - stop.side; pop.refresh(); });
+      wire(flip, "hi75-soft");
       head.replaceChildren(
         el("div", { className: "sp-band" }, roundel(), el("div", { className: "sp-titles" },
           el("div", { className: "sp-kicker", textContent: t("stop.kicker") }),
-          el("h2", { id: "spTitle", textContent: `Ober-Wöllstadt ${stop.name}` }))),
+          el("h2", { id: "spTitle", textContent: `Ober-Wöllstadt ${stop.name}` }),
+          d.dir ? el("div", { className: "sp-dir", textContent: t("stop.towards", { dir: d.dir }) }) : null)),
+        el("div", { className: "sp-flipbar" }, flip),
       );
+      if (hadFocus) flip.focus({ preventScroll: true });
     }
+    if (body.dataset.sig === sig) return;
+    body.dataset.sig = sig;
     const kids = [];
     ledCv = null;
     if (d.state === "ok" && rows.length) {

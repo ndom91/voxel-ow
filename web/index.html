@@ -105,10 +105,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
   var S = {
     de: {
       loading: "Ober-Wöllstadt wird geladen",
-      noViewer: "Der Viewer konnte nicht geladen werden.",
+      noViewer: "Die 3D-Ansicht konnte nicht geladen werden.",
       error: "Beim Laden des Dorfs ist etwas schiefgegangen.",
       build: "Das Dorf konnte nicht aufgebaut werden.",
-      timeout: "Der Viewer ist nach 20 s nicht gestartet.",
+      timeout: "Auch nach 20 Sekunden noch nicht gestartet.",
     },
     en: {
       loading: "Loading Ober-Wöllstadt",
@@ -311,7 +311,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
   <div id="scrim" hidden></div>
 
   <div class="corner tl">
-    <button type="button" id="clockChip" class="slab clock-slab" aria-expanded="false" aria-controls="clockPanel" data-i18n-title="clock.title" data-hud>
+    <button type="button" id="clockChip" class="slab clock-slab" aria-expanded="false" aria-controls="clockPanel" data-hud>
       <img class="wappen" data-wappen alt="" width="32" height="36">
       <span class="clock-main">
         <span class="clock-top"><span id="clockTime" class="num">--:--</span><span id="clockBadge" class="badge"></span></span>
@@ -354,6 +354,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
         <button type="button" role="radio" class="key key-sm" data-weather="rain" data-i18n="clock.weatherRain"></button>
         <button type="button" role="radio" class="key key-sm" data-weather="snow" data-i18n="clock.weatherSnow"></button>
       </div>
+      <p id="weatherNow" class="weather-now" hidden></p>
       <div class="sec-label" data-i18n="clock.jump"></div>
       <div class="jump-col">
         <button type="button" class="key key-sm jump" id="jumpGame"><span data-icon="dorfuhr/home-game"></span><span class="txt" data-i18n="clock.jumpGame"></span><span class="chev-r" data-icon="ui/chevron-right"></span></button>

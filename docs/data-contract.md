@@ -28,7 +28,11 @@ Bump it when a change here would break an existing viewer.
 
 The file is gzip of the layers concatenated in `meta.layers` order. Each layer is
 `n * n` uint8 values. The order comes from the `Layers` dataclass in `build.py`:
-`terr, top, eave, roof, wall, ground, flags, cb, ct, cc`.
+`terr, top, eave, roof, wall, ground, flags, cb, ct, cc, wdir`.
+
+The viewer finds layers by name, so a layer added at the end doesn't break old
+viewers. `wdir` was added in version 1 without a bump, and the viewer treats it
+as optional (all zero when it's missing).
 
 A cell has up to two solid segments:
 
@@ -46,6 +50,7 @@ A cell has up to two solid segments:
 | `flags` | bits | Facade details (see below). `0` = plain column, with no facade pattern. |
 | `cb`, `ct` | height | Floating segment `[cb, ct)`. `ct = 0` = none. |
 | `cc` | palette | Colour of the floating segment. |
+| `wdir` | angle | Wall direction of the LoD2 building on the cell, for flat shading of rotated walls (see below). `0` = none. |
 
 **Dual use of `cb`/`ct`/`cc`:** the floating segment holds one of two things.
 
@@ -57,6 +62,42 @@ A cell has up to two solid segments:
 The viewer clips the segment to start above the column:
 `max(cb, max(terr, top))`.
 
+**Tree species** live in the same layers. The build gives each canopy (the
+trunk at an nDSM peak) a species and reshapes it (`build.shape_trees`):
+
+- **default:** the nDSM canopy, leaf colours from the orthophoto in one of five
+  per-tree shades (`leaf<k>`, `leaf<k>_d2|_d1|_l1|_l2`).
+- **apple:** a round `apple_leaf` crown on an `apple_trunk` trunk. Red fruit
+  voxels are in `props`.
+- **spruce:** stacked diamonds (Manhattan distance) narrowing to a point,
+  `spruce` on a short `spruce_trunk`.
+- **birch:** a narrow, lifted `birch_leaf` crown. The trunk column's `wall` is
+  `birch_trunk`, and the viewer bands it with `birch_band` every 3 voxels.
+
+Garden details are plain columns too:
+
+- **Fences:** `fence`, alternating 1 and 2 voxels.
+- **Hedges:** `hedge`, 1 m.
+- **Vegetable beds:** `bed_plant` voxels on `bed_soil` ground rows.
+- **Lawn flowers:** `flower0..2` ground cells.
+
+### Wall direction (`wdir`)
+
+`wdir` is the direction of the building's walls mod 90°: the long side of the
+minimum-area rectangle around its LoD2 roof outline.
+
+- **Encoding:** `1 + round(angle_deg * 2)` for angles in `(0°, 90°)`, so 0.5°
+  steps. The angle runs from `+i` towards `+j`. `0` means the building is square
+  to the grid, or the cell isn't a LoD2 building (it is also `0` under models).
+- **Use:** the viewer gives every side face of such a building the lighting
+  normal of the building wall it belongs to. Of the two wall normals within 90°
+  of the face's own, it takes the one closer to the outline's local normal. A
+  stepped facade then shades as one plane. In the vertices this is the
+  position's 4th Int16 (`wnrm`): `0` = none, else `1 +` the normal's angle in
+  1/4096 turns.
+- **Window layout:** walls at least 8° off the grid also lay out their window
+  bays along the wall's own direction.
+
 ### Flag bits
 
 | bit | value | meaning |
@@ -65,6 +106,25 @@ The viewer clips the segment to start above the column:
 | 1 | `2` | half-timbering (Fachwerk) |
 | 2 | `4` | door cell |
 | 3–4 | `(flags >> 3) & 3` | door direction (only meaningful with bit 2) |
+| 5–6 | `(flags >> 5) & 3` | shutter colour: `0` none, `k` = palette `shutter<k>` |
+| 7 | `128` | flower boxes: the cell is on the house's street-facing (door) wall |
+
+Bits 5–7 were added in version 1 without a bump. Old viewers mask the door
+direction and ignore the higher bits.
+
+- **Shutters:** a voxel each side of every storey window, flush with the wall.
+  Every non-Fachwerk residential house gets them, in one colour per house.
+- **Flower boxes:** the viewer puts a `flower_box` voxel one cell out from the
+  wall, in front of the sill row, under 60% of the ground-floor windows on
+  bit-7 cells. A hash of each window picks which ones.
+- **Door step:** each door cell gets a `step` voxel in front of it, where the
+  ground outside is level with the house or one voxel lower. This needs no
+  flag.
+- **Coarse LOD levels** keep only bit 0 of the flags.
+- **Fachwerk** goes on old-core houses: a band along `OLD_CORE_STREETS` near
+  the church, plus a disc of 150 m around it. Half of the pitched houses of at
+  least 50 m² get it, and so does every house with an OSM `start_date` before
+  1900. Their wall colour is `infill`.
 
 **Door directions:** `0` east (+i), `1` west (−i), `2` north (+j), `3` south (−j).
 This is `DIRS` in `build.py` and the face index in the viewer (`DI`/`DJ`).
@@ -83,7 +143,7 @@ direction.
 | `layers` | [str] | Layer order in the blob |
 | `palette` | [[r, g, b]] | Palette colours, by index |
 | `pal` | {name: index} | Palette names |
-| `props` | [[i, j, z, c]] | Single voxels: lamp posts, bus-stop signs, floodlight masts, chimneys, headstones |
+| `props` | [[i, j, z, c]] | Single voxels: lamp posts, bus-stop signs, floodlight masts, chimneys (one per pitched house at least 3 m wide, a third of the way along the ridge, 2 voxels above it), headstones, apples |
 | `labels` | [label] | See [Labels](#labels) |
 | `floodlights` | [[i, j, z]] | Floodlight head voxels (lower head voxel) at the lit pitch |
 | `pitch` | object or null | Home pitch: `{x, y, L, W, angle, z}` |

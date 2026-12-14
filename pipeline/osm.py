@@ -199,6 +199,11 @@ class OsmResult:
     lamps: list
     cemetery: np.ndarray  # bool
     ways: dict  # meta.ways: road and footpath graphs
+    fence: np.ndarray  # bool, OSM barrier=fence
+    orchard: np.ndarray  # bool, landuse=orchard
+    conifer: np.ndarray  # bool, woods tagged leaf_type=needleleaved
+    mixed: np.ndarray  # bool, woods tagged leaf_type=mixed
+    trees: list  # OSM natural=tree nodes: (cell xy, tags)
 
 
 def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.ndarray, dop: np.ndarray) -> OsmResult:
@@ -378,8 +383,15 @@ def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.nda
             h, c = (2, "hedge") if b == "hedge" else (1, "stone_wall")
             raise_h[m] = np.maximum(raise_h[m], h)
             raise_c[m] = pal[c]
+    # Fences: one cell wide (the viewer-side Jägerzaun, alternating 1 and 2 voxels).
+    fence = _mask(n, lambda d: [d.line(_pts(ln), fill=1, width=1) for f in features
+                                if f.kind == "way" and f.tags.get("barrier") == "fence" for ln in f.lines])
+    fence &= ~road_like & ~water & (raise_h == 0)
 
     cemetery = _mask(n, lambda d: [_fill(d, f) for f in features if f.closed and f.tags.get("landuse") == "cemetery"])
+    orchard = _mask(n, lambda d: [_fill(d, f) for f in features if f.closed and f.tags.get("landuse") == "orchard"])
+    woods = lambda lt: _mask(n, lambda d: [_fill(d, f) for f in features if f.closed and f.tags.get("leaf_type") == lt
+                                           and (f.tags.get("natural") in ("wood", "tree_row", "scrub") or f.tags.get("landuse") == "forest")])
 
     return OsmResult(
         ground=ground,
@@ -393,6 +405,11 @@ def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.nda
         lamps=[f.lines[0][0] for f in features if f.kind == "node" and f.tags.get("highway") == "street_lamp"],
         cemetery=cemetery,
         ways=ways(features, grid, village),
+        fence=fence,
+        orchard=orchard,
+        conifer=woods("needleleaved"),
+        mixed=woods("mixed"),
+        trees=[(f.lines[0][0], f.tags) for f in features if f.kind == "node" and f.tags.get("natural") == "tree"],
     )
 
 

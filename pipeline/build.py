@@ -27,20 +27,23 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
+from scipy.spatial import ConvexHull, QhullError, cKDTree
 
 import buildings as bld
 import landmarks as lm
 import osm
 from church import build_model as build_church
-from common import (CENTER, CHURCH_FUNCTIONS, CHURCH_LATLON, CROP_M, RIDGED_ROOFS, ROOT, TO_WGS, Grid, Palette,
-                    load_dop, load_height, make_palette, stable_hash)
+from common import (CENTER, CHURCH_FUNCTIONS, CHURCH_LATLON, CROP_M, LEAF_SHADES, RIDGED_ROOFS, ROOT, TO_WGS, Grid, Palette,
+                    load_dop, load_height, make_palette, min_area_rect, stable_hash)
 
 FORMAT_VERSION = 1  # meta["version"]; bump when docs/data-contract.md changes incompatibly
 
 # flags bits: 1 windows, 2 half-timbering, 4 door; bits 3-4 hold the door's
-# facing as an index into DIRS.
-FLAG_WINDOWS, FLAG_FACHWERK, FLAG_DOOR = 1, 2, 4
+# facing as an index into DIRS; bits 5-6 the shutter colour (0 none, k =
+# palette "shutter<k>"); 128 flower boxes under the ground-floor windows.
+FLAG_WINDOWS, FLAG_FACHWERK, FLAG_DOOR, FLAG_BOXES = 1, 2, 4, 128
 DOOR_DIR_SHIFT = 3
+SHUTTER_SHIFT = 5
 DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1)]  # (di, dj): east, west, north, south
 TRUNK_EAVE = 255  # eave of a tree-trunk column: the whole trunk is "wall"
 
@@ -49,14 +52,20 @@ VILLAGE_SIGMA_M = 25
 VILLAGE_THRESHOLD = 0.06
 # Old core (pastel walls, half-timbering): a band this wide along the old
 # streets, within this distance of the church.
-OLD_CORE_STREETS = {"Obergasse", "Untergasse", "Mittelgasse", "Kirchgasse", "Gäßchen", "Gässchen", "Hanauer Straße", "Marienstraße"}
+# The Ortskern: the old streets (Ober-Wöllstadt has no Hauptstraße; the old
+# through road is Hanauer / Gießener Straße), plus everything this close to
+# the church.
+OLD_CORE_STREETS = {"Obergasse", "Untergasse", "Mittelgasse", "Kirchgasse", "Gäßchen", "Gässchen", "Hanauer Straße", "Gießener Straße",
+                    "Marienstraße", "Im Holzhain"}
 OLD_CORE_BAND_M = 50
 OLD_CORE_RADIUS_M = 420
+ORTSKERN_CHURCH_M = 150
+FACHWERK_SHARE = 0.5  # of the old-core houses that qualify; plus every OSM start_date < 1900
 # Building footprint areas (m²) that switch styling on or off.
 OVERHANG_MIN_M2 = 25  # pitched roofs at least this big get eave/verge overhangs
 SMALL_M2 = 40  # below: garage/shed-like, no windows or doors
 FACHWERK_MIN_M2 = 50  # half-timbering only on old-core houses this big
-CHIMNEY_MIN_M2 = 60
+CHIMNEY_MIN_SIDE_M = 3  # chimneys only on houses at least this wide (handoff: 6 x 6 voxels)
 INDUSTRIAL_MIN_M2 = 400  # LoD2 function 2xxx (trade/industry) above this gets industrial walls
 METAL_MIN_M2 = 600  # industrial buildings above this are metal-clad
 
@@ -70,6 +79,7 @@ def log(msg: str, t0=[time.time()]):
 
 
 HEIGHT_LAYERS = {"terr", "top", "eave", "cb", "ct"}  # int16 while building: room for +-1 around 0..255
+WDIR_NONE = 0  # wdir: no wall direction (not a building, or one square to the grid)
 
 
 @dataclass
@@ -90,6 +100,7 @@ class Layers:
     cb: np.ndarray  # floating segment (canopy or overhang) [cb, ct)
     ct: np.ndarray  # 0 = none
     cc: np.ndarray  # floating segment colour
+    wdir: np.ndarray  # building's wall direction mod 90 degrees: 1 + half-degrees, 0 = none
 
     @classmethod
     def zeros(cls, n: int) -> Layers:
@@ -117,6 +128,7 @@ class Sources:
     features: list[osm.Feature]
     osm: osm.OsmResult
     btags: dict[int, dict]  # building index -> tags of its OSM building
+    village: np.ndarray  # built-up area (gets sidewalks, gardens)
 
     def drop(self, *names: str) -> None:
         for k in names:
@@ -131,6 +143,8 @@ class BuildingStyle:
     ridged: np.ndarray  # pitched, not the church: gets ridge caps
     overhang: np.ndarray  # ridged and big enough for eave overhangs
     chimneys: list  # (i, j, z, height in voxels)
+    house: np.ndarray  # residential with windows (gardens, fences, beds)
+    street_dir: np.ndarray  # (n_buildings, 2): outward normal of the street-facing wall, 0 if unknown
 
 
 @dataclass
@@ -287,7 +301,7 @@ def load_sources(grid: Grid, pal: Palette) -> Sources:
     o = osm.rasterize(features, grid, pal, village, dop)
     btags = osm.building_tags(features, grid, bid)
     log(f"osm: {len(features)} features, {len(o.street_labels)} street labels, {len(o.pois)} POIs")
-    return Sources(grid, pal, dgm, dom, dop, buildings, top, eave, bid, is_b, features, o, btags)
+    return Sources(grid, pal, dgm, dom, dop, buildings, top, eave, bid, is_b, features, o, btags, village)
 
 
 def quantise(src: Sources) -> tuple[Layers, float]:
@@ -340,6 +354,8 @@ def paint_ground(src: Sources, L: Layers) -> tuple[np.ndarray, np.ndarray]:
 
 
 def old_core_mask(src: Sources) -> np.ndarray:
+    """The Ortskern: a band along OLD_CORE_STREETS near the church, plus a
+    disc around the church."""
     grid = src.grid
     n = grid.n
     img = Image.new("1", (n, n), 0)
@@ -350,7 +366,44 @@ def old_core_mask(src: Sources) -> np.ndarray:
                 d.line([tuple(p) for p in ln], fill=1, width=grid.cells_floor(OLD_CORE_BAND_M))
     ci, cj = grid.lonlat_to_cell(CHURCH_LATLON[1], CHURCH_LATLON[0])
     jj, ii = np.ogrid[0:n, 0:n]
-    return np.asarray(img, bool) & (np.hypot(ii - ci, jj - cj) < OLD_CORE_RADIUS_M / grid.res)
+    d = np.hypot(ii - ci, jj - cj)
+    return (np.asarray(img, bool) & (d < OLD_CORE_RADIUS_M / grid.res)) | (d < ORTSKERN_CHURCH_M / grid.res)
+
+
+def start_year(tags: dict) -> int | None:
+    """Year from an OSM start_date ("1750", "~1800", "C18", "1890-05-01"), or None."""
+    v = tags.get("start_date", "")
+    if v.startswith("C") and v[1:3].isdigit():
+        return (int(v[1:3]) - 1) * 100
+    digits = "".join(ch for ch in v.lstrip("~<>")[:4] if ch.isdigit())
+    return int(digits) if len(digits) == 4 else None
+
+
+def footprint_rect(b: bld.Building):
+    """(long side, short side, long-side angle) of a LoD2 building's minimum-area
+    rectangle, in metres and radians (UTM = grid axes)."""
+    pts = np.vstack(b.roofs)[:, :2]
+    pts = pts - pts.mean(0)
+    try:
+        pts = pts[ConvexHull(pts).vertices]
+    except QhullError:  # degenerate (all points on a line): use them as they are
+        pts = pts[np.lexsort(pts.T)]
+    _, L, W, ang = min_area_rect(pts)
+    return L, W, ang
+
+
+def wdir_code(ang: float) -> int:
+    """Wall direction mod 90 degrees as the wdir byte: 1 + half-degrees,
+    0 when it's square to the grid."""
+    q = round(math.degrees(ang) % 90 * 2) % 180
+    return WDIR_NONE if q == 0 else 1 + q
+
+
+def snap_normal(ang: float, d: tuple[float, float]) -> np.ndarray:
+    """The wall normal (ang + k * 90 degrees) nearest to direction d."""
+    cand = [ang + k * math.pi / 2 for k in range(4)]
+    best = max(cand, key=lambda a: math.cos(a) * d[0] + math.sin(a) * d[1])
+    return np.array([math.cos(best), math.sin(best)])
 
 
 @dataclass
@@ -378,9 +431,10 @@ def door_sites(src: Sources, L: Layers) -> DoorSites:
     return DoorSites(src.bid, L.terr, road_dist, edge, ok, grid.cells(1.0), grid.res)
 
 
-def place_door(s: DoorSites, flags: np.ndarray, k: int, ci: np.ndarray, cj: np.ndarray) -> bool:
+def place_door(s: DoorSites, flags: np.ndarray, k: int, ci: np.ndarray, cj: np.ndarray) -> int | None:
     """Put building k's door (cells ci, cj) on its best wall: near a street,
-    off corners, not below rising ground. False if no wall fits one."""
+    off corners, not below rising ground. -> its DIRS index, None if no wall
+    fits one."""
     n = s.bid.shape[0]
     best = None
     for dd, (di, dj) in enumerate(DIRS):
@@ -408,11 +462,24 @@ def place_door(s: DoorSites, flags: np.ndarray, k: int, ci: np.ndarray, cj: np.n
         if np.isfinite(score[m]) and (best is None or score[m] < best[0]):
             best = (score[m], dd, int(i0[m]), int(j0[m]), ai, aj)
     if best is None:
-        return False
+        return None
     _, dd, i, j, ai, aj = best
     for step in range(s.width):
         flags[j + step * aj, i + step * ai] |= FLAG_DOOR | (dd << DOOR_DIR_SHIFT)
-    return True
+    return dd
+
+
+def street_wall(bid: np.ndarray, k: int, ci: np.ndarray, cj: np.ndarray, s: np.ndarray) -> np.ndarray:
+    """Which of building k's cells lie on its wall facing direction s (a unit
+    normal): one or 1.5 cells further along s is outside the building. On a
+    wall rotated against the grid this takes both faces of each step."""
+    n = bid.shape[0]
+    out = np.zeros(len(ci), bool)
+    for t in (1.0, 1.5):
+        i, j = ci + round(s[0] * t), cj + round(s[1] * t)
+        inside = (i >= 0) & (i < n) & (j >= 0) & (j < n)
+        out |= ~inside | (bid[j.clip(0, n - 1), i.clip(0, n - 1)] != k)
+    return out
 
 
 def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
@@ -430,8 +497,10 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
     starts = np.searchsorted(flat_bid, np.arange(len(buildings)))
     ends = np.searchsorted(flat_bid, np.arange(len(buildings)), side="right")
     dop_flat = src.dop.reshape(-1, 3)
-    style = BuildingStyle(np.zeros(len(buildings), np.uint8), np.zeros(len(buildings), bool), np.zeros(len(buildings), bool), [])
-    doors = houses = 0
+    nb = len(buildings)
+    style = BuildingStyle(np.zeros(nb, np.uint8), np.zeros(nb, bool), np.zeros(nb, bool), [],
+                          np.zeros(nb, bool), np.zeros((nb, 2)))
+    doors = houses = fachwerk = shuttered = 0
     for k, b in enumerate(buildings):
         cells = order[starts[k] : ends[k]]
         if len(cells) == 0:
@@ -443,6 +512,8 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
         fcode = b.function_code
         church = fcode in CHURCH_FUNCTIONS or btype in ("church", "chapel") or tags.get("amenity") == "place_of_worship"
         h = stable_hash(b.gid)
+        _, short_m, ang = footprint_rect(b)
+        L.wdir[cj, ci] = wdir_code(ang)
 
         # Roof: sunlit half of the orthophoto pixels, snapped to the palette.
         cols = dop_flat[cells]
@@ -482,28 +553,47 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
             if not small:
                 f |= FLAG_WINDOWS
                 residential = True
-            if in_core and b.pitched and area >= FACHWERK_MIN_M2 and h % 10 < 4:
+            old = (year := start_year(tags)) is not None and year < 1900
+            if old or (in_core and b.pitched and area >= FACHWERK_MIN_M2 and (h % 1000) < FACHWERK_SHARE * 1000):
                 f |= FLAG_FACHWERK
-                wc = pal["wall_white"] if h % 2 else pal["wall_cream"]
+                wc = pal["infill"]
         if (top_v[cj, ci].max() - terr_v[cj, ci].min()) < 3 / res:
             f &= ~FLAG_WINDOWS
+        if residential and f & FLAG_WINDOWS and not f & FLAG_FACHWERK:
+            f |= (1 + (h >> 12) % 3) << SHUTTER_SHIFT  # one shutter colour per house
+            shuttered += 1
+        fachwerk += bool(f & FLAG_FACHWERK)
         L.wall[cj, ci] = wc
         L.flags[cj, ci] = f
         if residential and f & FLAG_WINDOWS:
             houses += 1
-            doors += place_door(doors_at, L.flags, k, ci, cj)
+            style.house[k] = True
+            dd = place_door(doors_at, L.flags, k, ci, cj)
+            if dd is not None:
+                doors += 1
+                # Flower boxes go on the door's wall: the viewer puts them under
+                # some of its ground-floor windows (mesh-core.js BOX_SHARE).
+                sd = snap_normal(ang, DIRS[dd])
+                style.street_dir[k] = sd
+                on = street_wall(bid, k, ci, cj, sd)
+                L.flags[cj[on], ci[on]] |= FLAG_BOXES
 
-        # Chimney on most pitched houses: a cell just below the ridge, poking
-        # out above it (1 m above the local roof at 0.5 m voxels).
-        if b.pitched and not church and area >= CHIMNEY_MIN_M2 and not small and h % 4 != 0 and btype not in ("garage", "barn", "farm_auxiliary"):
+        # Chimney: one per pitched house, a third of the way along the ridge,
+        # on the roof just below it, up to two voxels above the ridge.
+        if residential and b.pitched and short_m >= CHIMNEY_MIN_SIDE_M:
             tv = top_v[cj, ci]
-            below = grid.cells(0.5)
-            cand_cells = np.nonzero(tv == tv.max() - below)[0]
-            if len(cand_cells) == 0:
-                cand_cells = np.nonzero(tv == tv.max())[0]
-            c = cand_cells[(h >> 8) % len(cand_cells)]
-            style.chimneys.append((int(ci[c]), int(cj[c]), int(tv[c]), below + grid.cells(0.5)))
-    log(f"building colours assigned ({doors}/{houses} houses got a door)")
+            ridge = int(tv.max())
+            on_ridge = np.nonzero(tv == ridge)[0]
+            u = ci[on_ridge] * math.cos(ang) + cj[on_ridge] * math.sin(ang)
+            frac = 1 / 3 if h & 1 else 2 / 3
+            r = on_ridge[np.argmin(np.abs(u - (u.min() + frac * (u.max() - u.min()))))]
+            # One cell down the slope, across the ridge, if the roof is there.
+            side = 1 if h & 2 else -1
+            i2, j2 = ci[r] + round(-math.sin(ang) * side), cj[r] + round(math.cos(ang) * side)
+            c = (i2, j2) if 0 <= i2 < n and 0 <= j2 < n and bid[j2, i2] == k and top_v[j2, i2] < ridge else (ci[r], cj[r])
+            z = int(top_v[c[1], c[0]])
+            style.chimneys.append((int(c[0]), int(c[1]), z, ridge + grid.cells(1.0) - z))
+    log(f"building colours assigned ({doors}/{houses} houses got a door, {fachwerk} Fachwerk, {shuttered} with shutters)")
     return style
 
 
@@ -534,7 +624,7 @@ def place_models(src: Sources, L: Layers, zmin: float) -> Models:
     sz, sy, sx = m.vox.shape
     foot = np.zeros((n, n), bool)
     foot[m.j0 : m.j0 + sy, m.i0 : m.i0 + sx] = m.vox.any(0)[: n - m.j0, : n - m.i0]
-    for a in (L.top, L.eave, L.flags, L.roof, L.wall):
+    for a in (L.top, L.eave, L.flags, L.roof, L.wall, L.wdir):
         a[rmask] = 0
     L.ground[rmask] = pal["paving"]
     models.block = rmask | foot
@@ -544,8 +634,9 @@ def place_models(src: Sources, L: Layers, zmin: float) -> Models:
     return models
 
 
-def add_vegetation(src: Sources, L: Layers, block: np.ndarray, ndsm: np.ndarray, leafy: np.ndarray, leaf: np.ndarray) -> None:
-    """Bushes, tree canopies and trunks from the normalised surface model."""
+def add_vegetation(src: Sources, L: Layers, block: np.ndarray, ndsm: np.ndarray, leafy: np.ndarray, leaf: np.ndarray) -> list:
+    """Bushes, tree canopies and trunks from the normalised surface model, the
+    trees shaped by species (shape_trees). Returns the fruit props."""
     grid, pal = src.grid, src.pal
     res, terr = grid.res, L.terr
     blocked = ndi.binary_dilation(src.is_b | block, iterations=grid.cells(2)) | src.osm.water
@@ -571,16 +662,304 @@ def add_vegetation(src: Sources, L: Layers, block: np.ndarray, ndsm: np.ndarray,
     L.top[peaks] = L.cb[peaks]
     L.eave[peaks] = TRUNK_EAVE
     L.roof[peaks] = L.wall[peaks] = pal["trunk"]
-    log(f"vegetation: {tree.sum()} canopy cells, {bush.sum()} bush cells, {peaks.sum()} trunks")
+    fruit, counts = shape_trees(src, L, tree, peaks, hv, free=~ndi.binary_dilation(src.is_b | block, iterations=grid.cells(1)) & ~src.osm.water)
+    log(f"vegetation: {tree.sum()} canopy cells, {bush.sum()} bush cells, {peaks.sum()} trunks ({counts})")
+    return fruit
 
 
-def add_hedges(src: Sources, L: Layers, block: np.ndarray) -> None:
-    """Hedges and garden walls: low solid columns on free cells."""
-    o = src.osm
+# Tree species (shapes and colours from the handoff part sheets).
+DEFAULT, APPLE, SPRUCE, BIRCH = range(4)
+SPECIES = ("default", "apple", "spruce", "birch")
+CONIFER_GENERA = {"Picea", "Abies", "Pinus", "Larix", "Taxus", "Thuja", "Pseudotsuga", "Juniperus", "Cedrus", "Chamaecyparis"}
+FRUIT_GENERA = {"Malus", "Pyrus", "Prunus", "Cydonia", "Juglans"}
+TREE_OWN_M = 8  # canopy cells belong to the nearest trunk this close
+BIRCH_SHARE, GARDEN_APPLE_SHARE = 0.15, 0.25
+GARDEN_TREE_MAX_M = 9  # village trees up to this height may be garden apple trees
+BELT_MIN_M2, BELT_EDGE_M, BELT_SPRUCE_SHARE = 300, 3.5, 0.45
+CEMETERY_SPRUCE_SHARE, MIXED_SPRUCE_SHARE = 0.6, 0.4
+# Crown radius per species: share of the tree height, clamped to (min, max) voxels.
+CROWN_R = {APPLE: (0.35, 3, 6), SPRUCE: (0.22, 3, 9), BIRCH: (0.2, 2, 5)}
+
+
+def cell_hash(i, j, salt: int = 0) -> np.ndarray:
+    """Stable per-cell hash in [0, 1) (uint32 mix of the cell coordinates)."""
+    h = (np.asarray(i, np.uint32) * np.uint32(73856093)) ^ (np.asarray(j, np.uint32) * np.uint32(19349663)) ^ np.uint32(salt * 83492791 & 0xFFFFFFFF)
+    h ^= h >> np.uint32(13)
+    h *= np.uint32(0x5BD1E995)
+    h ^= h >> np.uint32(15)
+    return (h & np.uint32(0xFFFFFF)) / float(1 << 24)
+
+
+def tree_species(src: Sources, pi: np.ndarray, pj: np.ndarray, height_m: np.ndarray, tree: np.ndarray) -> np.ndarray:
+    """Species per trunk: OSM tags first (natural=tree genus / leaf_type, orchards,
+    conifer woods), then the cemetery and the edges of big tree belts, then
+    garden apples and birches by hash."""
+    grid, o = src.grid, src.osm
+    res = grid.res
+    r1, r2 = cell_hash(pi, pj, 1), cell_hash(pi, pj, 2)
+    sp = np.full(len(pi), DEFAULT, np.uint8)
+    sp[r1 < BIRCH_SHARE] = BIRCH
+    garden = src.village[pj, pi] & (height_m < GARDEN_TREE_MAX_M) & ~o.cemetery[pj, pi]
+    sp[garden & (r1 >= BIRCH_SHARE) & (r1 < BIRCH_SHARE + GARDEN_APPLE_SHARE)] = APPLE
+    # Edges of big tree belts: open ground within BELT_EDGE_M of the trunk.
+    lab, _ = ndi.label(tree)
+    area = np.bincount(lab.ravel()) * res * res
+    e = grid.cells(BELT_EDGE_M)
+    edge = np.array([not tree[max(0, j - e) : j + e + 1, max(0, i - e) : i + e + 1].all() for i, j in zip(pi, pj)], bool)
+    sp[(area[lab[pj, pi]] >= BELT_MIN_M2) & edge & (r2 < BELT_SPRUCE_SHARE)] = SPRUCE
+    sp[o.cemetery[pj, pi] & (r2 < CEMETERY_SPRUCE_SHARE)] = SPRUCE
+    sp[o.mixed[pj, pi] & (r2 < MIXED_SPRUCE_SHARE)] = SPRUCE
+    sp[o.conifer[pj, pi]] = SPRUCE
+    sp[o.orchard[pj, pi]] = APPLE
+    if len(pi):
+        near = cKDTree(np.column_stack([pi, pj]))
+        for (x, y), tags in o.trees:
+            d, t = near.query([x, y])
+            if d * res > 4:
+                continue
+            genus = tags.get("genus", "")
+            if genus == "Betula":
+                sp[t] = BIRCH
+            elif genus in CONIFER_GENERA or tags.get("leaf_type") == "needleleaved":
+                sp[t] = SPRUCE
+            elif genus in FRUIT_GENERA:
+                sp[t] = APPLE
+            elif genus or tags.get("leaf_type") == "broadleaved":
+                sp[t] = DEFAULT if sp[t] in (SPRUCE, BIRCH) else sp[t]
+    return sp
+
+
+def shape_trees(src: Sources, L: Layers, tree: np.ndarray, peaks: np.ndarray, hv: np.ndarray, free: np.ndarray):
+    """Give each trunk's tree a species and reshape its canopy: apple (round
+    crown, fruit), spruce (stacked diamonds to a point), birch (banded white
+    trunk, small light crown) or the default nDSM blob with a per-tree leaf
+    shade. Heights stay the nDSM's. Returns (fruit props, species counts)."""
+    grid, pal = src.grid, src.pal
+    n, res = grid.n, grid.res
+    pj, pi = np.nonzero(peaks)
+    counts = {k: 0 for k in SPECIES}
+    if not len(pi):
+        return [], counts
+    H = hv[pj, pi].astype(int)  # tree height, voxels
+    sp = tree_species(src, pi, pj, H * res, tree)
+    # Canopy cells -> nearest trunk.
+    owner = np.full((n, n), -1, np.int32)
+    cj, ci = np.nonzero(tree)
+    d, t = cKDTree(np.column_stack([pi, pj])).query(np.column_stack([ci, cj]), distance_upper_bound=TREE_OWN_M / res)
+    ok = np.isfinite(d)
+    owner[cj[ok], ci[ok]] = t[ok]
+
+    # Default trees: one of five leaf shades per tree (none, +-4 %, +-8 %).
+    shade = (cell_hash(pi, pj, 3) * 5).astype(int)
+    lut = np.tile(np.arange(256, dtype=np.uint8), (5, 1))
+    for k in range(4):
+        for s, sfx in enumerate(LEAF_SHADES, start=1):
+            lut[s, pal[f"leaf{k}"]] = pal[f"leaf{k}{sfx}"]
+    oc = owner[cj, ci]
+    dflt = (oc >= 0) & (sp[np.maximum(oc, 0)] == DEFAULT)
+    L.cc[cj[dflt], ci[dflt]] = lut[shade[oc[dflt]], L.cc[cj[dflt], ci[dflt]]]
+
+    fruit = []
+    trunk_col = {APPLE: pal["apple_trunk"], SPRUCE: pal["spruce_trunk"], BIRCH: pal["birch_trunk"]}
+    leaf_col = {APPLE: pal["apple_leaf"], SPRUCE: pal["spruce"], BIRCH: pal["birch_leaf"]}
+    for t in np.nonzero(sp != DEFAULT)[0]:
+        i0, j0, h, kind = int(pi[t]), int(pj[t]), int(H[t]), int(sp[t])
+        base = int(L.terr[j0, i0])
+        f, rmin, rmax = CROWN_R[kind]
+        R = int(np.clip(round(f * h), rmin, rmax))
+        w = R + 1
+        sl = (slice(max(0, j0 - w), min(n, j0 + w + 1)), slice(max(0, i0 - w), min(n, i0 + w + 1)))
+        jj, ii = np.mgrid[sl]
+        di, dj = ii - i0, jj - j0
+        own = owner[sl] == t
+        mine = own | ((owner[sl] < 0) & free[sl] & (L.top[sl] == 0) & (L.ct[sl] == 0))
+        terr = L.terr[sl]
+        if kind == SPRUCE:
+            m = np.abs(di) + np.abs(dj)
+            inside = mine & (m <= R)
+            ct = base + h - np.round(m * (0.72 * h) / R).astype(int)
+            cb = terr + grid.cells(1.0)
+        elif kind == APPLE:
+            r = np.hypot(di, dj)
+            inside = mine & (r <= R + 0.3)
+            s = np.sqrt(np.clip(R * R - r * r, 0, None))
+            zc = base + h - R
+            ct = np.round(zc + s).astype(int)
+            cb = np.maximum(terr + grid.cells(1.5), np.round(zc - 0.8 * s).astype(int))
+        else:  # BIRCH: the nDSM crown, narrower and lifted
+            r = np.hypot(di, dj)
+            inside = mine & own & (r <= R + 0.3)
+            ct = L.ct[sl].astype(int)
+            cb = np.maximum(L.cb[sl], terr + round(0.5 * h)).astype(int)
+        inside &= ct > cb
+        if not inside[j0 - sl[0].start, i0 - sl[1].start]:
+            continue
+        counts[SPECIES[kind]] += 1
+        for a in (L.cb, L.ct, L.cc):
+            a[sl][own & ~inside] = 0
+        L.cb[sl][inside], L.ct[sl][inside], L.cc[sl][inside] = cb[inside], ct[inside], leaf_col[kind]
+        L.top[j0, i0] = L.cb[j0, i0]
+        L.roof[j0, i0] = L.wall[j0, i0] = trunk_col[kind]
+        if kind == APPLE:
+            # Fruit on the crown: stuck onto the rim facing out, and a few on top.
+            rim = np.argwhere(inside & (r >= R - 1.2))
+            hr = cell_hash(rim[:, 1] + sl[1].start, rim[:, 0] + sl[0].start, 4)
+            for y, x in rim[np.argsort(hr)[:6]]:
+                gi, gj = x + sl[1].start, y + sl[0].start
+                ox, oy = int(np.sign(gi - i0)), int(np.sign(gj - j0))
+                if abs(gi - i0) < abs(gj - j0):
+                    ox = 0
+                else:
+                    oy = 0
+                fi, fj, z = gi + ox, gj + oy, int((cb[y, x] + ct[y, x]) // 2)
+                if 0 <= fi < n and 0 <= fj < n and max(L.terr[fj, fi], L.top[fj, fi]) <= z and not (L.cb[fj, fi] <= z < L.ct[fj, fi]):
+                    fruit.append((int(fi), int(fj), z, pal["apple_fruit"]))
+            top = np.argwhere(inside & (r < R - 1.5))
+            ht = cell_hash(top[:, 1] + sl[1].start, top[:, 0] + sl[0].start, 5)
+            for y, x in top[np.argsort(ht)[:2]]:
+                fruit.append((int(x + sl[1].start), int(y + sl[0].start), int(ct[y, x]), pal["apple_fruit"]))
+    counts["default"] = int((sp == DEFAULT).sum())
+    return fruit, counts
+
+
+@dataclass
+class Gardens:
+    """Open lawn near houses, and the house each cell belongs to."""
+
+    lawn: np.ndarray  # free, unmapped (DOP-classified) lawn in the village
+    owner: np.ndarray  # nearest house (building index) within GARDEN_M, -1 = none
+    dist: np.ndarray  # cells to that house's outline
+
+
+GARDEN_M = 25  # garden cells belong to the nearest house this close
+FRONT_FENCE_M = 12  # front-garden fences and hedges only this close to the house
+FENCE_SHARE, HEDGE_SHARE = 0.55, 0.30  # of houses, per front garden; the rest stay open
+BED_SHARE = 1 / 3  # of houses with a back garden big enough
+BED_CELLS = (8, 6)  # bed size in cells (long, short): 4 x 3 m at 0.5 m
+FLOWER_SHARE = 0.02  # of open lawn cells
+
+
+def gardens(src: Sources, L: Layers, block: np.ndarray, style: BuildingStyle) -> Gardens:
+    grid, pal, o = src.grid, src.pal, src.osm
+    n = grid.n
+    lawn = (np.isin(L.ground, [pal["grass0"], pal["grass1"], pal["grass2"]]) & (o.ground == 0) & (L.top == 0)
+            & ~src.is_b & ~block & ~o.water & src.village)
+    house = src.is_b & style.house[np.maximum(src.bid, 0)]
+    outline = house & ~ndi.binary_erosion(house)
+    owner = np.full((n, n), -1, np.int32)
+    dist = np.zeros((n, n), np.float32)
+    bj, bi = np.nonzero(outline)
+    lj, li = np.nonzero(lawn)
+    if len(bi) and len(li):
+        d, t = cKDTree(np.column_stack([bi, bj])).query(np.column_stack([li, lj]), distance_upper_bound=GARDEN_M / grid.res)
+        ok = np.isfinite(d)
+        owner[lj[ok], li[ok]] = src.bid[bj[t[ok]], bi[t[ok]]]
+        dist[lj[ok], li[ok]] = d[ok]
+    return Gardens(lawn, owner, dist)
+
+
+def add_hedges(src: Sources, L: Layers, block: np.ndarray, g: Gardens) -> None:
+    """Hedges, walls and fences: low solid columns on free cells. Mapped
+    barriers first; then, per house, a Jägerzaun (alternating 1 and 2 voxels)
+    or a hedge (1 m) along the front garden's street edge. Driveways and paths
+    (paved in the orthophoto) and the ground before doors stay open."""
+    grid, pal, o = src.grid, src.pal, src.osm
+    n = grid.n
     rm = (o.raise_h > 0) & (L.top == 0) & ~block
-    L.top[rm] = L.terr[rm] + np.round(o.raise_h[rm] / src.grid.res).clip(1).astype(np.int16)
+    L.top[rm] = L.terr[rm] + np.round(o.raise_h[rm] / grid.res).clip(1).astype(np.int16)
     L.eave[rm] = L.terr[rm]
     L.roof[rm] = L.wall[rm] = o.raise_c[rm]
+
+    street = np.isin(o.ground, [pal[c] for c in osm.STREET_SURFACES])
+    doors = ndi.binary_dilation((L.flags & FLAG_DOOR) > 0, iterations=grid.cells(1.5))
+    edge = g.lawn & (g.owner >= 0) & ndi.binary_dilation(street) & (g.dist >= 2) & (g.dist <= FRONT_FENCE_M / grid.res) & ~doors & (L.top == 0)
+    ej, ei = np.nonzero(edge)
+    pick = np.array([stable_hash(src.buildings[k].gid + "fence") % 1000 / 1000 for k in range(len(src.buildings))])[g.owner[ej, ei]]
+    jj, ii = np.ogrid[0:n, 0:n]
+    alt = ((ii + jj) & 1).astype(np.int16)
+    fence = o.fence & (L.top == 0) & ~block & ~src.is_b
+    fence[ej[pick < FENCE_SHARE], ei[pick < FENCE_SHARE]] = True
+    hedge = np.zeros((n, n), bool)
+    sel = (pick >= FENCE_SHARE) & (pick < FENCE_SHARE + HEDGE_SHARE)
+    hedge[ej[sel], ei[sel]] = True
+    L.top[fence] = L.terr[fence] + 1 + alt[fence] * (grid.cells(1.0) - 1)
+    L.top[hedge] = L.terr[hedge] + grid.cells(1.0)
+    for m, c in ((fence, "fence"), (hedge, "hedge")):
+        L.eave[m] = L.terr[m]
+        L.roof[m] = L.wall[m] = pal[c]
+    log(f"barriers: {rm.sum()} mapped hedge/wall cells, {fence.sum()} fence cells, {hedge.sum()} garden hedge cells")
+
+
+def add_beds(src: Sources, L: Layers, g: Gardens, style: BuildingStyle) -> None:
+    """Vegetable beds in about a third of the back gardens big enough for one
+    (with a cell to spare around it): soil rows every 2 cells, a plant voxel
+    on every other soil cell."""
+    pal = src.pal
+    lawn = g.lawn & (L.top == 0)
+    lj, li = np.nonzero(lawn & (g.owner >= 0))
+    ks = g.owner[lj, li]
+    # Building centres (cells).
+    nb = len(src.buildings)
+    bj, bi = np.nonzero(src.is_b)
+    bk = src.bid[bj, bi]
+    cnt = np.maximum(np.bincount(bk, minlength=nb), 1)
+    cx = np.bincount(bk, weights=bi, minlength=nb) / cnt
+    cy = np.bincount(bk, weights=bj, minlength=nb) / cnt
+    sd = style.street_dir[ks]
+    back = (li - cx[ks]) * sd[:, 0] + (lj - cy[ks]) * sd[:, 1] < -1
+    lj, li, ks = lj[back], li[back], ks[back]
+    order = np.argsort(ks, kind="stable")
+    lj, li, ks = lj[order], li[order], ks[order]
+    bounds = np.searchsorted(ks, np.arange(nb + 1))
+    long_c, short_c = BED_CELLS
+    beds = 0
+    for k in range(nb):
+        a, b = bounds[k], bounds[k + 1]
+        if b - a < (long_c + 2) * (short_c + 2) or stable_hash(src.buildings[k].gid + "bed") % 1000 >= BED_SHARE * 1000:
+            continue
+        i0, j0 = li[a:b].min(), lj[a:b].min()
+        m = np.zeros((lj[a:b].max() - j0 + 1, li[a:b].max() - i0 + 1), bool)
+        m[lj[a:b] - j0, li[a:b] - i0] = True
+        # Summed-area table: boxes (with a one-cell margin) wholly in the garden.
+        S = np.pad(m.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        best = None
+        for w, h in ((long_c, short_c), (short_c, long_c)):
+            W, Hh = w + 2, h + 2
+            if m.shape[0] < Hh or m.shape[1] < W:
+                continue
+            full = (S[Hh:, W:] - S[:-Hh, W:] - S[Hh:, :-W] + S[:-Hh, :-W]) == W * Hh
+            yy, xx = np.nonzero(full)
+            if len(yy):
+                # The spot nearest the middle of the back garden.
+                c = np.argmin(np.hypot(yy + Hh / 2 - m.shape[0] / 2, xx + W / 2 - m.shape[1] / 2))
+                best = (yy[c] + 1 + j0, xx[c] + 1 + i0, w, h)
+                break
+        if best is None:
+            continue
+        y0, x0, w, h = best
+        jj, ii = np.mgrid[y0 : y0 + h, x0 : x0 + w]
+        row, along = (jj - y0, ii - x0) if w >= h else (ii - x0, jj - y0)  # rows run along the long side
+        soil = row % 2 == 0
+        L.ground[jj[soil], ii[soil]] = pal["bed_soil"]
+        plant = soil & (along % 2 == 0)
+        pj, pi = jj[plant], ii[plant]
+        L.top[pj, pi] = L.terr[pj, pi] + 1
+        L.eave[pj, pi] = L.terr[pj, pi]
+        L.roof[pj, pi] = L.wall[pj, pi] = pal["bed_plant"]
+        g.lawn[y0 - 1 : y0 + h + 1, x0 - 1 : x0 + w + 1] = False
+        beds += 1
+    log(f"vegetable beds: {beds}")
+
+
+def add_flowers(src: Sources, L: Layers, g: Gardens) -> None:
+    """Lawn flowers: FLOWER_SHARE of the open garden lawn recoloured."""
+    pal = src.pal
+    jj, ii = np.nonzero(g.lawn & (L.top == 0))
+    sel = cell_hash(ii, jj, 6) < FLOWER_SHARE
+    jj, ii = jj[sel], ii[sel]
+    cols = np.array([pal[f"flower{k}"] for k in range(3)], np.uint8)
+    L.ground[jj, ii] = cols[(cell_hash(ii, jj, 7) * 3).astype(int)]
+    log(f"lawn flowers: {len(ii)} cells")
 
 
 def add_overhangs(src: Sources, L: Layers, block: np.ndarray, style: BuildingStyle) -> None:
@@ -607,9 +986,9 @@ def add_overhangs(src: Sources, L: Layers, block: np.ndarray, style: BuildingSty
     log(f"overhangs: {oh.sum()} cells")
 
 
-def place_props(src: Sources, L: Layers, block: np.ndarray, col_top: np.ndarray, chimneys: list):
-    """Sparse voxels (i, j, z, colour): lamps, floodlights,
-    chimneys, headstones. Returns (props, bus stop labels, floodlight heads,
+def place_props(src: Sources, L: Layers, block: np.ndarray, col_top: np.ndarray, chimneys: list, fruit: list):
+    """Sparse voxels (i, j, z, colour): lamps, floodlights, chimneys,
+    headstones, apples. Returns (props, bus stop labels, floodlight heads,
     home pitch)."""
     grid, pal, o = src.grid, src.pal, src.osm
     n, res = grid.n, grid.res
@@ -657,12 +1036,13 @@ def place_props(src: Sources, L: Layers, block: np.ndarray, col_top: np.ndarray,
                     floodlights.append([math.floor(x), math.floor(y), z0 + grid.cells(16)])
     for i, j, z, hgt in chimneys:
         props += [(i, j, z + dz, pal["chimney"]) for dz in range(hgt)]
+    props += fruit
     # Headstones on a 3 x 2 m lattice, ~1 m tall, 60% of plots taken.
     cj, ci = np.nonzero(o.cemetery & (L.top == 0) & ~block & ~np.isin(L.ground, [pal["path"], pal["paving"], pal["asphalt"]]))
     keep = (ci % grid.cells(3) == grid.cells(1)) & (cj % grid.cells(2) == 0) & (((ci * 73856093) ^ (cj * 19349663)) % 10 < 6)
     for i, j in zip(ci[keep], cj[keep]):
         props += [(int(i), int(j), int(L.terr[j, i]) + dz, pal["stone"]) for dz in range(grid.cells(1))]
-    log(f"props: {len(props)} voxels ({lamps}/{len(o.lamps)} lamps, {len(o.bus_stops)} bus stops, {len(floodlights)} floodlights, {len(chimneys)} chimneys)")
+    log(f"props: {len(props)} voxels ({lamps}/{len(o.lamps)} lamps, {len(o.bus_stops)} bus stops, {len(floodlights)} floodlights, {len(chimneys)} chimneys, {len(fruit)} apples)")
     return props, bus_labels, floodlights, home_pitch
 
 
@@ -740,13 +1120,16 @@ def main() -> None:
     add_ridge_caps(src, L, style.ridged)
     models = place_models(src, L, zmin)
     chimneys = [c for c in style.chimneys if not models.block[c[1], c[0]]]
-    add_vegetation(src, L, models.block, ndsm, leafy, leaf)
+    fruit = add_vegetation(src, L, models.block, ndsm, leafy, leaf)
     del ndsm, leafy, leaf
-    add_hedges(src, L, models.block)
+    g = gardens(src, L, models.block, style)
+    add_hedges(src, L, models.block, g)
     add_overhangs(src, L, models.block, style)
+    add_beds(src, L, g, style)
+    add_flowers(src, L, g)
 
     col_top = np.maximum(L.terr, L.top)
-    props, bus_labels, floodlights, pitch = place_props(src, L, models.block, col_top, chimneys)
+    props, bus_labels, floodlights, pitch = place_props(src, L, models.block, col_top, chimneys, fruit)
     labels = place_labels(src, L, models.top, col_top, bus_labels)
     # Clickable landmarks (data/landmarks.json, from fetch_wiki.py).
     landmarks = lm.export(grid, src.bid, models.block, models.top, labels, col_top, L.terr, log)

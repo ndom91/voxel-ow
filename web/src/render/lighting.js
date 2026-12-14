@@ -1,13 +1,16 @@
-// Sun/moon light, sky colour, hemisphere light and the night uniforms of the
-// voxel material, all from the clock (plus cloud cover on live time). The
-// directional light's shadow camera is fitted to the on-screen ground.
+// Sun light, sky colour, hemisphere light and the time-of-day uniforms of
+// the voxel material, all from the clock (plus cloud cover on live time).
+// By day the sun drives the lights; through civil twilight and night they
+// become the graded day look (GRADE: warm dusk, deep-blue night), with lit
+// windows and lamp heads exempt. The directional light's shadow camera is
+// fitted to the on-screen ground.
 // Rendering is on demand: update() reports whether the lighting moved by more
 // than a small step, and the (manually updated) shadow map gets a new pass
-// only when its fitted bounds or the sun direction change. The moon casts no
+// only when its fitted bounds or the sun direction change. Only the sun casts
 // shadows. Crossing into or out of night emits "night". The shadow pass may
 // draw other casters than the main pass (coarser LOD chunks when zoomed
 // out): set lighting.shadowCasters = (on) => swap them in / out.
-import { Color, DirectionalLight, HemisphereLight, Matrix4, Vector3 } from "three";
+import { Color, DirectionalLight, HemisphereLight, Matrix4, SRGBColorSpace, Vector3 } from "three";
 import { villageHour } from "../core/clock.js";
 import { emit } from "../core/events.js";
 import { N, U } from "../core/grid.js";
@@ -35,14 +38,22 @@ function sunPosition(ms) {
 export const skyDir = (az, el, out = new Vector3()) =>
   out.set(Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD));
 
-// Share of house windows lit, by village hour.
-const LIT = [[0, 0.25], [2, 0.1], [4.5, 0.05], [6, 0.2], [7.5, 0.35], [9, 0.12], [15, 0.15], [17, 0.45], [20, 0.6], [22.5, 0.45], [24, 0.25]];
+// Share of house windows lit, by village hour (capped at dusk, see update).
+// Which windows are lit re-rolls on the hour (uRoll in material.js).
+const LIT = [[0, 0.45], [1, 0.3], [3, 0.06], [5, 0.06], [6, 0.28], [7.5, 0.45], [9, 0.15], [15, 0.3], [17.5, 0.75], [21.5, 0.75], [23, 0.6], [24, 0.45]];
 function litFraction(h) {
   let k = 1;
   while (k < LIT.length - 1 && LIT[k][0] < h) k++;
   const [h0, a] = LIT[k - 1], [h1, b] = LIT[k];
   return a + ((b - a) * (h - h0)) / (h1 - h0);
 }
+
+// Time-of-day grade (designer's handoff): the day look times these, for top
+// and side faces, as seen on screen (sRGB; linearised for the lights).
+// Dusk = civil twilight, sun 0..-6 degrees.
+const GRADE = Object.fromEntries(Object.entries({
+  duskTop: [1.0, 0.9, 0.82], duskSide: [0.82, 0.76, 0.86], nightTop: [0.4, 0.45, 0.62], nightSide: [0.34, 0.38, 0.55],
+}).map(([k, rgb]) => [k, new Color().setRGB(...rgb, SRGBColorSpace)]));
 
 export function setupLighting(scene, renderer, mat, hLo, hHi) {
   const hemi = new HemisphereLight(0xf4f7ff, 0x9a8c70, 1.9);
@@ -68,20 +79,25 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   const C = (h) => new Color(h);
   const K = {
     sky: C(0xcfe3ec), skyDusk: C(0xf1c6a4), skyNight: C(0x0e1729), skyCloud: C(0xbac3ca),
-    hemi: C(0xf4f7ff), hemiDusk: C(0xffd7b8), hemiNight: C(0x6077b4), hemiCloud: C(0xe3e6e9),
-    gnd: C(0x9a8c70), gndNight: C(0x20263a),
-    sunHigh: C(0xfff0d8), sunLow: C(0xffa864), moon: C(0xa8bce8),
+    hemi: C(0xf4f7ff), hemiDusk: C(0xffd7b8), hemiCloud: C(0xe3e6e9), gnd: C(0x9a8c70),
+    sunHigh: C(0xfff0d8), sunLow: C(0xffa864),
   };
   // "Always day": the old fixed sun from the south-south-west, so the faces
   // the default camera sees are lit.
   const DAY_DIR = new Vector3(-0.3, 0.78, 0.55).normalize();
-  const MOON_DIR = skyDir(200, 42);
+  // Twilight and night: the graded day look. The lights become a neutral
+  // "day" (hemisphere plus a soft key light from the moon's side, no
+  // shadows) times the top-face grade; material.js scales side faces by
+  // side / top grade. Lit windows and lamp heads skip both.
+  const MOON_DIR = skyDir(200, 42), REF_SKY = 1.8, REF_KEY = 1.2;
   const dir = DAY_DIR.clone();
   const u = mat.userData.uniforms;
-  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, shadowOn: false, shadowDirty: true, casters: null };
+  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, glow: 0, lamps: 0, shadowOn: false, shadowFade: 1, shadowDirty: true, casters: null };
+  const gTop = new Color(), gSide = new Color(), sky = new Color(), gnd = new Color(), key = new Color(), tmp = new Color();
+  const sunDir = new Vector3();
   // Lighting values as of the last reported change.
-  const seen = new Float32Array(20).fill(NaN);
-  const now = new Float32Array(20);
+  const seen = new Float32Array(23).fill(NaN);
+  const now = new Float32Array(23);
 
   function update(ms) {
     let el = 45, az = null;
@@ -89,37 +105,54 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     const cloud = st.cloud;
     const golden = smooth(-5, 1, el) * (1 - smooth(3, 12, el));
     const night = 1 - smooth(-10, -1, el);
-    const sunI = 2.3 * smooth(-2, 6, el) * (1 - 0.72 * cloud);
-    const moonI = 0.55 * night * (1 - 0.6 * cloud);
-    const isSun = sunI >= moonI;
-    if (isSun) {
-      // Shadows from a sun lower than ~12° streak across the whole map.
-      if (az == null) dir.copy(DAY_DIR); else skyDir(az, Math.max(el, 12), dir);
-      sun.color.copy(K.sunHigh).lerp(K.sunLow, golden);
-      sun.intensity = sunI;
-    } else {
-      dir.copy(MOON_DIR);
-      sun.color.copy(K.moon);
-      sun.intensity = moonI;
-    }
-    const day = 1 - night;
-    hemi.color.copy(K.hemi).lerp(K.hemiDusk, golden * 0.6).lerp(K.hemiCloud, cloud * 0.7 * day).lerp(K.hemiNight, night);
-    hemi.groundColor.copy(K.gnd).lerp(K.gndNight, night);
-    hemi.intensity = 1.9 - 1.05 * night;
-    scene.background.copy(K.sky).lerp(K.skyDusk, golden * 0.8).lerp(K.skyCloud, cloud * 0.8 * day).lerp(K.skyNight, night);
-    u.uNight.value = st.dayNight ? 1 - smooth(-6, 2, el) : 0;
-    u.uLit.value = litFraction(villageHour(ms));
-    // No shadow pass for the moon, or while the sun is too faint to show one.
-    const on = isSun && sun.intensity > 0.04;
+    // Weight of the sun-driven day lights against the graded twilight/night
+    // look, and of night against dusk in the grade.
+    const day = smooth(-2, 6, el);
+    const nk = 1 - smooth(-8.5, -4.5, el);
+    gTop.copy(GRADE.duskTop).lerp(GRADE.nightTop, nk);
+    gSide.copy(GRADE.duskSide).lerp(GRADE.nightSide, nk);
+    const dim = 1 - 0.25 * cloud; // overcast nights are a little darker
+
+    // Hemisphere: the day sky, blended into the graded reference.
+    sky.copy(K.hemi).lerp(K.hemiDusk, golden * 0.6).lerp(K.hemiCloud, cloud * 0.7).multiplyScalar(1.9 * day);
+    sky.add(tmp.copy(K.hemi).lerp(K.hemiCloud, cloud * 0.7).multiply(gTop).multiplyScalar(REF_SKY * dim * (1 - day)));
+    gnd.copy(K.gnd).multiplyScalar(1.9 * day).add(tmp.copy(K.gnd).multiply(gTop).multiplyScalar(REF_SKY * dim * (1 - day)));
+    hemi.color.copy(sky);
+    hemi.groundColor.copy(gnd);
+    hemi.intensity = 1;
+    // Key light: the sun (shadows from a sun lower than ~12° streak across
+    // the whole map), turning towards the moon's side as it sets.
+    if (az == null) sunDir.copy(DAY_DIR); else skyDir(az, Math.max(el, 12), sunDir);
+    dir.copy(MOON_DIR).lerp(sunDir, day).normalize();
+    key.copy(K.sunHigh).lerp(K.sunLow, golden).multiplyScalar(2.3 * (1 - 0.72 * cloud) * day);
+    key.add(tmp.copy(K.sunHigh).multiply(gTop).multiplyScalar(REF_KEY * dim * (1 - day)));
+    sun.color.copy(key);
+    sun.intensity = 1;
+    const side = (s, t) => 1 + (s / t - 1) * (1 - day);
+    u.uSide.value.set(side(gSide.r, gTop.r), side(gSide.g, gTop.g), side(gSide.b, gTop.b));
+
+    const dayBg = 1 - night;
+    scene.background.copy(K.sky).lerp(K.skyDusk, golden * 0.8).lerp(K.skyCloud, cloud * 0.8 * dayBg).lerp(K.skyNight, night);
+    // Lit windows and lamp heads: fully on from 2.5° below the horizon.
+    st.glow = st.dayNight ? 1 - smooth(-2.5, 1.5, el) : 0;
+    u.uNight.value = st.glow;
+    // Lamp light (halos, pools): faint at dusk, full at night.
+    st.lamps = st.glow * (0.35 + 0.65 * nk);
+    // About 35% of windows lit at dusk, the hour's share at night.
+    u.uLit.value = Math.min(litFraction(villageHour(ms)), 0.35 + 0.4 * nk);
+    u.uRoll.value = (Math.floor(ms / 3600e3) * 4) % 29;
+    // Sun shadows only, fading out as the sun sets.
+    const on = day > 0.15;
+    st.shadowFade = smooth(0.15, 0.6, day);
     if (on && !st.shadowOn) st.shadowDirty = true; // the map is stale from earlier
     st.shadowOn = on;
     st.night = st.dayNight ? night : 0;
     st.sunEl = el;
     if ((st.night > 0.5) !== st.isNight) { st.isNight = !st.isNight; emit("night", st.isNight); }
-    const bg = scene.background;
-    now.set([sun.intensity, dir.x, dir.y, dir.z, sun.color.r, sun.color.g, sun.color.b, hemi.intensity,
+    const bg = scene.background, us = u.uSide.value;
+    now.set([dir.x, dir.y, dir.z, sun.color.r, sun.color.g, sun.color.b,
       hemi.color.r, hemi.color.g, hemi.color.b, hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b,
-      bg.r, bg.g, bg.b, u.uNight.value, u.uLit.value, on ? 1 : 0]);
+      bg.r, bg.g, bg.b, us.x, us.y, us.z, u.uNight.value, u.uLit.value, u.uRoll.value, st.lamps, on ? st.shadowFade : -1]);
     let changed = false;
     for (let k = 0; k < now.length; k++) if (!(Math.abs(now[k] - seen[k]) <= 2e-3)) { changed = true; break; }
     if (changed) seen.set(now);
@@ -172,7 +205,7 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     // A huge footprint (zoomed far out, looking at the horizon) means coarse
     // texels: soften the shadows rather than show blocky ones. Off: the old
     // map stays bound, so hide it.
-    sun.shadow.intensity = st.shadowOn ? 1 - 0.55 * smooth(0.8, 3, Math.max(tx, ty)) : 0;
+    sun.shadow.intensity = st.shadowOn ? (1 - 0.55 * smooth(0.8, 3, Math.max(tx, ty))) * st.shadowFade : 0;
     // New shadow pass when the fitted box or the (rounded) light direction
     // changed. The main pass keeps using the old map with its own matrix
     // until then, so skipping a pass never misaligns the shadows.
@@ -194,6 +227,8 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     /** night > 0.5: night looks for labels, UI and minimap. */
     get isNight() { return st.isNight; },
     get sunEl() { return st.sunEl; },
+    /** 0 day .. 1: street lamp light (halos, pools), faint at dusk. */
+    get lamps() { return st.lamps; },
     set dayNight(b) { st.dayNight = b; },
     set cloud(c) { st.cloud = c; },
     /** (on) => swap the shadow pass's casters in (true) or back out (false). */

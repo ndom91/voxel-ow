@@ -16,6 +16,12 @@
 .sp-titles { min-width: 0; }
 .sp-kicker { font: 400 18.6667px/14px var(--px-font-num); letter-spacing: 1px; text-transform: uppercase; }
 .stop-pop h2 { margin: 2px 0 0; font: 700 18px/1.15 var(--px-font-ui); }
+.sp-dir { margin-top: 2px; font: 600 14px/1.2 var(--px-font-ui); }
+/* The other side of the street: a small keycap under the band. */
+.sp-flipbar { padding: 8px 14px 12px; background: var(--px-cream); border-top: 2px solid var(--px-ink); }
+.sp-flip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 10px 4px; font: 600 14px/1.2 var(--px-font-ui); text-align: left; cursor: pointer; }
+.sp-flip .ico { flex: none; line-height: 0; }
+.sp-flip span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .stop-pop .lm-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--px-muted) transparent; }
 

@@ -9,7 +9,8 @@
 // Each stop platform (both directions) also gets a 3D stop (stops.js),
 // placed beside the road once a trip's route shape shows where the road
 // runs. Clicking a stop's label or its stele/shelter opens the departures
-// popover (stop-popover.js).
+// popover (stop-popover.js) for that platform's side of the street, with a
+// toggle to the other side; each stop's board shows the side it stands on.
 //
 // Fetching stays polite with a fast or jumping clock: stoptimes cover
 // [now - 20 min, now + 3 h] and are refetched every minute, or as soon as
@@ -34,14 +35,16 @@ import { makeStop } from "./stops.js";
 
 const API = "https://api.transitous.org/api/v1/";
 // Platform :1:1 of each stop; stoptimes on it also returns the opposite
-// platform (:2:2), so one query per stop covers both directions. p2: the
-// opposite platform. Both get a 3D stop. Positions are the OSM platform
-// nodes (public_transport=platform), not Transitous's: at Rathaus and
-// Hanauer Straße those are 40-60 m off the real poles. boardAt: a hand
-// placement for the departure board (see boardSpot).
+// platform (:2:2), so one query per stop covers both directions, told apart
+// by place.stopId. lat/lon is platform :1:1 (side 0: north to Friedberg /
+// Bad Nauheim, on the east side of the street, as buses keep right), p2 is
+// :2:2 (side 1: south to Kaichen). Both get a 3D stop. Positions are the OSM
+// platform nodes (public_transport=platform), not Transitous's: at Rathaus
+// and Hanauer Straße those are 40-60 m off the real poles (but on the same
+// sides). boardAt: a hand placement for the departure board (see boardSpot).
 const STOPS = [
-  { id: "de-DELFI_de:06440:26052:1:1", name: "Hanauer Straße", lat: 50.2944111, lon: 8.7544305, p2: [50.2948219, 8.7541495] },
-  { id: "de-DELFI_de:06440:26053:1:1", name: "Rathaus", lat: 50.2971042, lon: 8.7513372, p2: [50.2973672, 8.7512366] },
+  { id: "de-DELFI_de:06440:26052:1:1", name: "Hanauer Straße", lat: 50.2948219, lon: 8.7541495, p2: [50.2944111, 8.7544305] },
+  { id: "de-DELFI_de:06440:26053:1:1", name: "Rathaus", lat: 50.2973672, lon: 8.7512366, p2: [50.2971042, 8.7513372] },
   { id: "de-DELFI_de:06440:26054:1:1", name: "Gießener Straße", lat: 50.3008868, lon: 8.7518061, p2: [50.3011803, 8.7514505], boardAt: { pad: 0, along: 18 } },
 ];
 const REFRESH_MS = 60e3; // stoptimes poll (real time)
@@ -55,6 +58,15 @@ const SHADOW_MS = 250; // shadow map refresh while buses move on screen
 const CLICK_PX = { mouse: 5, pen: 8, touch: 12 }; // more movement than this is a drag (as landmarks)
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 
+// Side of the street from a departure's place.stopId: ...:1:1 -> 0, ...:2:2 -> 1.
+const sideOf = (stopId) => (/:2:\d+$/.test(stopId || "") ? 1 : 0);
+// The town a headsign heads for: "Friedberg (Hessen) Burg" -> "Friedberg",
+// "Niddatal-Kaichen Kirche" -> "Kaichen", "Bad Nauheim Bahnhof" -> "Bad Nauheim".
+function townOf(headsign) {
+  const w = (headsign || "").replace(/\s*\([^)]*\)/g, "").trim().split(/\s+/);
+  return (w[0] === "Bad" && w[1] ? `${w[0]} ${w[1]}` : w[0] || "").replace(/^(Wöllstadt|Niddatal|Nidderau|Karben|Florstadt|Reichelsheim)-/, "");
+}
+
 /** -> { summary(), positions(), group } (null-safe callers: setup may throw). */
 export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, labels, renderer }) {
   const group = new Group();
@@ -65,7 +77,9 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // ---- stops and their boards
   const stops = STOPS.map((s) => {
     const [i, j] = toCell(geo, s.lat, s.lon);
-    const st = { ...s, i, j, times: [], placed: false };
+    // side: the popover's platform (0 = :1:1, 1 = :2:2); dirs: the towns
+    // each side heads for, kept from the last stoptimes that had any.
+    const st = { ...s, i, j, pads: [[i, j], toCell(geo, s.p2[0], s.p2[1])], times: [], placed: false, side: 0, dirs: ["", ""], boardSide: 0 };
     st.board = makeBoard(st);
     group.add(st.board.rig);
     return st;
@@ -78,6 +92,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // sits on the roof. Without meta.ways, 4.5 m along the first route
   // passing the stop; until then, 1 m towards the camera.
   let boardsPlaced = false;
+  const nearestSide = (st, i, j) => (Math.hypot(i - st.pads[0][0], j - st.pads[0][1]) <= Math.hypot(i - st.pads[1][0], j - st.pads[1][1]) ? 0 : 1);
   const toCam = [Math.sin(BOARD_AZ * RAD), -Math.cos(BOARD_AZ * RAD)]; // grid direction towards the camera
   // Point on the pavement beside platform [pi, pj], s cells along its road
   // (northwards if north is set, else along the road's own direction).
@@ -109,7 +124,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     return score;
   }
   function boardSpot(st) {
-    const pads = [[st.i, st.j], toCell(geo, st.p2[0], st.p2[1])];
+    const { pads } = st;
     // Hand placement (STOPS boardAt): metres along the road from platform
     // pad (0 = the stop's own, 1 = p2), + = northwards, on its pavement.
     if (st.boardAt) {
@@ -118,7 +133,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     }
     const tags = (meta.labels || []).filter((l) => l.cat === "bus-stop" && pads.some(([pi, pj]) => Math.hypot(l.x - pi, l.y - pj) < 40 * U)).map((l) => [l.x, l.y]);
     let best = null;
-    for (const pad of pads) {
+    for (const pad of [pads[1], pads[0]]) { // :2:2 first: ties go where they always went
       for (const along of [4.5, -4.5, 6.5, -6.5, 9, -9, 12, -12]) {
         const spot = pavementAt(pad, along * U);
         if (!spot) break;
@@ -146,6 +161,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       st.placed = true;
     }
     toWorld(bi, bj, ground(bi, bj), st.board.rig.position);
+    st.boardSide = nearestSide(st, bi, bj); // it shows the platform it stands by
+    st.board.drawn = "";
     boardsPlaced = true; // picked up by the next tick (redraw + shadow pass)
   }
 
@@ -345,6 +362,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       stops[q].times = (r.value.stopTimes || []).map((x) => ({
         tripId: x.tripId,
         platform: x.place?.stopId,
+        side: sideOf(x.place?.stopId),
+        town: townOf(x.headsign || x.tripTo?.name),
         line: x.routeShortName || x.displayName || "Bus",
         dest: shortDest(x.headsign || x.tripTo?.name),
         dep: x.place?.departure ? Date.parse(x.place.departure) : null,
@@ -352,6 +371,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
         cancelled: Boolean(x.cancelled || x.tripCancelled),
       }));
     });
+    for (const st of stops) for (const side of [0, 1]) st.dirs[side] = directionOf(st, side) || st.dirs[side];
     lastFetchFailed = !ok;
     if (ok) { everOk = true; offline = false; winFrom = from; winTo = now + HORIZON_S * 1e3; }
     else { offline = true; console.warn("buses: Transitous unreachable:", results[0].reason?.message); }
@@ -365,8 +385,16 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     pop.refresh();
   }
 
-  function departures(st, now) {
-    return st.times.filter((x) => x.dep != null && x.dep >= now - 30e3).sort((a, b) => a.dep - b.dep);
+  // Upcoming departures at a stop, from one side of the street (0 / 1) or both.
+  function departures(st, now, side = null) {
+    return st.times.filter((x) => x.dep != null && x.dep >= now - 30e3 && (side == null || x.side === side)).sort((a, b) => a.dep - b.dep);
+  }
+  // "Friedberg / Bad Nauheim": the two towns a side's departures head for
+  // most often (not the village itself: a few trips end at the Rathaus).
+  function directionOf(st, side) {
+    const n = new Map();
+    for (const x of departures(st, -Infinity, side)) if (x.town && !/Wöllstadt$/.test(x.town)) n.set(x.town, (n.get(x.town) || 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([town]) => town).join(" / ");
   }
 
   // ---- buses in the scene
@@ -516,7 +544,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     for (const st of stops) {
       if (st.board.rig.visible !== showBoards) { st.board.rig.visible = showBoards; boardsMoved = true; }
       if (showBoards && scaleBoard(st.board, bs)) boardsMoved = true;
-      if (redraw && drawBoard(st.board, everOk ? departures(st, now) : [], now, !everOk && offline)) changed = true;
+      if (redraw && drawBoard(st.board, everOk ? departures(st, now, st.boardSide) : [], now, !everOk && offline, st.dirs[st.boardSide])) changed = true;
     }
     if (stopsPlaced) { stopsPlaced = false; boardsMoved = true; }
     if (boardsMoved) { changed = true; lighting.markShadowDirty(); } // boards and stops cast shadows
@@ -536,18 +564,24 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     const v = k && shortDest(k.name);
     return v && v !== x.dest ? v : null;
   }
+  // The open popover's side of the street (st.side), its direction and the other side's.
   function stopInfo(st) {
-    const now = clock.ms();
-    if (!everOk) return { state: offline ? "offline" : "loading", rows: [], now };
-    const rows = departures(st, now).slice(0, 5).map((x) => ({ line: x.line, dest: x.dest, via: viaFor(x, st), dep: x.dep, cancelled: x.cancelled }));
+    const now = clock.ms(), side = st.side, dir = st.dirs[side], otherDir = st.dirs[1 - side];
+    if (!everOk) return { state: offline ? "offline" : "loading", rows: [], now, side, dir, otherDir };
+    const rows = departures(st, now, side).slice(0, 5).map((x) => ({ line: x.line, dest: x.dest, via: viaFor(x, st), dep: x.dep, cancelled: x.cancelled }));
     const endOfDay = winTo != null && dayKey.format(winTo) !== dayKey.format(now);
-    return { state: rows.length ? "ok" : "none", rows, stale: offline, endOfDay, now };
+    return { state: rows.length ? "ok" : "none", rows, stale: offline, endOfDay, now, side, dir, otherDir };
   }
   const pop = createStopPopover(nav.cam, stopInfo, invalidate);
   const anchorAbove = (i, j, z) => ({ x: i, y: j, z });
+  // how.side: 0 / 1 (or "north" / "south"); default: the platform nearest
+  // the stop's map label.
   function openStop(st, how = {}) {
     st.anchor = how.anchor || st.anchor || anchorAbove(st.i, st.j, ground(st.i, st.j) + 3.5 * U);
+    const side = { north: 0, south: 1 }[how.side] ?? how.side;
+    st.side = side === 0 || side === 1 ? side : st.labelSide ?? 0;
     pop.show(st, how);
+    pop.refresh(); // same stop, other side: show() alone keeps the old rows
   }
 
   // Bus stop labels open it too (Enter/Space when focused). Presses, wheel
@@ -570,9 +604,10 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     el.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
-      openStop(st, { anchor: anchorAbove(lab.x, lab.y, lab.z) });
+      openStop(st, { anchor: anchorAbove(lab.x, lab.y, lab.z), side: st.labelSide });
     });
-    labelOwner.set(el, { st, anchor: anchorAbove(lab.x, lab.y, lab.z) });
+    st.labelSide = nearestSide(st, lab.x, lab.y);
+    labelOwner.set(el, { st, anchor: anchorAbove(lab.x, lab.y, lab.z), side: st.labelSide });
   });
   const ownerOf = (node) => labelOwner.get(node?.closest?.(".poi")) || null;
 
@@ -590,13 +625,13 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     if (bHit) {
       const st = stops.find((s) => s.board.panel === bHit.object.parent);
       box3.setFromObject(st.board.panel);
-      return { st, anchor: anchorAbove((box3.min.x + box3.max.x) / 2 + N / 2, N / 2 - (box3.min.z + box3.max.z) / 2, box3.max.y) };
+      return { st, side: st.boardSide, anchor: anchorAbove((box3.min.x + box3.max.x) / 2 + N / 2, N / 2 - (box3.min.z + box3.max.z) / 2, box3.max.y) };
     }
     const hit = rc.intersectObjects(stopRigs, true)[0];
     const pl = hit?.object.userData.platform;
     if (!pl) return null;
     pl.rig.localToWorld(tmp.set(...pl.steleTop));
-    return { st: pl.stop, anchor: anchorAbove(tmp.x + N / 2, N / 2 - tmp.z, tmp.y) };
+    return { st: pl.stop, side: pl.q, anchor: anchorAbove(tmp.x + N / 2, N / 2 - tmp.z, tmp.y) };
   }
 
   // Presses are tracked on the window (capture), as for landmarks: a click
@@ -625,7 +660,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     if (!p.onMap) { if (pop.open && pop.open === p.open && !pop.contains(e.target)) pop.hide(false); return; }
     if (p.button > 0) return;
     const hit = p.own || pickStop(e.clientX, e.clientY);
-    if (hit) { const at = [e.clientX, e.clientY]; setTimeout(() => openStop(hit.st, { anchor: hit.anchor, at }), 0); }
+    if (hit) { const at = [e.clientX, e.clientY]; setTimeout(() => openStop(hit.st, { anchor: hit.anchor, side: hit.side, at }), 0); }
     else pop.hide(false);
   };
   addEventListener("pointerup", lift, opts);
@@ -683,8 +718,11 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       if (!best) return { state: "none", moving, stale: offline };
       return { state: "next", line: best.d.line, dest: best.d.dest, dep: best.d.dep, stop: best.st.name, moving, stale: offline };
     },
-    /** Open a stop's departures popover by name ("Rathaus"); for search and tests. */
-    openStop: (name) => { const st = stops.find((s) => s.name === name); if (st) openStop(st); return Boolean(st); },
+    /** Open a stop's departures popover by name ("Rathaus"), optionally for
+     *  one side (0 / "north" = :1:1, 1 / "south" = :2:2); search and tests. */
+    openStop: (name, side) => { const st = stops.find((s) => s.name === name); if (st) openStop(st, { side }); return Boolean(st); },
+    /** Each stop's sides: direction text and which side its board shows (tests). */
+    sides: () => stops.map((st) => ({ stop: st.name, dirs: [...st.dirs], boardSide: st.boardSide, labelSide: st.labelSide ?? null, open: pop.open === st ? st.side : null })),
     /** The stop whose stele/shelter is under client pixel (x, y), or null (tests). */
     pickStop: (x, y) => pickStop(x, y)?.st.name ?? null,
     /** Client pixel of a platform's stele top (tests). */

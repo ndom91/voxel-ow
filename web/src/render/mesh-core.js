@@ -7,10 +7,15 @@
 // 0 = east (+i, +X), 1 = west, 2 = north (+j, -Z), 3 = south, 4 = up, 5 = down.
 // Matches the door direction in the flags layer.
 const DI = [1, -1, 0, 0], DJ = [0, 0, 1, -1];
-const FLAG_WINDOWS = 1, FLAG_FACHWERK = 2, FLAG_DOOR = 4;
+// Flags bits (docs/data-contract.md, FLAG_* in pipeline/build.py): bits 3-4
+// door direction, bits 5-6 shutter colour (0 none, k = palette "shutter<k>").
+const FLAG_WINDOWS = 1, FLAG_FACHWERK = 2, FLAG_DOOR = 4, FLAG_BOXES = 128;
+const SHUTTER_SHIFT = 5;
+const BOX_SHARE = 60; // % of street-facing ground-floor windows with a flower box
+const FACE_ANGLE = [0, Math.PI, Math.PI / 2, 1.5 * Math.PI]; // face index -> normal, radians from +i towards +j
 
-/** Layers the chunk mesher reads. */
-export const MESH_LAYERS = ["terr", "top", "eave", "roof", "wall", "ground", "flags", "cb", "ct", "cc"];
+/** Layers the chunk mesher reads (wdir is optional: older builds lack it). */
+export const MESH_LAYERS = ["terr", "top", "eave", "roof", "wall", "ground", "flags", "cb", "ct", "cc", "wdir"];
 /** Layers whose facade walk (isHouse) reaches up to wallCap(U) cells along a wall. */
 export const WALK_LAYERS = ["terr", "top", "flags"];
 /** Longest wall the facade pattern measures, in cells. */
@@ -19,11 +24,13 @@ export const wallCap = (U) => Math.round(60 * U);
 export const chunkSize = (U) => Math.max(64, Math.round(128 * U));
 
 // Colour alpha byte = face index (low 3 bits) | glow class << 3. Glow classes
-// light up at night in the shader: 1..30 = a window, lit if its class is
-// below the hour's lit fraction (one random class per window quad), 31 = a
-// street lamp (always on at night). Face index 6 = a side face that's lit
-// like a top face, its real face index (0..3) in place of the glow class
-// (coarse LOD roof steps, see makeMesher).
+// light up at night in the shader (material.js): 2..30 = a window, lit if
+// its class (shifted by the hour's uRoll) is below the hour's lit fraction;
+// 1 = glows on top of its own colour whenever windows are lit (one window
+// class, and the buses' glass, signs and tail lights); 31 = a street lamp
+// (always on at night). One random class 1..30 per window quad. Face index
+// 6 = a side face that's lit like a top face, its real face index (0..3) in
+// place of the glow class (coarse LOD roof steps, see makeMesher).
 export const GLOW_LAMP = 31;
 export function glowClasser(P) {
   return (ci, x, y, z) => {
@@ -35,8 +42,11 @@ export function glowClasser(P) {
 
 // Compact vertices: Int16x4 position (voxel corners are integers, |x| <= N/2)
 // and Uint8x4 colour whose 4th byte is the face index; the shader derives the
-// normal from it, so there is no normal attribute. 12 bytes per vertex, all
-// 4-byte aligned. Every geometry shares one index buffer (mesher.js).
+// normal from it, so there is no normal attribute. The position's 4th value
+// is a lighting-normal override for walls rotated against the grid: 0 = none,
+// else 1 + the horizontal normal's angle in 1/4096 turns (from +i towards +j;
+// the "wnrm" attribute in material.js). 12 bytes per vertex, all 4-byte
+// aligned. Every geometry shares one index buffer (mesher.js).
 export class Builder {
   constructor(palette, glow) {
     this.palette = palette;
@@ -52,17 +62,17 @@ export class Builder {
     const c = new Uint8Array(this.cap * 4); c.set(this.col); this.col = c;
   }
   // Corners a, b, c, d counter-clockwise seen from the front.
-  quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, face, ci) {
+  quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, face, ci, wn = 0) {
     if (this.vn + 4 > this.cap) this.grow();
     const rgb = this.palette[ci] || [255, 0, 255];
     const pos = this.pos, col = this.col;
     // Face 6 = a side face lit like a top (direction in the glow bits, no glow).
     const a = face < 6 ? face | (this.glow(ci, ax + cx, ay + cy, az + cz) << 3) : face;
     let o = this.vn * 4;
-    pos[o] = ax; pos[o + 1] = ay; pos[o + 2] = az;
-    pos[o + 4] = bx; pos[o + 5] = by; pos[o + 6] = bz;
-    pos[o + 8] = cx; pos[o + 9] = cy; pos[o + 10] = cz;
-    pos[o + 12] = dx; pos[o + 13] = dy; pos[o + 14] = dz;
+    pos[o] = ax; pos[o + 1] = ay; pos[o + 2] = az; pos[o + 3] = wn;
+    pos[o + 4] = bx; pos[o + 5] = by; pos[o + 6] = bz; pos[o + 7] = wn;
+    pos[o + 8] = cx; pos[o + 9] = cy; pos[o + 10] = cz; pos[o + 11] = wn;
+    pos[o + 12] = dx; pos[o + 13] = dy; pos[o + 14] = dz; pos[o + 15] = wn;
     for (let v = 0; v < 4; v++, o += 4) {
       col[o] = rgb[0]; col[o + 1] = rgb[1]; col[o + 2] = rgb[2]; col[o + 3] = a;
     }
@@ -122,6 +132,7 @@ export function greedy(keys, w, h, emit, used = new Uint8Array(w * h)) {
  */
 export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) {
   const { terr, top, eave, roof, wall, ground, flags, cb, ct, cc } = L;
+  const wdir = L.wdir || null;
   const OFF = J0 * N, HALF = (N * S) / 2, UH = U / S;
   // Coarsest level: the step faces of a roof are lit like its top. Its steps
   // are 4 cells wide and would show as bright and dark bands, where the
@@ -145,6 +156,10 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
   const ATTIC = vox(1); // attic window: this far above the eave, WIN_W square-ish
   const ATTIC_H = Math.max(1, Math.round(WIN_H / 2));
   const WALL_CAP = wallCap(UH); // longest wall we bother measuring
+  // Shutters, flower boxes and door steps: full level, 0.5 m voxels or finer.
+  const DETAIL = FINE && S === 1 && P.step !== undefined; // older builds lack the colours
+  const SHUT = [0, P.shutter1, P.shutter2, P.shutter3];
+  let B = null; // the chunk's builder, for the box and step voxels cellRuns adds
 
   const h1 = (k) => (terr[k] > top[k] ? terr[k] : top[k]);
   // Floating segment (tree canopy, eave overhang), clipped so it never
@@ -161,14 +176,44 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     return top[k] > terr[k] ? roof[k] : ground[k] || P.grass1;
   }
 
+  // wdir values whose walls are at least 8 degrees off the grid.
+  const ROTATED = Array.from({ length: 256 }, (_, v) => v > 0 && v <= 181 && Math.min(v - 1, 181 - v) >= 16);
+  const isWdir = (i, j) => i >= 0 && j >= 0 && i < N && j < N && wdir[j * N + i - OFF] !== 0 && top[j * N + i - OFF] > terr[j * N + i - OFF];
+  // Lighting-normal override (Builder.quad's wn) for side face d of cell
+  // (i, j) of a building whose walls run at an angle to the grid (wdir).
+  // A rotated wall is a staircase of faces in two grid directions; every face
+  // gets the normal of the building wall it belongs to, so the facade shades
+  // as one plane. Of the two wall normals within 90 degrees of the face's
+  // own, the one closer to the local outline normal (the sum of the open
+  // cells around, 5 x 5) wins.
+  function wallNormal(i, j, d, wd) {
+    const th = (wd - 1) * (Math.PI / 360);
+    const pa = FACE_ANGLE[d] - (Math.PI / 2 - th), pb = FACE_ANGLE[d] + th;
+    let gx = 0, gy = 0;
+    for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (!isWdir(i + a, j + b)) { gx += a; gy += b; }
+    const da = gx * Math.cos(pa) + gy * Math.sin(pa), db = gx * Math.cos(pb) + gy * Math.sin(pb);
+    const p = da > db || (da === db && th > Math.PI / 4) ? pa : pb;
+    return 1 + (Math.round((p / (2 * Math.PI)) * 4096) & 4095);
+  }
+
+  // Does cell (i, j) hold a door facing d?
+  const isDoor = (i, j, d) => {
+    if (i < 0 || j < 0 || i >= N || j >= N) return false;
+    const g = flags[j * N + i - OFF];
+    return (g & FLAG_DOOR) !== 0 && ((g >> 3) & 3) === d;
+  };
+
   // ---- facade context of one side face of a column, set by facade()
   let fK, fT, fTop, fEv, fF, fWall, fRoof, fNb, fDoor, fNearDoor, fWin, fPost, fBrace, fBc, fBw, fAttic;
-  function facade(i, j, d) {
+  let fShut, fShutNearDoor, fBoxM, fBoxHash, fBoxSolo;
+  // wn: the face's wall-normal override (wallNormal), 0 if none.
+  function facade(i, j, d, wn) {
     const k = j * N + i - OFF;
     fK = k; fT = terr[k]; fTop = top[k]; fEv = eave[k]; fF = flags[k]; fWall = wall[k]; fRoof = roof[k];
     fNb = isBuilding(i + DI[d], j + DJ[d]);
+    fShut = 0; fBoxM = -1;
     if (!fF) return;
-    fDoor = (fF & FLAG_DOOR) !== 0 && ((fF >> 3) & 3) === d;
+    fDoor = isDoor(i, j, d);
     // Where along the wall are we? Walk through the house in both directions
     // (through its cells, not just this exposed face, so stepped diagonal
     // walls still get a pattern).
@@ -177,16 +222,14 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     while (back < WALL_CAP && isHouse(i - ai * (back + 1), j - aj * (back + 1))) back++;
     while (fwd < WALL_CAP && isHouse(i + ai * (fwd + 1), j + aj * (fwd + 1))) fwd++;
     const p = back, len = back + fwd + 1;
-    // No ground-floor window squeezed in right beside a door.
-    fNearDoor = fDoor;
-    for (let s = 1; s <= WIN_W && !fNearDoor; s++) {
-      for (const sg of [-1, 1]) {
-        const ii = i + sg * s * ai, jj = j + sg * s * aj;
-        if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
-        const g = flags[jj * N + ii - OFF];
-        if ((g & FLAG_DOOR) && ((g >> 3) & 3) === d) fNearDoor = true;
-      }
+    // No ground-floor window squeezed in right beside a door (nor a
+    // shutter, one cell further).
+    let near = fDoor ? 0 : WIN_W + 2;
+    for (let s = 1; s <= WIN_W + 1 && near > WIN_W + 1; s++) {
+      for (const sg of [-1, 1]) if (isDoor(i + sg * s * ai, j + sg * s * aj, d)) near = s;
     }
+    fNearDoor = near <= WIN_W;
+    fShutNearDoor = near <= WIN_W + 1;
     // Bays of PITCH voxels, centred on the wall, each with a window in the
     // middle. Fachwerk walls keep a braced panel at each end.
     const fw = (fF & FLAG_FACHWERK) !== 0;
@@ -194,13 +237,35 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     if (fw && FINE && hi - lo - 2 * BRACE >= PITCH) { lo = BRACE; hi = len - 1 - BRACE; }
     const nb = Math.floor((hi - lo) / PITCH);
     const off = lo + ((hi - lo - nb * PITCH) >> 1);
-    const q = p - off, m = ((q % PITCH) + PITCH) % PITCH;
-    const inBays = q >= 0 && q < nb * PITCH;
+    let q = p - off, inBays = q >= 0 && q < nb * PITCH, bay = -1;
+    if (wn && ROTATED[wdir[k]]) {
+      // A wall well off the grid: bays along the wall's own direction, by
+      // the face centre's position along it (the grid walk above would put
+      // every step of the staircase at the same place in its bay).
+      const a = ((wn - 1) / 4096) * 2 * Math.PI;
+      q = Math.floor((i + 0.5 + 0.5 * DI[d]) * -Math.sin(a) + (j + 0.5 + 0.5 * DJ[d]) * Math.cos(a));
+      inBays = true;
+      bay = Math.floor(q / PITCH);
+    }
+    const m = ((q % PITCH) + PITCH) % PITCH;
     fWin = inBays && m >= WIN_A && m < WIN_A + WIN_W;
     fAttic = Math.abs(2 * p - (len - 1)) < WIN_W && len >= 3;
+    if (DETAIL && (fF & FLAG_WINDOWS)) {
+      // A shutter each side of the window; a flower box under some of the
+      // ground-floor ones, chosen per window (hash of its first cell).
+      const sc = (fF >> SHUTTER_SHIFT) & 3;
+      if (sc && inBays && (m === WIN_A - 1 || m === WIN_A + WIN_W)) fShut = SHUT[sc] || 0;
+      if ((fF & FLAG_BOXES) && fWin) {
+        const w0 = m - WIN_A, i0 = bay >= 0 ? bay : i - ai * w0, j0 = bay >= 0 ? wn : j - aj * w0;
+        fBoxM = w0;
+        fBoxSolo = bay >= 0; // rotated: one box per face, no neighbours along the wall
+        fBoxHash = ((Math.imul(i0, 73856093) ^ Math.imul(j0, 19349663) ^ Math.imul(d + 1, 83492791)) >>> 0) % 100;
+      }
+    }
     fPost = false; fBrace = false;
     if (fw) {
-      fPost = p === 0 || p === len - 1 || (q >= 0 && q <= nb * PITCH && m === 0 && (q / PITCH) % POST_BAYS === 0) || (lo > 0 && (p === lo || p === hi));
+      if (bay >= 0) fPost = m === 0 && bay % POST_BAYS === 0;
+      else fPost = p === 0 || p === len - 1 || (q >= 0 && q <= nb * PITCH && m === 0 && (q / PITCH) % POST_BAYS === 0) || (lo > 0 && (p === lo || p === hi));
       if (lo > 1 && p >= 1 && p < lo) { fBrace = true; fBc = p - 1; fBw = lo - 1; }
       else if (lo > 1 && p > hi && p <= len - 2) { fBrace = true; fBc = len - 2 - p; fBw = len - 2 - hi; }
     }
@@ -226,7 +291,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
       }
       return fWall;
     }
-    if (!fF) return fWall;
+    if (!fF) return fWall === P.birch_trunk && (z - t) % 3 === 2 ? P.birch_band : fWall;
     const zr = z - t;
     if (fDoor) {
       if (zr < DOOR_H) return P.door;
@@ -242,6 +307,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
         if (FINE && zs === SILL - 1 && !(fF & FLAG_FACHWERK)) return P.window_frame;
       }
     }
+    if (fShut && !(fShutNearDoor && fl === 0) && zs >= SILL && zs < SILL + WIN_H && t + fl * STOREY + SILL + WIN_H <= fEv - 1) return fShut;
     if (fF & FLAG_FACHWERK) {
       // Sill beam over the plinth, a beam at every storey line, wall plate
       // under the eave, posts, and braces in the end panels.
@@ -269,7 +335,31 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     return c;
   }
 
-  // Runs of equal colour on one side face of a cell, into RUN as (z0, z1, colour).
+  // One voxel in cell (i, j) at height z (flower box, door step), its faces
+  // listed in `faces` (bits by face index).
+  function cube(i, j, z, col, faces) {
+    const X0 = wx(i), X1 = wx(i + 1), Z0 = wz(j), Z1 = wz(j + 1), z1 = z + 1;
+    if (faces & 16) B.quad(X0, z1, Z0, X1, z1, Z0, X1, z1, Z1, X0, z1, Z1, 4, col);
+    if (faces & 32) B.quad(X0, z, Z0, X0, z, Z1, X1, z, Z1, X1, z, Z0, 5, col);
+    if (faces & 1) B.quad(X1, z, Z0, X1, z, Z1, X1, z1, Z1, X1, z1, Z0, 0, col);
+    if (faces & 2) B.quad(X0, z, Z1, X0, z, Z0, X0, z1, Z0, X0, z1, Z1, 1, col);
+    if (faces & 4) B.quad(X1, z, Z1, X0, z, Z1, X0, z1, Z1, X1, z1, Z1, 2, col);
+    if (faces & 8) B.quad(X0, z, Z0, X1, z, Z0, X1, z1, Z0, X0, z1, Z0, 3, col);
+  }
+  // A voxel stuck onto face d of cell (i, j) at height z: in the neighbour
+  // cell, if that's open there, without the face against the wall and the
+  // side faces towards `prev` / `next` (more of the same along the wall).
+  function onWall(i, j, d, z, col, prev, next, hn, n0, n1) {
+    if (hn > z || (n1 > n0 && z >= n0 && z < n1)) return;
+    const ai = d < 2 ? 0 : 1, fwd = ai ? 1 : 4, back = ai ? 2 : 8;
+    let faces = 63 & ~(1 << (d ^ 1));
+    if (hn === z) faces &= ~32;
+    if (next) faces &= ~fwd;
+    if (prev) faces &= ~back;
+    cube(i + DI[d], j + DJ[d], z, col, faces);
+  }
+  // Runs of equal colour on one side face of a cell, into RUN as (z0, z1,
+  // colour key): palette index | UPLIT | wall-normal override (wallNormal) << 9.
   let RUN = new Int32Array(3 * 512);
   const push = (n, z0, z1, col) => {
     if (n * 3 + 3 > RUN.length) { const r = new Int32Array(RUN.length * 2); r.set(RUN); RUN = r; }
@@ -285,17 +375,32 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     let n = 0;
     const ne = expose(0, h1(k), hn, n0, n1);
     if (ne) {
-      facade(i, j, d);
+      // Rotated walls: the wall's normal, except on roof steps.
+      const wnv = wdir && wdir[k] && top[k] > terr[k] ? wallNormal(i, j, d, wdir[k]) : 0, wn = wnv << 9;
+      facade(i, j, d, wnv);
+      const key = wn ? (z) => sideColor(z) | (fNb && (z >= fEv || z === fTop - 1) ? 0 : wn) : sideColor;
       const e0 = EXP[0], e1 = EXP[1], e2 = EXP[2], e3 = EXP[3];
       for (let s = 0; s < ne; s++) {
         const z1 = s ? e3 : e1;
         let z = s ? e2 : e0;
         while (z < z1) {
-          const col = sideColor(z);
+          const col = key(z);
           let e = z + 1;
-          while (e < z1 && sideColor(e) === col) e++;
+          while (e < z1 && key(e) === col) e++;
           push(n++, z, e, col);
           z = e;
+        }
+      }
+      if (DETAIL && fF) {
+        const ai = d < 2 ? 0 : 1, aj = 1 - ai, t = fT;
+        // Flower box in front of the ground-floor window's sill row.
+        if (fBoxM >= 0 && fBoxHash < BOX_SHARE && !fNearDoor && t + SILL + WIN_H <= fEv - 1) {
+          onWall(i, j, d, t + SILL - 1, P.flower_box, !fBoxSolo && fBoxM > 0, !fBoxSolo && fBoxM < WIN_W - 1, hn, n0, n1);
+        }
+        // Step in front of the door, where the ground outside is level with
+        // the house or one voxel lower.
+        if (fDoor && hn <= t && hn >= t - 1) {
+          onWall(i, j, d, hn, P.step, isDoor(i - ai, j - aj, d), isDoor(i + ai, j + aj, d), hn, n0, n1);
         }
       }
     }
@@ -308,7 +413,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
   }
 
   return function chunk(ci, cj) {
-    const B = newBuilder();
+    B = newBuilder();
     const i0 = ci * CHUNK, j0 = cj * CHUNK;
     const w = Math.min(CHUNK, N - i0), h = Math.min(CHUNK, N - j0);
     const keys = new Int32Array(w * h), used = new Uint8Array(w * h);
@@ -344,11 +449,11 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
       const alongI = d >= 2; // north/south faces line up along i
       const lines = alongI ? h : w, lineLen = alongI ? w : h;
       const emit = (line, s0, s1, z0, z1, c) => {
-        const col = c & 255, face = c & 256 ? 6 | (d << 3) : d;
-        if (d === 0) { const X = wx(i0 + line + 1); B.quad(X, z0, wz(j0 + s0), X, z0, wz(j0 + s1), X, z1, wz(j0 + s1), X, z1, wz(j0 + s0), face, col); }
-        else if (d === 1) { const X = wx(i0 + line); B.quad(X, z0, wz(j0 + s1), X, z0, wz(j0 + s0), X, z1, wz(j0 + s0), X, z1, wz(j0 + s1), face, col); }
-        else if (d === 2) { const Z = wz(j0 + line + 1); B.quad(wx(i0 + s1), z0, Z, wx(i0 + s0), z0, Z, wx(i0 + s0), z1, Z, wx(i0 + s1), z1, Z, face, col); }
-        else { const Z = wz(j0 + line); B.quad(wx(i0 + s0), z0, Z, wx(i0 + s1), z0, Z, wx(i0 + s1), z1, Z, wx(i0 + s0), z1, Z, face, col); }
+        const col = c & 255, face = c & 256 ? 6 | (d << 3) : d, wn = c >> 9;
+        if (d === 0) { const X = wx(i0 + line + 1); B.quad(X, z0, wz(j0 + s0), X, z0, wz(j0 + s1), X, z1, wz(j0 + s1), X, z1, wz(j0 + s0), face, col, wn); }
+        else if (d === 1) { const X = wx(i0 + line); B.quad(X, z0, wz(j0 + s1), X, z0, wz(j0 + s0), X, z1, wz(j0 + s0), X, z1, wz(j0 + s1), face, col, wn); }
+        else if (d === 2) { const Z = wz(j0 + line + 1); B.quad(wx(i0 + s1), z0, Z, wx(i0 + s0), z0, Z, wx(i0 + s0), z1, Z, wx(i0 + s1), z1, Z, face, col, wn); }
+        else { const Z = wz(j0 + line); B.quad(wx(i0 + s0), z0, Z, wx(i0 + s1), z0, Z, wx(i0 + s1), z1, Z, wx(i0 + s0), z1, Z, face, col, wn); }
       };
       for (let line = 0; line < lines; line++) {
         let no = 0;
@@ -389,13 +494,15 @@ export const LOD_FACTORS = [1, 2, 4];
  * by its top. The height is the rounded mean over the block's cells of the
  * same kind (building tops, or ground terrain), so sloped roofs and terrain
  * don't rise when the level switches. Of the facade flags only the windows
- * stay (they light up at night); doors and Fachwerk are sub-pixel here.
+ * stay (they light up at night); doors, Fachwerk, shutters and flower boxes
+ * are sub-pixel here. Building cells keep their wall direction (wdir).
  */
 export function downsample(L, n, J0, c0, c1, f) {
   const m = n / f, rows = c1 - c0, OFF = J0 * n, ff = f * f, R = Math.floor(ff * 0.3);
   const out = {};
   for (const k of MESH_LAYERS) out[k] = new Uint8Array(rows * m);
   const { terr, top, eave, roof, wall, ground, flags, cb, ct, cc } = L;
+  const wdir = L.wdir;
   const ks = new Int32Array(ff), hs = new Int32Array(ff), ord = new Int32Array(ff), cnt = new Uint8Array(256);
   // Most common value of a[k] over the block's cells with (top > terr) === b;
   // dflt if none. Thin lines (pitch markings, ridge caps, a solar panel)
@@ -451,6 +558,7 @@ export function downsample(L, n, J0, c0, c1, f) {
       out.wall[o] = wall[s];
       out.ground[o] = house ? ground[s] : mode(ground, false, ground[s]);
       out.flags[o] = flags[s] & FLAG_WINDOWS;
+      if (wdir && house) out.wdir[o] = wdir[s];
       for (let q = 0; q < ff; q++) hs[q] = ct[ks[q]];
       const c = ranked();
       if (ct[c]) { out.cb[o] = cb[c]; out.ct[o] = ct[c]; out.cc[o] = cc[c]; }
@@ -474,6 +582,7 @@ export function bandFor(L, n, U, r0, r1) {
   const J0 = Math.max(0, r0 - H), J1 = Math.min(n, r1 + H);
   const layers = {};
   for (const k of MESH_LAYERS) {
+    if (!L[k]) continue; // optional layer missing from an older build
     const walk = WALK_LAYERS.includes(k);
     const lo = walk ? J0 : Math.max(0, r0 - h), hi = walk ? J1 : Math.min(n, r1 + h);
     const a = new Uint8Array((J1 - J0) * n);
