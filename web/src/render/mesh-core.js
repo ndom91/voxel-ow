@@ -205,7 +205,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
 
   // ---- facade context of one side face of a column, set by facade()
   let fK, fT, fTop, fEv, fF, fWall, fRoof, fNb, fDoor, fNearDoor, fWin, fPost, fBrace, fBc, fBw, fAttic;
-  let fShut, fShutNearDoor, fBoxM, fBoxHash, fBoxSolo;
+  let fShut, fShutNearDoor, fBoxM, fBoxHash;
   // wn: the face's wall-normal override (wallNormal), 0 if none.
   function facade(i, j, d, wn) {
     const k = j * N + i - OFF;
@@ -237,7 +237,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
     if (fw && FINE && hi - lo - 2 * BRACE >= PITCH) { lo = BRACE; hi = len - 1 - BRACE; }
     const nb = Math.floor((hi - lo) / PITCH);
     const off = lo + ((hi - lo - nb * PITCH) >> 1);
-    let q = p - off, inBays = q >= 0 && q < nb * PITCH, bay = -1;
+    let q = p - off, inBays = q >= 0 && q < nb * PITCH, bay = 0, rot = false;
     if (wn && ROTATED[wdir[k]]) {
       // A wall well off the grid: bays along the wall's own direction, by
       // the face centre's position along it (the grid walk above would put
@@ -245,26 +245,28 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
       const a = ((wn - 1) / 4096) * 2 * Math.PI;
       q = Math.floor((i + 0.5 + 0.5 * DI[d]) * -Math.sin(a) + (j + 0.5 + 0.5 * DJ[d]) * Math.cos(a));
       inBays = true;
+      rot = true;
       bay = Math.floor(q / PITCH);
     }
     const m = ((q % PITCH) + PITCH) % PITCH;
     fWin = inBays && m >= WIN_A && m < WIN_A + WIN_W;
     fAttic = Math.abs(2 * p - (len - 1)) < WIN_W && len >= 3;
-    if (DETAIL && (fF & FLAG_WINDOWS)) {
+    if (DETAIL && (fF & FLAG_WINDOWS) && !rot) {
       // A shutter each side of the window; a flower box under some of the
-      // ground-floor ones, chosen per window (hash of its first cell).
+      // ground-floor ones, chosen per window (hash of its first cell). Not on
+      // walls off the grid, where one-voxel shutters on the staircase read as
+      // noise.
       const sc = (fF >> SHUTTER_SHIFT) & 3;
       if (sc && inBays && (m === WIN_A - 1 || m === WIN_A + WIN_W)) fShut = SHUT[sc] || 0;
       if ((fF & FLAG_BOXES) && fWin) {
-        const w0 = m - WIN_A, i0 = bay >= 0 ? bay : i - ai * w0, j0 = bay >= 0 ? wn : j - aj * w0;
+        const w0 = m - WIN_A, i0 = i - ai * w0, j0 = j - aj * w0;
         fBoxM = w0;
-        fBoxSolo = bay >= 0; // rotated: one box per face, no neighbours along the wall
         fBoxHash = ((Math.imul(i0, 73856093) ^ Math.imul(j0, 19349663) ^ Math.imul(d + 1, 83492791)) >>> 0) % 100;
       }
     }
     fPost = false; fBrace = false;
     if (fw) {
-      if (bay >= 0) fPost = m === 0 && bay % POST_BAYS === 0;
+      if (rot) fPost = m === 0 && ((bay % POST_BAYS) + POST_BAYS) % POST_BAYS === 0;
       else fPost = p === 0 || p === len - 1 || (q >= 0 && q <= nb * PITCH && m === 0 && (q / PITCH) % POST_BAYS === 0) || (lo > 0 && (p === lo || p === hi));
       if (lo > 1 && p >= 1 && p < lo) { fBrace = true; fBc = p - 1; fBw = lo - 1; }
       else if (lo > 1 && p > hi && p <= len - 2) { fBrace = true; fBc = len - 2 - p; fBw = len - 2 - hi; }
@@ -395,7 +397,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, U, J0 = 0, S = 1 }) 
         const ai = d < 2 ? 0 : 1, aj = 1 - ai, t = fT;
         // Flower box in front of the ground-floor window's sill row.
         if (fBoxM >= 0 && fBoxHash < BOX_SHARE && !fNearDoor && t + SILL + WIN_H <= fEv - 1) {
-          onWall(i, j, d, t + SILL - 1, P.flower_box, !fBoxSolo && fBoxM > 0, !fBoxSolo && fBoxM < WIN_W - 1, hn, n0, n1);
+          onWall(i, j, d, t + SILL - 1, P.flower_box, fBoxM > 0, fBoxM < WIN_W - 1, hn, n0, n1);
         }
         // Step in front of the door, where the ground outside is level with
         // the house or one voxel lower.

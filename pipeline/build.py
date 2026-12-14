@@ -44,6 +44,7 @@ FORMAT_VERSION = 1  # meta["version"]; bump when docs/data-contract.md changes i
 FLAG_WINDOWS, FLAG_FACHWERK, FLAG_DOOR, FLAG_BOXES = 1, 2, 4, 128
 DOOR_DIR_SHIFT = 3
 SHUTTER_SHIFT = 5
+SHUTTER_SHARE = 0.35  # of non-Fachwerk houses; more turns streets into stripes
 DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1)]  # (di, dj): east, west, north, south
 TRUNK_EAVE = 255  # eave of a tree-trunk column: the whole trunk is "wall"
 
@@ -559,7 +560,7 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
                 wc = pal["infill"]
         if (top_v[cj, ci].max() - terr_v[cj, ci].min()) < 3 / res:
             f &= ~FLAG_WINDOWS
-        if residential and f & FLAG_WINDOWS and not f & FLAG_FACHWERK:
+        if residential and f & FLAG_WINDOWS and not f & FLAG_FACHWERK and (h >> 16) % 100 < SHUTTER_SHARE * 100:
             f |= (1 + (h >> 12) % 3) << SHUTTER_SHIFT  # one shutter colour per house
             shuttered += 1
         fachwerk += bool(f & FLAG_FACHWERK)

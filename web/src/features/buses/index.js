@@ -13,11 +13,17 @@
 // toggle to the other side; each stop's board shows the side it stands on.
 //
 // Fetching stays polite with a fast or jumping clock: stoptimes cover
-// [now - 20 min, now + 3 h] and are refetched every minute, or as soon as
+// [now - 20..30 min, now + 3 h] (the start rounded down to 10 min, so the
+// same request repeats) and are refetched every 10 minutes, or as soon as
 // the clock leaves that window (jumps either way, fast playback), but never
 // more than once per 5 s (60 s after a failure). Trips are fetched once
 // each, nearest-in-time first, one request start per 400 ms, two in flight,
 // and dropped from the queue if the clock has moved past them.
+//
+// Answers are cached (cache.js, memory + localStorage): stoptimes for 30
+// min, trip shapes for a day. A reload, a second tab or a jump back to a time
+// already seen costs no requests, and a failed fetch falls back to the last
+// stored answer (shown as offline).
 import { AdditiveBlending, Box3, Group, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
 import { TZ, fmtHM } from "../../core/clock.js";
 import { on } from "../../core/events.js";
@@ -30,6 +36,7 @@ import { onEscape } from "../../ui/keys.js";
 import { BOARD_AZ, BOARD_W_M, busLabel, drawBoard, lineColor, makeBoard, scaleBoard } from "./board.js";
 import { busGlowGeometry, busMesh, busVoxels } from "./model.js";
 import { buildRoute, distanceAt, pointAt, pose, project, queue as queuePoses, shortDest, toCell } from "./route.js";
+import { cached } from "./cache.js";
 import { createStopPopover } from "./stop-popover.js";
 import { makeStop } from "./stops.js";
 
@@ -47,7 +54,10 @@ const STOPS = [
   { id: "de-DELFI_de:06440:26053:1:1", name: "Rathaus", lat: 50.2973672, lon: 8.7512366, p2: [50.2971042, 8.7513372] },
   { id: "de-DELFI_de:06440:26054:1:1", name: "Gießener Straße", lat: 50.3008868, lon: 8.7518061, p2: [50.3011803, 8.7514505], boardAt: { pad: 0, along: 18 } },
 ];
-const REFRESH_MS = 60e3; // stoptimes poll (real time)
+const REFRESH_MS = 10 * 60e3; // stoptimes poll (real time); timetable only, nothing changes faster
+const BUCKET_MS = 10 * 60e3; // stoptimes window start rounded down to this, so requests repeat
+const STOPTIMES_TTL_MS = 30 * 60e3; // cache lifetimes
+const TRIP_TTL_MS = 24 * 3600e3;
 const MIN_FETCH_MS = 5e3; // never poll stoptimes more often than this (fast clocks, jumps)
 const TRIP_GAP_MS = 400; // and start at most one trip request per this
 const BOARD_MS = 20e3; // departure board redraw
@@ -65,6 +75,35 @@ const sideOf = (stopId) => (/:2:\d+$/.test(stopId || "") ? 1 : 0);
 function townOf(headsign) {
   const w = (headsign || "").replace(/\s*\([^)]*\)/g, "").trim().split(/\s+/);
   return (w[0] === "Bad" && w[1] ? `${w[0]} ${w[1]}` : w[0] || "").replace(/^(Wöllstadt|Niddatal|Nidderau|Karben|Florstadt|Reichelsheim)-/, "");
+}
+
+// Responses are cached in localStorage, so keep only what's used.
+// stoptimes response -> departures at one stop (both platforms).
+function toTimes(res) {
+  return (res.stopTimes || []).map((x) => ({
+    tripId: x.tripId,
+    side: sideOf(x.place?.stopId),
+    town: townOf(x.headsign || x.tripTo?.name),
+    line: x.routeShortName || x.displayName || "Bus",
+    dest: shortDest(x.headsign || x.tripTo?.name),
+    dep: x.place?.departure ? Date.parse(x.place.departure) : null,
+    at: Date.parse(x.place?.departure || x.place?.arrival),
+    cancelled: Boolean(x.cancelled || x.tripCancelled),
+  }));
+}
+// trip response -> the leg with a route shape, with just what buildRoute reads.
+function compactLeg(it) {
+  const leg = (it.legs || []).find((l) => l.legGeometry?.points) || it.legs?.[0];
+  if (!leg) return null;
+  const stop = (s) => s && { name: s.name, stopId: s.stopId, lat: s.lat, lon: s.lon, arrival: s.arrival, departure: s.departure };
+  return {
+    legGeometry: { points: leg.legGeometry?.points, precision: leg.legGeometry?.precision },
+    routeShortName: leg.routeShortName,
+    headsign: leg.headsign,
+    from: stop(leg.from),
+    to: stop(leg.to),
+    intermediateStops: (leg.intermediateStops || []).map(stop),
+  };
 }
 
 /** -> { summary(), positions(), group } (null-safe callers: setup may throw). */
@@ -307,9 +346,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     tr.state = "loading";
     inFlight++;
     lastTripT = performance.now();
-    getJSON(`trip?tripId=${encodeURIComponent(id)}`)
-      .then((it) => {
-        const leg = (it.legs || []).find((l) => l.legGeometry?.points) || it.legs?.[0];
+    cached(`trip|${id}`, TRIP_TTL_MS, () => getJSON(`trip?tripId=${encodeURIComponent(id)}`).then(compactLeg))
+      .then(({ v: leg }) => {
         const route = leg && buildRoute(leg, geo);
         if (!route) throw new Error(`trip ${id}: no usable shape`);
         Object.assign(tr, { state: "ok", route, line: leg.routeShortName || tr.line, dest: shortDest(leg.headsign || tr.dest) });
@@ -351,29 +389,21 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     fetching = true;
     lastFetchT = performance.now();
     const now = clock.ms();
-    const from = now - LOOKBACK_MS;
+    const from = Math.floor((now - LOOKBACK_MS) / BUCKET_MS) * BUCKET_MS;
     const time = new Date(from).toISOString();
     const results = await Promise.allSettled(stops.map((st) =>
-      getJSON(`stoptimes?stopId=${encodeURIComponent(st.id)}&time=${time}&n=24&window=${HORIZON_S}`)));
-    let ok = 0;
+      cached(`st|${st.id}|${time}`, STOPTIMES_TTL_MS, () =>
+        getJSON(`stoptimes?stopId=${encodeURIComponent(st.id)}&time=${time}&n=24&window=${HORIZON_S}`).then(toTimes))));
+    let ok = 0, stale = false;
     results.forEach((r, q) => {
       if (r.status !== "fulfilled") return;
       ok++;
-      stops[q].times = (r.value.stopTimes || []).map((x) => ({
-        tripId: x.tripId,
-        platform: x.place?.stopId,
-        side: sideOf(x.place?.stopId),
-        town: townOf(x.headsign || x.tripTo?.name),
-        line: x.routeShortName || x.displayName || "Bus",
-        dest: shortDest(x.headsign || x.tripTo?.name),
-        dep: x.place?.departure ? Date.parse(x.place.departure) : null,
-        at: Date.parse(x.place?.departure || x.place?.arrival),
-        cancelled: Boolean(x.cancelled || x.tripCancelled),
-      }));
+      stale ||= r.value.stale;
+      stops[q].times = r.value.v;
     });
     for (const st of stops) for (const side of [0, 1]) st.dirs[side] = directionOf(st, side) || st.dirs[side];
-    lastFetchFailed = !ok;
-    if (ok) { everOk = true; offline = false; winFrom = from; winTo = now + HORIZON_S * 1e3; }
+    lastFetchFailed = !ok || stale;
+    if (ok) { everOk = true; offline = stale; winFrom = from; winTo = now + HORIZON_S * 1e3; }
     else { offline = true; console.warn("buses: Transitous unreachable:", results[0].reason?.message); }
     // Forget trips far from the current time (finished, or far ahead after a backward jump).
     for (const [id, tr] of trips) {
