@@ -187,6 +187,24 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667
 .share-url:focus-visible { outline: 3px solid var(--px-active); outline-offset: 2px; }
 .pair-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px; }
 .pair-row .key { height: 44px; font-weight: 600; }
+.pc-open { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 44px; margin: 10px 0 6px; font-weight: 600; }
+
+/* ---- postcard (ui/postcard.js): a dialog over a scrim, the card inside */
+.pc-modal { position: fixed; inset: 0; z-index: 40; display: flex; padding: 12px; box-sizing: border-box; overflow-y: auto; background: rgba(10,12,20,.35); pointer-events: auto; }
+.pc-box { width: min(100%, 812px); margin: auto; padding-bottom: 20px; }
+.pc-box .panel-head .close { margin: -4px -4px 4px 0; }
+.pc-shape { height: 36px; }
+.pc-shape button { width: auto; padding: 0 10px; font: 600 14px var(--px-font-ui); }
+.pc-stage { display: flex; align-items: center; justify-content: center; min-height: 160px; margin-bottom: 18px; }
+.pc-stage canvas { display: block; }
+.pc-wait { margin: 0; color: var(--px-muted); }
+.pc-actions { display: flex; flex-direction: column; gap: 14px; }
+.pc-share { --face: var(--px-on); --side: var(--px-on-side); display: flex; align-items: center; justify-content: center; gap: 10px; height: 52px; font-size: 17px; font-weight: 700; }
+.pc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 10px; }
+.pc-grid .key { height: 44px; font-weight: 600; }
+.pc-hint, .pc-status { margin: 0; font-size: 13px; line-height: 17px; color: var(--px-muted); }
+.pc-status { font-weight: 600; color: var(--px-ink); }
+.pc-status:empty { display: none; }
 dl.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; align-items: center; }
 dl.keys dt { white-space: nowrap; font-weight: 600; }
 dl.keys dd { margin: 0; }
@@ -309,6 +327,9 @@ dl.keys dd { margin: 0; }
   .lang-row .sec-label { margin: 0; }
   .lang-row .seg-key button { width: 56px; }
   .toast { bottom: 22px; }
+  .pc-modal { padding: 8px; }
+  .pc-box { padding: 10px 10px 16px; }
+  .pc-box .panel-head { gap: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

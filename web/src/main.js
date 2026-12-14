@@ -129,6 +129,26 @@ async function main() {
 
   const ctx = { meta, view, L, scene, renderer, mat, geo: meta.geo, labels, lighting, lamps, clock, settings, weather, nav };
   ctx.capture = () => { renderNow(); return renderer.domElement; }; // canvas readable until this task ends
+  // One frame at `scale` × the pixel ratio (postcards), handed to draw(canvas)
+  // in the same task; then the normal ratio is restored and redrawn before
+  // the task ends, so the screen never shows the big or a cleared frame.
+  // The buffer's long edge stays under 4096 px (GPU memory on phones).
+  ctx.captureHi = (scale, draw) => {
+    const pr = renderer.getPixelRatio();
+    const cap = Math.min(4096, renderer.capabilities.maxTextureSize) / Math.max(innerWidth, innerHeight);
+    const hi = Math.max(pr, Math.min(pr * scale, cap));
+    const frameAt = (r) => {
+      if (r !== renderer.getPixelRatio()) renderer.setPixelRatio(r);
+      precip.update(performance.now() / 1000, weather.active, nav.controls.target, innerWidth / nav.pxPerUnit(), lighting.night, r);
+      renderNow();
+    };
+    try {
+      frameAt(hi);
+      return draw(renderer.domElement);
+    } finally {
+      if (hi !== pr) frameAt(pr);
+    }
+  };
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
   ctx.snow = optional("snow", () => setupSnow(ctx)); // reads the ground layer, before it goes below
   ctx.buses = optional("buses", () => setupBuses(ctx));
@@ -178,7 +198,8 @@ async function main() {
       setWeather: (kind, amount, cover) => weather.set(kind ?? "auto", amount, cover),
       /** Snow cover override 0..1 without falling snow; null: the weather's own. */
       setSnowCover: (c) => weather.setCover(c),
-      invalidate, capture: ctx.capture, onFrame,
+      invalidate, capture: ctx.capture, captureHi: ctx.captureHi, onFrame,
+      get postcard() { return ctx.postcard; },
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },
     };
   }
