@@ -47,8 +47,8 @@ export const skyDir = (az, el, out = new Vector3()) =>
 
 // Share of house windows lit, by village hour (capped at dusk, see update).
 // Which windows are lit re-rolls on the hour (uRoll in material.js).
-// Every hour (and the dusk cap) times LIT_SCALE: 15% fewer windows than the curve.
-const LIT_SCALE = 0.85;
+// Every hour (and the dusk cap) times LIT_SCALE: 25% fewer windows than the curve.
+const LIT_SCALE = 0.75;
 const LIT = [[0, 0.45], [1, 0.3], [3, 0.06], [5, 0.06], [6, 0.28], [7.5, 0.45], [9, 0.15], [15, 0.3], [17.5, 0.75], [21.5, 0.75], [23, 0.6], [24, 0.45]];
 function litFraction(h) {
   let k = 1;
