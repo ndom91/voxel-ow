@@ -140,12 +140,19 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667
 .match-slab .badge { background: var(--px-active); }
 
 /* ---- minimap */
-.mm-frame { padding: 8px; }
+.mm-frame { position: relative; padding: 8px; }
 .mm-window { position: relative; width: 192px; height: 192px; border: 2px solid var(--px-ink); overflow: hidden; background: #e6d7a8; }
 #minimapImg { display: block; width: 100%; height: 100%; image-rendering: pixelated; user-select: none; }
 #minimapOverlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 #minimapOverlay:focus-visible { outline: 3px solid var(--px-active); outline-offset: -3px; }
-.mm-north { position: absolute; left: 6px; top: 6px; width: 24px; height: 24px; font-size: 18.6667px; line-height: 1; padding-top: 1px; pointer-events: none; }
+/* Compass key over the map's top-left corner: the needle (minimap.js) points
+   north; pressed while north is up. */
+.mm-north { position: absolute; left: 16px; top: 16px; width: 24px; height: 24px; box-sizing: border-box; padding: 0; display: grid; place-items: center;
+  border: 2px solid var(--px-ink); background: var(--px-cream); box-shadow: 0 3px 0 -2px var(--px-cream-side), 0 3px 0 0 var(--px-ink);
+  transition: transform 60ms steps(2), box-shadow 60ms steps(2); -webkit-tap-highlight-color: transparent; user-select: none; touch-action: manipulation; }
+.mm-north canvas { display: block; width: 20px; height: 20px; image-rendering: pixelated; }
+.mm-north:is(:active, .at-north) { transform: translateY(3px); box-shadow: none; }
+.mm-north:focus-visible { outline: 3px solid var(--px-active); outline-offset: 2px; }
 
 /* ---- search */
 .search-row { display: flex; gap: 8px; align-items: flex-start; }
@@ -208,6 +215,9 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667
 dl.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; align-items: center; }
 dl.keys dt { white-space: nowrap; font-weight: 600; }
 dl.keys dd { margin: 0; }
+/* Help: mouse or touch controls, by the primary pointer. */
+.touch-only { display: none; }
+@media (pointer: coarse) { .mouse-only { display: none; } .touch-only { display: revert; } }
 .credits { margin: 0; padding-left: 16px; }
 .credits li { margin: 3px 0; }
 .stats { font-size: 12px; color: var(--px-muted); word-break: break-word; }
@@ -292,7 +302,8 @@ dl.keys dd { margin: 0; }
 
   .mm-frame { padding: 6px 4px; }
   .mm-window { width: 100px; height: 116px; }
-  .mm-north { left: 4px; top: 4px; width: 22px; height: 22px; }
+  .mm-north { left: 10px; top: 12px; }
+  .mm-north::before { content: ""; position: absolute; inset: -12px; } /* 44x44 to tap */
 
   .bl { left: 12px; right: 72px; }
   .search-row { width: 100%; }
@@ -333,6 +344,6 @@ dl.keys dd { margin: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .key, .clock-slab .chev { transition: none; }
+  .key, .clock-slab .chev, .mm-north { transition: none; }
   .sheet, .br .stack > .sheet { animation: none !important; }
 }
