@@ -9,6 +9,7 @@ import { frameCount, invalidate, life, onFrame, renderRequested, rendered, runFr
 import { N, heightAt, heightRange, initGrid } from "./core/grid.js";
 import { createClicks } from "./clicks.js";
 import { createLabels, labelFontReady } from "./labels.js";
+import { setupAdvent } from "./features/advent.js";
 import { setupAir } from "./features/air/index.js";
 import { setupBuses } from "./features/buses/index.js";
 import { setupTraffic } from "./features/traffic/index.js";
@@ -169,6 +170,7 @@ async function main() {
   ctx.traffic = optional("traffic", () => setupTraffic(ctx)); // cars and pedestrians (meta.ways)
   ctx.props = optional("props", () => setupProps(ctx)); // parked cars, benches, post boxes (close zoom)
   if (ctx.props) optional("parked-cars", () => ctx.traffic?.setObstacles(ctx.props.parked)); // walkers step round them
+  ctx.advent = optional("advent", () => setupAdvent(ctx)); // Advent lights and the village tree; reads the flags layer and the house tiles
   ctx.landmarks = optional("landmarks", () => setupLandmarks(ctx)); // before the UI: search uses it
   ctx.follow = optional("follow", () => setupFollow(ctx)); // follow a bus or car; before the UI (its chip is a HUD box)
   ctx.hints = optional("hints", () => setupHints(ctx)); // idle shimmer on stops and landmarks
@@ -228,7 +230,7 @@ async function main() {
       get postcard() { return ctx.postcard; },
       /** Follow a vehicle without the prompt: ("bus", tripId) | ("car", uid); -> started? follow.api: prompt, stop, state. */
       follow: Object.assign((kind, id) => ctx.follow?.start(kind, id) ?? false, { get api() { return ctx.follow; } }),
-      traffic: ctx.traffic, hints: ctx.hints, trees: ctx.trees,
+      traffic: ctx.traffic, hints: ctx.hints, trees: ctx.trees, season: ctx.advent,
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },
     };
   }

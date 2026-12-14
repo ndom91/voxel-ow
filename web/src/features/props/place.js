@@ -15,11 +15,14 @@
 //   pavement, facing the road. Off roads, out of the walking lanes.
 // - Post boxes: at the back of the pavement near the Bürgerbüro and the
 //   shop nearest to it.
+// - Snowmen: 2-4 front lawns in front of a door (index.js shows them only
+//   under a snow cover).
 import { N, U } from "../../core/grid.js";
 import { buildGraph, pointOn } from "../traffic/graph.js";
 
 export const CAR_L = 4.0, CAR_W = 1.75; // m: the 16 x 7 voxel traffic car
 const BENCH = [1.5, 0.5], BOX = [0.75, 0.5]; // m, length x depth
+const SNOWMAN_M = 1; // m, square footprint
 const PARK = new Set(["residential", "living_street", "unclassified"]);
 const laneOff = (w) => Math.max(0.8, Math.min(2.0, w * 0.25)); // m, as traffic/index.js
 const PASS_M = 0.2; // between a parked car and the side of a passing one
@@ -98,7 +101,23 @@ function addFootprint(set, fp) {
   }
 }
 
-/** -> { cars: [{i, j, h, color}], benches: [{i, j, h}], boxes: [{i, j, h}], houses, ms }.
+/** Houses: one per door run in the flags layer (the run's first cell),
+ *  {x, y: the door's outer face centre, i, j, d: direction (0 +i, 1 -i,
+ *  2 +j, 3 -j)}. eachCell([x, y]) sees every door cell's face. */
+export const DI = [1, -1, 0, 0], DJ = [0, 0, 1, -1];
+export function doorRuns(flags, eachCell) {
+  const houses = [];
+  if (flags) for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+    const k = j * N + i, f = flags[k];
+    if (!(f & 4)) continue;
+    const d = (f >> 3) & 3, x = i + 0.5 + DI[d] * 0.5, y = j + 0.5 + DJ[d] * 0.5;
+    eachCell?.([x, y]);
+    if (!(flags[d < 2 ? k - N : k - 1] & 4)) houses.push({ x, y, i, j, d });
+  }
+  return houses;
+}
+
+/** -> { cars: [{i, j, h, color}], benches, boxes, snowmen: [{i, j, h}], houses, ms }.
  *  h: heading of the long axis (radians, grid i towards j). Benches and boxes
  *  face left of h. platforms: the 3D bus stops ({i, j, pos, rotation}). */
 export function placeProps(meta, L, platforms = []) {
@@ -152,15 +171,8 @@ export function placeProps(meta, L, platforms = []) {
   }
 
   // Doors: every door cell (to keep clear) and one per run (a house).
-  const DI = [1, -1, 0, 0], DJ = [0, 0, 1, -1];
-  const doorIdx = index(), houses = [];
-  if (flags) for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
-    const k = j * N + i, f = flags[k];
-    if (!(f & 4)) continue;
-    const d = (f >> 3) & 3, x = i + 0.5 + DI[d] * 0.5, y = j + 0.5 + DJ[d] * 0.5;
-    insert(doorIdx, [x, y], x, y, x, y);
-    if (!(flags[d < 2 ? k - N : k - 1] & 4)) houses.push({ x, y, i, j });
-  }
+  const doorIdx = index();
+  const houses = doorRuns(flags, ([x, y]) => insert(doorIdx, [x, y], x, y, x, y));
 
   // ---- checks
   const clearance = Math.round(2 * U); // voxels of headroom under a canopy (2 m)
@@ -358,5 +370,25 @@ export function placeProps(meta, L, platforms = []) {
     if (shop) postBoxNear(shop.x, shop.y, 2);
   }
 
-  return { cars, benches, boxes, houses: houses.length, ms: performance.now() - t0 };
+  // ---- snowmen (shown only under a snow cover, see index.js): 2-4 front
+  // gardens, hash-picked, on open lawn 2.5-6 m in front of the door, facing
+  // the street, off roads and footpaths, at least 40 m apart.
+  const lawn = ids(["grass0", "grass1", "grass2"]);
+  const BAD_LAWN = new Set(Object.values(pal).filter((v) => !lawn.has(v)));
+  const snowmen = [], wantSnowmen = 2 + Math.floor(hash(houses.length, 3, 17) * 3);
+  const byHash = houses.map((h) => ({ h, key: hash(h.i, h.j, 19) })).sort((a, b) => a.key - b.key);
+  for (const { h } of byHash) {
+    if (snowmen.length >= wantSnowmen) break;
+    const ox = DI[h.d], oy = DJ[h.d], hd = facing(ox, oy), hx = Math.cos(hd), hy = Math.sin(hd);
+    const spot = [3, 4.5, 2.5, 6].flatMap((a) => [1.5, -1.5, 3, -3, 0].map((b) => [h.x + (ox * a - oy * b) * U, h.y + (oy * a + ox * b) * U]))
+      .find(([x, y]) => {
+        if (near(snowmen, x, y, 40) || near(furniture(), x, y, 2.5) || near(cars, x, y, 3.5)) return false;
+        if (doorNear(x, y, hx, hy, 2, 2)) return false;
+        const body = rect(x, y, hx, hy, SNOWMAN_M, SNOWMAN_M);
+        return roadsClear(body, 1) && walkersClear(body) && areaOk(rect(x, y, hx, hy, SNOWMAN_M + 0.5, SNOWMAN_M + 0.5), BAD_LAWN, 1);
+      });
+    if (spot) snowmen.push({ i: spot[0], j: spot[1], h: hd });
+  }
+
+  return { cars, benches, boxes, snowmen, houses: houses.length, ms: performance.now() - t0 };
 }
