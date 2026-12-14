@@ -32,10 +32,11 @@
 // - Render on demand: redraws are requested only while some traffic is on
 //   screen, at most every 100 ms / 50 ms when zoomed far out (cars are a few
 //   pixels and move less than one per frame). Off screen the simulation
-//   steps at 10 Hz.
+//   steps at 10 Hz. The instance buffers are written only right before a
+//   frame is drawn (or a car is picked), not on every step.
 import { AdditiveBlending, Color, Group, InstancedMesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
 import { on } from "../../core/events.js";
-import { invalidate, onFrame } from "../../core/frame.js";
+import { invalidate, onBeforeDraw, onFrame } from "../../core/frame.js";
 import { RES, U, heightAt, wx, wz } from "../../core/grid.js";
 import { voxelMaterial } from "../../render/material.js";
 import { CAR_L, CAR_W } from "../props/place.js";
@@ -1331,7 +1332,14 @@ export function setupTraffic(ctx) {
     list.length = w;
   }
 
-  // ---- instance buffers
+  // ---- instance buffers: written only before a draw or a pick
+  let instDirty = false;
+  function flushInstances() {
+    if (!instDirty) return;
+    instDirty = false;
+    writeInstances();
+  }
+  onBeforeDraw(flushInstances);
   function writeInstances() {
     let n = 0;
     if (shownCars) for (const c of cars) {
@@ -1404,7 +1412,7 @@ export function setupTraffic(ctx) {
     stepPeds(dt, cam);
     const was = anyVisible;
     anyVisible = cars.some((c) => c.onScreen) || peds.some((p) => p.onScreen);
-    writeInstances();
+    instDirty = true;
     // Redraw while traffic is in view (throttled when zoomed far out), and
     // once more when it leaves view or the zoom hides / shows it.
     const minGap = pxPerM < 1 ? 100 : pxPerM < 2.5 ? 50 : 0;
@@ -1550,6 +1558,7 @@ export function setupTraffic(ctx) {
      *  instance, or within slop world units of its middle (cars are a few
      *  pixels when zoomed out) -> { id, t } (id: the car's uid). */
     pickCar(rc, slop) {
+      flushInstances();
       if (!enabled || !shownCars || !instCar.length) return null;
       let best = null;
       carMesh.boundingSphere = null; // instances move: recomputed for this ray
@@ -1577,6 +1586,7 @@ export function setupTraffic(ctx) {
     /** Highlight shell (follow.js): car uid's instance matrix (the centred
      *  car model, base at 0) into matrix m -> drawn? */
     carMatrix(id, m) {
+      flushInstances();
       const n = enabled ? instCar.findIndex((c) => c.uid === id) : -1;
       if (n < 0) return false;
       carMesh.getMatrixAt(n, m);
