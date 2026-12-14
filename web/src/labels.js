@@ -11,7 +11,7 @@ import wappen from "../assets/pixel/brand/wappen-32x36.png";
 import pointerSvg from "../assets/pixel/label/pointer.svg?raw";
 import { on } from "./core/events.js";
 import { invalidate, onResize, signal } from "./core/frame.js";
-import { RES, U, toWorld } from "./core/grid.js";
+import { RES, U, gridI, gridJ, heightAt, toWorld } from "./core/grid.js";
 
 // Old kind colours, still used by the search list.
 const PRIORITY = { street: 0, place: 1, church: 2, school: 3, civic: 4, bus: 5, food: 6, shop: 7, farm: 8, water: 9, landmark: 10 };
@@ -82,13 +82,33 @@ function streetLabel(lab) {
   const px = STREET_PX_M / RES; // grid cells per font pixel
   const mat = new MeshBasicMaterial({ map: tex[0], transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
   mat.onBeforeCompile = pixelMap;
-  const m = new Mesh(new PlaneGeometry(w * px, h * px), mat);
+  // One segment per grid cell along the text, each lifted to the road under
+  // it, so the label drapes over slopes. A single flat plane at the window's
+  // highest terrain floated up to a metre over sloping streets, and cars
+  // drove through the text.
+  const len = w * px, geo = new PlaneGeometry(len, h * px, Math.max(1, Math.ceil(len)), 1);
+  const m = new Mesh(geo, mat);
   m.rotation.order = "YXZ";
   m.rotation.y = lab.angle;
   m.rotation.x = -Math.PI / 2;
-  toWorld(lab.x, lab.y, lab.z + 0.05, m.position);
+  toWorld(lab.x, lab.y, lab.z, m.position);
+  m.updateMatrixWorld(true);
+  const pos = geo.attributes.position, v = new Vector3();
+  for (let k = 0; k < pos.count; k++) {
+    // The road under the text's centre line at this vertex: the highest cell
+    // within one cell, so the label rides on step tops and never dips under
+    // them (local z is world up: the plane lies flat).
+    v.set(pos.getX(k), 0, 0).applyMatrix4(m.matrixWorld);
+    const i = Math.floor(gridI(v.x)), j = Math.floor(gridJ(v.z));
+    let top = 0;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) top = Math.max(top, heightAt(i + di, j + dj));
+    pos.setZ(k, top + 0.1 - m.position.y);
+  }
+  geo.computeBoundingSphere();
+  // Flipping turns the texture, not the mesh, whose heights follow the road.
+  const uv = geo.attributes.uv, uvs = [uv.array.slice(), uv.array.map((x) => 1 - x)];
   m.renderOrder = 2;
-  m.userData = { kind: "street", hWorld: h * px, tex, angle: lab.angle, flip: 0 };
+  m.userData = { kind: "street", hWorld: h * px, tex, uv, uvs, angle: lab.angle, flip: 0 };
   return m;
 }
 
@@ -103,7 +123,8 @@ function setNightLook(o, night) {
 // Street labels lie flat at a fixed angle, so seen from the other side they
 // read upside down. Whenever the view changes, each label's text direction
 // is projected to the screen. If it points more than 100° away from
-// left-to-right, the label turns 180° about its centre.
+// left-to-right, the label's texture turns 180° (the mesh stays: it follows
+// the road's heights).
 // The 20° band either side of 90° is hysteresis, so labels don't flicker
 // near the threshold.
 const FLIP_AT = (100 * Math.PI) / 180;
@@ -115,7 +136,8 @@ function flipStreets(streets, cam) {
     const dx = Math.cos(a), dz = -Math.sin(a); // text direction on the ground
     if (Math.abs(Math.atan2(dx * e[4] + dz * e[6], dx * e[0] + dz * e[2])) <= FLIP_AT) continue;
     u.flip ^= 1;
-    o.rotation.y = u.angle + u.flip * Math.PI;
+    u.uv.array.set(u.uvs[u.flip]);
+    u.uv.needsUpdate = true;
   }
 }
 
