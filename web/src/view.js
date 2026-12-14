@@ -140,16 +140,20 @@ export function createView(renderer, L, meta, preset) {
 
   // Smooth camera flight (about 1 s); on long hops it zooms out on the way.
   // ease: u (0..1) -> progress (0..1); ease-in-out cubic by default.
+  // -> a promise of true once it lands, false if a gesture or another
+  // flight cuts it short.
   const easeInOut = (u) => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
   let fly = null;
+  const stopFly = () => { fly?.done(false); fly = null; };
   function flyTo(p, ms = 1000, ease = easeInOut) {
     const from = getView(), to = { ...from, ...p };
     to.ty = p.ty ?? heightAt(to.cx, to.cy);
     to.az = from.az + ((((to.az - from.az) % 360) + 540) % 360) - 180;
-    if (ms <= 0) { fly = null; setView(to); return; }
+    stopFly();
+    if (ms <= 0) { setView(to); return Promise.resolve(true); }
     const span = Math.hypot(to.cx - from.cx, to.cy - from.cy);
     const dip = Math.min(1, N / Math.max(from.zoom, to.zoom) / (span * 1.2 + 1e-6));
-    fly = { from, to, dip, t0: performance.now(), ms, ease };
+    return new Promise((done) => { fly = { from, to, dip, t0: performance.now(), ms, ease, done }; });
   }
   function stepFly(t) {
     if (!fly) return;
@@ -158,12 +162,14 @@ export function createView(renderer, L, meta, preset) {
     const mix = (x, y) => x + (y - x) * e;
     const zoom = a.zoom * (b.zoom / a.zoom) ** e * (1 - (1 - dip) * Math.sin(Math.PI * e));
     applyView({ cx: mix(a.cx, b.cx), cy: mix(a.cy, b.cy), ty: mix(a.ty, b.ty), az: mix(a.az, b.az), el: mix(a.el, b.el), zoom });
-    if (u >= 1) { fly = null; anchor(); }
+    const done = u >= 1 ? fly.done : null;
+    if (done) { fly = null; anchor(); }
     changed();
+    done?.(true);
   }
   let held = false;
   // Every gesture (drag, wheel step, touch) starts with the pivot on the surface.
-  controls.addEventListener("start", () => { fly = null; held = true; anchor(); });
+  controls.addEventListener("start", () => { stopFly(); held = true; anchor(); });
   controls.addEventListener("end", () => { held = false; });
   controls.addEventListener("change", changed);
 

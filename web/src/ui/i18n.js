@@ -40,7 +40,7 @@ const I18N = {
       speed: "Tempo", speedGroup: "Uhrtempo",
       weather: "Wetter", weatherAuto: "Auto", weatherClear: "Klar", weatherRain: "Regen", weatherSnow: "Schnee",
       weatherAutoTitle: "Aktuelles Wetter von Open-Meteo, nur bei Live-Zeit",
-      jump: "Springen zu",
+      jump: "Gehe zu",
       jumpGame: "Nächstes Heimspiel",
       jumpRush: "Montag, 7:30 Uhr (Berufsverkehr)",
       jumpNight: "Heute, 22 Uhr",

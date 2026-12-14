@@ -662,15 +662,17 @@ def add_ridge_caps(src: Sources, L: Layers, ridged: np.ndarray) -> None:
     log(f"ridge caps: {ridge_caps(src.pal, L, src.bid, ridged)} cells")
 
 
-def place_models(src: Sources, L: Layers, zmin: float) -> Models:
-    """Hand-detailed models replace their buildings' columns (the church)."""
+def place_models(src: Sources, L: Layers, zmin: float, turned: bool = False) -> Models:
+    """Hand-detailed models replace their buildings' columns (the church).
+    turned: also build each on a grid turned to its walls (meta.models[].rot,
+    like the house tiles)."""
     grid, pal = src.grid, src.pal
     n = grid.n
     models = Models(np.zeros((n, n), bool))
     ci, cj = grid.lonlat_to_cell(CHURCH_LATLON[1], CHURCH_LATLON[0])
     if not (0 <= ci < n and 0 <= cj < n and src.bid[int(cj), int(ci)] >= 0):
         return models
-    built = build_church(grid, pal, src.buildings, src.bid, L.top, L.eave, L.terr, zmin)
+    built = build_church(grid, pal, src.buildings, src.bid, L.top, L.eave, L.terr, zmin, turned)
     if built is None:
         log("church model: nave not found, skipped")
         return models
@@ -685,6 +687,9 @@ def place_models(src: Sources, L: Layers, zmin: float) -> Models:
     models.items.append(m)
     models.top[m.name] = (m.i0, m.j0, sx, sy, m.z0 + sz)
     log(f"model {m.name}: {sx}x{sy}x{sz} voxels at ({m.i0}, {m.j0}, {m.z0}), replaces {rmask.sum()} cells")
+    if m.rot:
+        rz, ry, rx = m.rot["vox"].shape
+        log(f"model {m.name} turned {m.rot['a']} deg: {rx}x{ry}x{rz} voxels, {int((m.rot['vox'] > 0).sum())} solid (world {int((m.vox > 0).sum())})")
     return models
 
 
@@ -805,6 +810,18 @@ APPLE_TOP_M, APPLE_TRUNK_M = 5.5, 1.75  # orchard trees: at most this tall, on t
 GAP_ROUNDS, GAP_MIN_M, GAP_SPACING_M = 1, 2.0, 3.5
 FILL_WINDOW_M, FILL_DENSE, FILL_HEIGHT = 6, 0.85, (0.6, 0.7)
 SPRUCE_RISE_M = (1.5, 2.0)  # spruce tips rise this far above their neighbours, at most this far above the nDSM
+# Inside woods (WOOD_DENSE of a WOOD_WINDOW_M window round the trunk is canopy)
+# they rise higher, or they get lost among the default crowns.
+SPRUCE_RISE_WOOD_M, WOOD_WINDOW_M, WOOD_DENSE = (2.5, 3.0), 10, 0.8
+SPRUCE_TOP_M = 1.0  # spruce columns this close to the tip take the lighter spruce_top
+# Wide default crowns (radius at least WIDE_R x their depth from the top to
+# their base at the trunk: those at crown_radius's cap and those the ground
+# squashes, which is nearly all) round their underside up over the outer half,
+# and wherever the canopy clip cuts a crown short its underside and dome round
+# off towards the cut over CUT_ROUND of the radius: no flat vertical drum under
+# the dome. Their sides keep at least the base leaf shade (the band and cap
+# keep the tree's own step): a darker drum under a lit dome read as a mushroom.
+WIDE_R, CUT_ROUND = 0.8, 0.5
 # Leaf shade steps (common.LEAF_SHADES): a default tree takes one of the first
 # five, its top band TOP_BAND_STEPS lighter and the cap on its top centre
 # TOP_CAP_STEPS lighter.
@@ -900,20 +917,36 @@ def demote_buried_apples(pi: np.ndarray, pj: np.ndarray, H: np.ndarray, R: np.nd
 # its widest ring (for the side knobs).
 
 
-def crown_cloud(di, dj, terr, top, h, R, grid):
+def cloud_shape(top, h, R, grid):
+    """crown_cloud's proportions: (a, b, zw, wide): dome height above the widest
+    ring, underside below it, the ring's height and whether the crown is wide
+    (WIDE_R)."""
+    k = min(1.0, 0.7 * h / (1.25 * R))  # crown_radius keeps R <= 0.55 h, so k is about 1
+    a, b = 0.8 * R * k, 0.45 * R * k
+    depth = min(a + b, h - grid.cells(2))  # the underside stays 2 m above the ground
+    return a, b, round(top - a), R >= WIDE_R * depth - 0.25
+
+
+def crown_cloud(di, dj, terr, top, h, R, grid, keep=None):
     """Default: a rounded cloud (handoff part-blob). A dome 0.8 R high over the
     widest ring, under it a flat underside 0.45 R lower that rounds up steeply
-    to the rim over the outer quarter (a long taper reads as stripes). At most
-    70 % of the tree height deep, so the trunk shows below."""
+    to the rim over the outer quarter (a long taper reads as stripes), over the
+    outer half on wide crowns (cloud_shape). Where `keep` (the canopy clip)
+    cuts the crown well inside its rim, dome and underside round off towards
+    the cut too (CUT_ROUND). At most 70 % of the tree height deep, and 2 m
+    above the ground, so the trunk shows below."""
     r = np.hypot(di, dj)
     x = np.minimum(r / R, 1)
-    k = min(1.0, 0.7 * h / (1.25 * R))  # crown_radius keeps R <= 0.55 h, so k is about 1
-    a, b = 0.8 * R * k, 0.45 * R * k  # dome height above the widest ring, underside below it
-    zw = round(top - a)
+    a, b, zw, wide = cloud_shape(top, h, R, grid)
+    inside = r <= R + 0.3
+    if keep is not None and (~keep[r <= R - 1]).any():
+        k = inside & keep
+        d = (ndi.distance_transform_cdt(k, "taxicab") + ndi.distance_transform_cdt(k, "chessboard")) / 2  # 1 on the edge
+        x = np.maximum(x, np.clip(1 - (d - 1) / (CUT_ROUND * R), 0, 1))
     ct = np.maximum(np.round(top - a + a * np.sqrt(1 - x * x)), zw + 1)
-    u = np.clip((1 - x) / 0.25, 0, 1)
+    u = np.clip((1 - x) / (0.5 if wide else 0.25), 0, 1)
     cb = np.maximum(np.minimum(np.round(zw - b * np.sqrt(u)), zw), terr + grid.cells(2))
-    return r <= R + 0.3, cb.astype(int), ct.astype(int), zw
+    return inside, cb.astype(int), ct.astype(int), zw
 
 
 def crown_apple(di, dj, terr, top, h, R, grid):
@@ -1022,10 +1055,11 @@ def gap_trunks(grid: Grid, tree: np.ndarray, ok: np.ndarray, pi, pj, sp, R) -> t
     return i[first], j[first]
 
 
-def spruce_rise(pi, pj, sp, top, R, grid: Grid) -> np.ndarray:
+def spruce_rise(pi, pj, sp, top, R, wood, grid: Grid) -> np.ndarray:
     """Spruce tops raised SPRUCE_RISE_M[0] above the tallest neighbouring crown
     (within the spruce's radius + 3 m), by at most SPRUCE_RISE_M[1]: pointed
-    tips over a wood."""
+    tips over a wood. Spruces inside woods (`wood` at the trunk) use
+    SPRUCE_RISE_WOOD_M."""
     out = top.copy()
     s = np.nonzero(sp == SPRUCE)[0]
     if not len(s):
@@ -1034,7 +1068,8 @@ def spruce_rise(pi, pj, sp, top, R, grid: Grid) -> np.ndarray:
     for t, nb in zip(s, kd.query_ball_point(np.column_stack([pi[s], pj[s]]), R[s] + grid.cells(3))):
         nb = [u for u in nb if u != t]
         if nb:
-            out[t] = np.clip(top[nb].max() + grid.cells(SPRUCE_RISE_M[0]), top[t], top[t] + grid.cells(SPRUCE_RISE_M[1]))
+            above, cap = SPRUCE_RISE_WOOD_M if wood[pj[t], pi[t]] else SPRUCE_RISE_M
+            out[t] = np.clip(top[nb].max() + grid.cells(above), top[t], top[t] + grid.cells(cap))
     return out
 
 
@@ -1068,16 +1103,18 @@ def leaf_lut(pal: Palette) -> np.ndarray:
     return lut
 
 
-def crown_colors(pal: Palette, sp: np.ndarray, pi: np.ndarray, pj: np.ndarray, leaf: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Leaf colour per trunk, of its crown's top band and of the cap on its top
-    centre. Default trees take the orthophoto leaf class at the trunk in one of
-    the TREE_STEPS shades, the band TOP_BAND_STEPS and the cap TOP_CAP_STEPS
-    lighter; the other species their own colours (no cap)."""
+def crown_colors(pal: Palette, sp: np.ndarray, pi: np.ndarray, pj: np.ndarray, leaf: np.ndarray, wide: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Leaf colour per trunk, of its crown's top band (spruces: tip) and of the
+    cap on its top centre. Default trees take the orthophoto leaf class at the
+    trunk in one of the TREE_STEPS shades (wide crowns at least the base
+    shade), the band TOP_BAND_STEPS and the cap TOP_CAP_STEPS lighter than the
+    tree's step; the other species their own colours (no cap)."""
     lut = leaf_lut(pal)
     step = np.array(TREE_STEPS)[(cell_hash(pi, pj, 3) * len(TREE_STEPS)).astype(int)]
     lc = leaf[pj, pi]
     col, hi, cap = (lut[np.minimum(step + d, len(LEAF_STEPS) - 1), lc] for d in (0, TOP_BAND_STEPS, TOP_CAP_STEPS))
-    for k, c, ch in ((APPLE, "apple_leaf", "apple_leaf_top"), (SPRUCE, "spruce", "spruce"), (BIRCH, "birch_leaf", "birch_leaf_top")):
+    col = np.where(wide, lut[np.maximum(step, LEAF_STEPS.index("")), lc], col)
+    for k, c, ch in ((APPLE, "apple_leaf", "apple_leaf_top"), (SPRUCE, "spruce", "spruce_top"), (BIRCH, "birch_leaf", "birch_leaf_top")):
         col[sp == k], hi[sp == k], cap[sp == k] = pal[c], pal[ch], pal[ch]
     return col, hi, cap
 
@@ -1121,8 +1158,10 @@ def shape_trees(src: Sources, L: Layers, tree: np.ndarray, clip: np.ndarray, fil
             break
         pi, pj = np.r_[pi, gi], np.r_[pj, gj]
     terr0 = L.terr[pj, pi].astype(int)
-    tops = spruce_rise(pi, pj, sp, terr0 + crown_height(sp, H, res), R, grid)
-    col, hi, cap = crown_colors(pal, sp, pi, pj, leaf)
+    wood = ndi.uniform_filter(tree.astype(np.float32), grid.cells(WOOD_WINDOW_M) | 1) >= WOOD_DENSE
+    tops = spruce_rise(pi, pj, sp, terr0 + crown_height(sp, H, res), R, wood, grid)
+    wide = np.array([k == DEFAULT and cloud_shape(top, top - z, r, grid)[3] for k, top, z, r in zip(sp, tops, terr0, R)], bool)
+    col, hi, cap = crown_colors(pal, sp, pi, pj, leaf, wide)
 
     U = (np.zeros((n, n), np.int16), np.zeros((n, n), np.int16), np.zeros((n, n), np.uint8), np.full((n, n), -1, np.int32))
     apples = {}
@@ -1133,13 +1172,15 @@ def shape_trees(src: Sources, L: Layers, tree: np.ndarray, clip: np.ndarray, fil
         sl = (slice(max(0, j0 - w), min(n, j0 + w + 1)), slice(max(0, i0 - w), min(n, i0 + w + 1)))
         jj, ii = np.mgrid[sl]
         di, dj = ii - i0, jj - j0
-        inside, cb, ct, zw = CROWNS[kind](di, dj, L.terr[sl].astype(int), top, h, Rt, grid)
+        inside, cb, ct, zw = CROWNS[kind](di, dj, L.terr[sl].astype(int), top, h, Rt, grid, *([clip[sl]] if kind == DEFAULT else []))
         inside &= clip[sl] & (ct > cb)
         if not inside.any():
             continue
         r = np.hypot(di, dj)
         band = top_cap = np.zeros_like(inside)
-        if kind != SPRUCE:  # the top band (and cap), then +-1 voxel on some dome cells
+        if kind == SPRUCE:  # the lighter tip
+            band = inside & (ct > top - grid.cells(SPRUCE_TOP_M))
+        else:  # the top band (and cap), then +-1 voxel on some dome cells
             cmax = ct[inside].max()
             band = inside & (ct > cmax - (2 if cmax - zw >= 4 else 1))
             if kind == DEFAULT:
@@ -1168,7 +1209,8 @@ def shape_trees(src: Sources, L: Layers, tree: np.ndarray, clip: np.ndarray, fil
     trunk_col = np.array([pal["trunk"], pal["apple_trunk"], pal["spruce_trunk"], pal["birch_trunk"]], np.uint8)
     L.roof[tj, ti] = L.wall[tj, ti] = trunk_col[sp[on]]
     counts = {name: int((sp[on] == k).sum()) for k, name in enumerate(SPECIES)}
-    counts |= {"trunks": int(on.sum()), "gap": len(pi) - n0, "filler": filled}
+    counts |= {"trunks": int(on.sum()), "gap": len(pi) - n0, "filler": filled, "wide": int((wide & on).sum()),
+               "wood_spruce": int((wood[pj, pi] & (sp == SPRUCE) & on).sum())}
     fruit = apple_fruit(L, pal, {t: a for t, a in apples.items() if on[t]}, UO, R)
     return fruit, counts
 
@@ -1370,7 +1412,7 @@ def overhangs(L: Layers, bid: np.ndarray, block: np.ndarray, style: BuildingStyl
 # House tiles: rotated grids for houses that stand askew to the world grid
 
 
-TILE_MIN_OFF_DEG = 4  # buildings this far off the grid (wall angle mod 90) get a tile
+TILE_MIN_OFF_DEG = 1  # buildings this far off the grid (wall angle mod 90) get a tile
 TILE_MERGE_DEG = 3  # touching buildings this close in angle share a tile
 TILE_TOUCH = 2  # "touching": within this many cells (Chebyshev), i.e. a gap of up to one cell
 TILE_MARGIN = 2  # cells around the footprints: eave overhangs and door steps
@@ -1697,7 +1739,7 @@ def export(name: str, src: Sources, L: Layers, models: Models, tiles: Tiles | No
                 "sx": m.vox.shape[2], "sy": m.vox.shape[1], "sz": m.vox.shape[0],
                 # C order: flat index = (z * sy + y) * sx + x
                 "data": base64.b64encode(gzip.compress(u8(f"model {m.name}", m.vox).tobytes(), 9)).decode(),
-            }
+            } | ({"rot": model_rot(m)} if m.rot else {})
             for m in models.items
         ],
         "geo": geo_affine(grid), "landmarks": parts["landmarks"], "ways": src.osm.ways,
@@ -1713,6 +1755,13 @@ def export(name: str, src: Sources, L: Layers, models: Models, tiles: Tiles | No
     (out_dir / f"{name}.json").write_text(json.dumps(meta))
     write_preview(name, meta, blob)
     log(f"wrote {name}: {len(blob) / 1e6:.2f} MB gz, max height {over} voxels, palette {len(pal.colors)}, {len(meta['labels'])} labels")
+
+
+def model_rot(m) -> dict:
+    """meta.models[].rot: the model on its turned grid (docs/data-contract.md, Models)."""
+    r, vox = m.rot, m.rot["vox"]
+    return {"x": r["x"], "y": r["y"], "a": r["a"], "z": r["z"], "sx": vox.shape[2], "sy": vox.shape[1], "sz": vox.shape[0],
+            "data": base64.b64encode(gzip.compress(u8(f"model {m.name} rot", vox).tobytes(), 9)).decode()}
 
 
 def main() -> None:
@@ -1736,7 +1785,7 @@ def main() -> None:
     style = style_buildings(src, L)
     src.drop("dop")
     add_ridge_caps(src, L, style.ridged)
-    models = place_models(src, L, zmin)
+    models = place_models(src, L, zmin, turned=not args.no_tiles)
     chimneys = [c for c in style.chimneys if not models.block[c[1], c[0]]]
     fruit = add_vegetation(src, L, models.block, ndsm, leafy, leaf)
     del ndsm, leafy, leaf

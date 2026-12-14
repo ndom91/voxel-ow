@@ -25,7 +25,7 @@ These are the assets for the "Keycaps" pixel HUD. The design reference is the ca
 | `icons/category-tiles/<cat>-21.svg` | 21px (glyph 3×) | Tile for normal map labels (tier 2). |
 | `icons/category-tiles/<cat>-28.svg` | 28px (glyph 4×) | Tile for search results. |
 | `icons/ui/search.svg` | 8×8 → 24 | Search field (desktop and mobile). |
-| `icons/ui/share.svg` | 8×8 → 24 | Toolbar Share key; mobile Settings sheet "Teilen". |
+| `icons/ui/share-nodes.svg` | 12×12 → 24 | Toolbar Share key; mobile Settings sheet "Teilen". |
 | `icons/ui/settings.svg` | 8×8 → 24 (2-colour) | Toolbar Settings key; mobile bottom bar. |
 | `icons/ui/help.svg` | 8×11 → 16×22 | Toolbar Help key; mobile "Hilfe". |
 | `icons/ui/reset.svg` | 12×12 → 24 | Toolbar Reset-view key; mobile "Zurücksetzen". |

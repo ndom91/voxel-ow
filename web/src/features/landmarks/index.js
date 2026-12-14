@@ -8,7 +8,8 @@
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame, signal } from "../../core/frame.js";
-import { gridI, gridJ, inGrid, toWorld, vox } from "../../core/grid.js";
+import { N, gridI, gridJ, inGrid, toWorld, vox } from "../../core/grid.js";
+import { tileLayers } from "../../render/mesh-core.js";
 import { bindKey, onEscape } from "../../ui/keys.js";
 import { createPicker, decodeFootprint, inFootprint } from "./pick.js";
 import { createPopover } from "./popover.js";
@@ -23,27 +24,107 @@ function landmarkCat(m) {
   return "sight";
 }
 
-// Translucent shell over a footprint's columns.
-function highlightGeometry(f, cellTop) {
+// Translucent shell over columns of a w x h grid of cells: sel(x, y) picks
+// the cells, top(x, y) is the height of any cell (outside the grid too), and
+// P(x, y, z) -> [X, Y, Z] places a grid point (cell corners at whole x, y) in
+// the world. Side faces drop to the lower neighbour, pushed out a little.
+function shellGeometry(w, h, sel, top, P) {
   const pos = [];
   const quad = (a, b, c, e) => pos.push(...a, ...b, ...c, ...a, ...c, ...e);
-  const W = (i, z, j) => toWorld(i, j, z).toArray();
   const e = 0.04; // lift off the faces underneath
-  for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
-    if (!f.bits[y * f.w + x]) continue;
-    const i = f.i + x, j = f.j + y, h = cellTop(i, j) + e;
-    quad(W(i, h, j), W(i + 1, h, j), W(i + 1, h, j + 1), W(i, h, j + 1));
-    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const ni = i + di, nj = j + dj;
-      const hn = inGrid(ni, nj) ? cellTop(ni, nj) : 0;
-      if (hn >= h - e) continue;
-      const z0 = hn, z1 = h;
-      if (di === 1) quad(W(i + 1 + e, z0, j), W(i + 1 + e, z0, j + 1), W(i + 1 + e, z1, j + 1), W(i + 1 + e, z1, j));
-      else if (di === -1) quad(W(i - e, z0, j + 1), W(i - e, z0, j), W(i - e, z1, j), W(i - e, z1, j + 1));
-      else if (dj === 1) quad(W(i + 1, z0, j + 1 + e), W(i, z0, j + 1 + e), W(i, z1, j + 1 + e), W(i + 1, z1, j + 1 + e));
-      else quad(W(i, z0, j - e), W(i + 1, z0, j - e), W(i + 1, z1, j - e), W(i, z1, j - e));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!sel(x, y)) continue;
+    const z = top(x, y) + e;
+    quad(P(x, y, z), P(x + 1, y, z), P(x + 1, y + 1, z), P(x, y + 1, z));
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const hn = top(x + dx, y + dy);
+      if (hn >= z - e) continue;
+      const z0 = hn, z1 = z;
+      if (dx === 1) quad(P(x + 1 + e, y, z0), P(x + 1 + e, y + 1, z0), P(x + 1 + e, y + 1, z1), P(x + 1 + e, y, z1));
+      else if (dx === -1) quad(P(x - e, y + 1, z0), P(x - e, y, z0), P(x - e, y, z1), P(x - e, y + 1, z1));
+      else if (dy === 1) quad(P(x + 1, y + 1 + e, z0), P(x, y + 1 + e, z0), P(x, y + 1 + e, z1), P(x + 1, y + 1 + e, z1));
+      else quad(P(x, y - e, z0), P(x + 1, y - e, z0), P(x + 1, y - e, z1), P(x, y - e, z1));
     }
   }
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  return g;
+}
+
+// The footprint's cells of the world grid (stepped).
+function highlightGeometry(f, cellTop) {
+  return shellGeometry(f.w, f.h, (x, y) => f.bits[y * f.w + x] === 1,
+    (x, y) => (inGrid(f.i + x, f.j + y) ? cellTop(f.i + x, f.j + y) : 0), (x, y, z) => toWorld(f.i + x, f.j + y, z).toArray());
+}
+
+// Grid point (x, y) of a turned frame {x, y, a} (house tile, turned model) ->
+// fractional world cell.
+function turnedPoint(t) {
+  const a = (t.a * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return (x, y) => [t.x + x * c - y * s, t.y + x * s + y * c];
+}
+
+/**
+ * Straight hover shells, built while the layers they need are still there
+ * (setup): for a landmark whose building is drawn by a house tile, the tile
+ * cells of that building (tile building cells whose centre lies on the
+ * footprint) plus a ring of open tile cells around, in the tile's frame; for
+ * a landmark on a turned model (the church), the turned volume's column tops.
+ * -> geometry, or null to keep the stepped cell shell.
+ */
+function straightShell(f, meta, L, picker) {
+  if (!f) return null;
+  const at = (wx, wy) => { const i = Math.floor(wx), j = Math.floor(wy); return inGrid(i, j) ? j * N + i : -1; };
+  const marked = (k) => L.tile_lo && L.tile_hi && (L.tile_lo[k] | (L.tile_hi[k] << 8));
+  // Height the world draws at a cell: tiled houses are open ground there.
+  const worldTop = (k) => (k < 0 ? 0 : marked(k) ? L.terr[k] : picker.cellTop(k % N, (k - (k % N)) / N));
+  // Turned model under the footprint.
+  for (const m of meta.models || []) {
+    const r = m.rot;
+    if (!r?.vol) continue;
+    let on = false;
+    for (let y = 0; y < f.h && !on; y++) for (let x = 0; x < f.w && !on; x++) {
+      if (!f.bits[y * f.w + x]) continue;
+      const i = f.i + x - m.i, j = f.j + y - m.j;
+      on = i >= 0 && j >= 0 && i < m.sx && j < m.sy;
+    }
+    if (!on) continue;
+    const tops = new Int16Array(r.sx * r.sy).fill(-1);
+    for (let z = 0; z < r.sz; z++) for (let q = 0; q < r.sx * r.sy; q++) if (r.vol[z * r.sx * r.sy + q]) tops[q] = r.z + z + 1;
+    const wp = turnedPoint(r);
+    const inside = (x, y) => x >= 0 && y >= 0 && x < r.sx && y < r.sy;
+    const centre = (x, y) => at(...wp(x + 0.5, y + 0.5));
+    return shellGeometry(r.sx, r.sy, (x, y) => tops[y * r.sx + x] >= 0,
+      (x, y) => (inside(x, y) && tops[y * r.sx + x] >= 0 ? tops[y * r.sx + x] : L.terr[Math.max(0, centre(x, y))]),
+      (x, y, z) => toWorld(...wp(x, y), z).toArray());
+  }
+  // House tiles of the footprint's cells.
+  if (!meta.tiles || !meta.tileBytes || !L.tile_lo || !L.tile_hi) return null;
+  const ids = new Set();
+  for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
+    if (!f.bits[y * f.w + x] || !inGrid(f.i + x, f.j + y)) continue;
+    const t = marked((f.j + y) * N + f.i + x);
+    if (t) ids.add(t - 1);
+  }
+  if (!ids.size) return null;
+  const geoms = [];
+  const names = meta.tile_layers, per = names.length;
+  let off = 0;
+  const offs = meta.tiles.map((t) => { const o = off; off += per * t.w * t.h; return o; });
+  for (const id of ids) {
+    const t = meta.tiles[id];
+    const { terr, top } = tileLayers({ ...t, off: offs[id] }, meta.tileBytes, names, 0).L;
+    const wp = turnedPoint(t);
+    const inside = (x, y) => x >= 0 && y >= 0 && x < t.w && y < t.h;
+    const isB = (x, y) => inside(x, y) && top[y * t.w + x] > terr[y * t.w + x];
+    const centre = (x, y) => at(...wp(x + 0.5, y + 0.5));
+    const mine = (x, y) => { if (!isB(x, y)) return false; const k = centre(x, y); return k >= 0 && inFootprint(f, k % N, (k - (k % N)) / N); };
+    const ring = (x, y) => inside(x, y) && !isB(x, y) && (mine(x + 1, y) || mine(x - 1, y) || mine(x, y + 1) || mine(x, y - 1));
+    geoms.push(shellGeometry(t.w, t.h, (x, y) => mine(x, y) || ring(x, y),
+      (x, y) => (isB(x, y) ? top[y * t.w + x] : worldTop(centre(x, y))), (x, y, z) => toWorld(...wp(x, y), z).toArray()));
+  }
+  if (geoms.length === 1) return geoms[0];
+  const pos = geoms.flatMap((g) => Array.from(g.attributes.position.array));
   const g = new BufferGeometry();
   g.setAttribute("position", new Float32BufferAttribute(pos, 3));
   return g;
@@ -57,6 +138,10 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
   if (!items.length) return null;
   const byId = new Map(items.map((m) => [m.id, m]));
   const picker = createPicker(L, meta.models || []);
+  // Straight shells need the tile layers and markers, which go after setup.
+  for (const m of items) {
+    try { m.hlGeom = straightShell(m.mask, meta, L, picker); } catch (e) { console.warn(`landmark ${m.id}: stepped hover shell`, e); }
+  }
 
   // ---- labels: the landmarks' POI labels, plus a minor label for those
   // without one. They open the popover; presses, wheel and drags that start
@@ -108,12 +193,12 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
   }
 
   // ---- highlight: hovered and open landmarks.
-  const hlMat = new MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.32, depthWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const hlMat = new MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.32, depthWrite: false, side: DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   const hlMatOpen = hlMat.clone();
   hlMatOpen.opacity = 0.42;
   function highlightMesh(m) {
     if (m.hl === null && m.mask) {
-      m.hl = new Mesh(highlightGeometry(m.mask, picker.cellTop), hlMat);
+      m.hl = new Mesh(m.hlGeom || highlightGeometry(m.mask, picker.cellTop), hlMat);
       m.hl.renderOrder = 3;
       m.hl.visible = false;
       scene.add(m.hl);

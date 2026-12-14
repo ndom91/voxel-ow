@@ -1,5 +1,18 @@
 // The one material for all voxel geometry (grid, props, models, buses).
-import { MeshLambertMaterial, Vector3 } from "three";
+import { MeshLambertMaterial, ShaderChunk, Vector3 } from "three";
+
+// Distance fog for every material with fog on (lighting.js keeps scene.fog
+// set, a linear Fog, so toggling the weather never recompiles a program).
+// Its near/far are reinterpreted: an exp2 fog that starts at view depth
+// fogNear (the ground at the bottom of the screen: the camera is
+// orthographic, so the depth from the camera itself means nothing) with
+// density fogFar per voxel; fogFar 0 = no fog. Lights that should glow
+// through it (halos, lamp heads, additive glows) and the HUD-like sprites
+// set fog: false.
+const LINEAR_FOG = "float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );";
+if (!ShaderChunk.fog_fragment.includes(LINEAR_FOG)) console.warn("fog: three's fog_fragment changed, fog is linear");
+ShaderChunk.fog_fragment = ShaderChunk.fog_fragment.replace(LINEAR_FOG,
+  "float fogX = max( vFogDepth - fogNear, 0.0 ) * fogFar;\n\t\tfloat fogFactor = 1.0 - exp( - fogX * fogX );");
 
 // local: for house tiles (mesh-core.js TileBuilder), whose positions are
 // turned: the per-voxel shading and edge lines use their "lpos" attribute

@@ -10,7 +10,11 @@
 // shadows. Crossing into or out of night emits "night". The shadow pass may
 // draw other casters than the main pass (coarser LOD chunks when zoomed
 // out): set lighting.shadowCasters = (on) => swap them in / out.
-import { Color, DirectionalLight, HemisphereLight, Matrix4, SRGBColorSpace, Vector3 } from "three";
+// Fog (lighting.fog = 0..1, from the weather): distance fog in the colour of
+// the horizon, which the sky turns to as well (see material.js for the
+// shader side). It thickens with view depth beyond the ground at the bottom
+// of the screen, so the foreground stays clear and the far fields fade.
+import { Color, DirectionalLight, Fog, HemisphereLight, Matrix4, SRGBColorSpace, Vector3 } from "three";
 import { villageHour } from "../core/clock.js";
 import { emit } from "../core/events.js";
 import { N, U } from "../core/grid.js";
@@ -55,6 +59,12 @@ const GRADE = Object.fromEntries(Object.entries({
   duskTop: [1.0, 0.9, 0.82], duskSide: [0.82, 0.76, 0.86], nightTop: [0.4, 0.45, 0.62], nightSide: [0.34, 0.38, 0.55],
 }).map(([k, rgb]) => [k, new Color().setRGB(...rgb, SRGBColorSpace)]));
 
+// Fog density per voxel at fog 1: 1 / (view depth beyond the near ground
+// where it reaches 63 %). The home view spans ~1900 voxels of depth: at the
+// default fog (0.7) about 35 % at the screen centre, 80 % at the far edge of
+// the village. A mist, not a wall.
+const FOG_DEPTH = 1000;
+
 export function setupLighting(scene, renderer, mat, hLo, hHi) {
   const hemi = new HemisphereLight(0xf4f7ff, 0x9a8c70, 1.9);
   const sun = new DirectionalLight(0xfff0d8, 2.3);
@@ -66,6 +76,9 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   sun.shadow.normalBias = 0.3 * U;
   scene.add(hemi, sun, sun.target);
   scene.background = new Color(0xcfe3ec);
+  // Always set (density 0 without fog): switching it on or off would
+  // recompile every program.
+  scene.fog = new Fog(0xcfe3ec, 0, 0);
 
   // The shadow pass runs inside renderer.render, after the main pass's
   // render list is built and before it's drawn: the window to swap casters.
@@ -81,6 +94,7 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     sky: C(0xcfe3ec), skyDusk: C(0xf1c6a4), skyNight: C(0x0e1729), skyCloud: C(0xbac3ca),
     hemi: C(0xf4f7ff), hemiDusk: C(0xffd7b8), hemiCloud: C(0xe3e6e9), gnd: C(0x9a8c70),
     sunHigh: C(0xfff0d8), sunLow: C(0xffa864),
+    fog: C(0xd5dbdf), fogDusk: C(0xd9c2b4), fogNight: C(0x1f2738),
   };
   // "Always day": the old fixed sun from the south-south-west, so the faces
   // the default camera sees are lit.
@@ -92,12 +106,12 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   const MOON_DIR = skyDir(200, 42), REF_SKY = 1.8, REF_KEY = 1.2;
   const dir = DAY_DIR.clone();
   const u = mat.userData.uniforms;
-  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, glow: 0, lamps: 0, shadowOn: false, shadowFade: 1, shadowDirty: true, casters: null };
+  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, fog: 0, glow: 0, lamps: 0, shadowOn: false, shadowFade: 1, shadowDirty: true, casters: null };
   const gTop = new Color(), gSide = new Color(), sky = new Color(), gnd = new Color(), key = new Color(), tmp = new Color();
   const sunDir = new Vector3();
   // Lighting values as of the last reported change.
-  const seen = new Float32Array(23).fill(NaN);
-  const now = new Float32Array(23);
+  const seen = new Float32Array(27).fill(NaN);
+  const now = new Float32Array(27);
 
   function update(ms) {
     let el = 45, az = null;
@@ -133,6 +147,14 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
 
     const dayBg = 1 - night;
     scene.background.copy(K.sky).lerp(K.skyDusk, golden * 0.8).lerp(K.skyCloud, cloud * 0.8 * dayBg).lerp(K.skyNight, night);
+    // Fog: the horizon colour (pale grey by day, warm at dusk, a dark blue
+    // grey at night, a little lighter than the night sky: the village lights
+    // glow in it). The sky turns to it, so the far fields fade into the sky.
+    const fog = scene.fog;
+    fog.color.copy(K.fog).lerp(K.fogDusk, golden * 0.7).lerp(K.fogNight, night);
+    scene.background.lerp(fog.color, Math.min(1, st.fog * 1.6));
+    fog.color.lerp(scene.background, 0.25);
+    fog.far = st.fog / FOG_DEPTH; // density, see material.js
     // Lit windows and lamp heads: fully on from 2.5° below the horizon.
     st.glow = st.dayNight ? 1 - smooth(-2.5, 1.5, el) : 0;
     u.uNight.value = st.glow;
@@ -152,7 +174,8 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     const bg = scene.background, us = u.uSide.value;
     now.set([dir.x, dir.y, dir.z, sun.color.r, sun.color.g, sun.color.b,
       hemi.color.r, hemi.color.g, hemi.color.b, hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b,
-      bg.r, bg.g, bg.b, us.x, us.y, us.z, u.uNight.value, u.uLit.value, u.uRoll.value, st.lamps, on ? st.shadowFade : -1]);
+      bg.r, bg.g, bg.b, us.x, us.y, us.z, u.uNight.value, u.uLit.value, u.uRoll.value, st.lamps, on ? st.shadowFade : -1,
+      fog.color.r, fog.color.g, fog.color.b, fog.far * 1e3]);
     let changed = false;
     for (let k = 0; k < now.length; k++) if (!(Math.abs(now[k] - seen[k]) <= 2e-3)) { changed = true; break; }
     if (changed) seen.set(now);
@@ -172,6 +195,11 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   function fit(cam) {
     cam.updateMatrixWorld();
     fwd.set(0, 0, -1).transformDirection(cam.matrixWorld);
+    // Fog starts at the view depth of the ground under the bottom edge of
+    // the screen (lowest scene plane), so whatever is in front stays clear.
+    o.set(0, -1, -1).unproject(cam);
+    o.addScaledVector(fwd, (hLo - o.y) / Math.min(-1e-3, fwd.y));
+    scene.fog.near = o.sub(cam.position).dot(fwd);
     let n = 0;
     for (const [x, y] of NDC) {
       o.set(x, y, -1).unproject(cam);
@@ -231,6 +259,8 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     get lamps() { return st.lamps; },
     set dayNight(b) { st.dayNight = b; },
     set cloud(c) { st.cloud = c; },
+    /** 0 .. 1: fog density (weather fog, or a haze in heavy rain or snow). */
+    set fog(f) { st.fog = f; },
     /** (on) => swap the shadow pass's casters in (true) or back out (false). */
     set shadowCasters(f) { st.casters = f; },
   };

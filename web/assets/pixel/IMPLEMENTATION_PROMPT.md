@@ -67,7 +67,7 @@ Cream slab, 400×54, depth 8:
 
 ### Bottom right: toolbar
 
-52×52 keys, gap 8, aligned at the bottom: Share (`share.svg`), Settings (`settings.svg`), Help (`help.svg`), Reset view (`reset.svg`), then a DE/EN segmented key.
+52×52 keys, gap 8, aligned at the bottom: Share (`share-nodes.svg`), Settings (`settings.svg`), Help (`help.svg`), Reset view (`reset.svg`), then a DE/EN segmented key.
 - The DE/EN key is 2 × 44px wide, and the selected half is filled `#2f3447` with cream text.
 - While Settings is open, its key is yellow and pressed.
 

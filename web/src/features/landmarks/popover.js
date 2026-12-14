@@ -106,7 +106,9 @@ export function createPopover(cam, onChange, opts = {}) {
   pop.append(closeBtn, head, body);
   i18nApply(pop);
 
-  let open = null, returnFocus = null, popW = 0, popH = 0, clickAt = null, lastPos = "";
+  // clickAt: the click that opened it, and where the anchor was on screen
+  // then; parked: hidden while its anchor is off screen.
+  let open = null, returnFocus = null, popW = 0, popH = 0, clickAt = null, lastPos = "", parked = false;
   const asSheet = () => Boolean(opts.sheet) && isMobile();
   const measure = () => { popW = pop.offsetWidth; popH = pop.offsetHeight; lastPos = ""; };
   const syncSheet = () => { pop.classList.toggle("as-sheet", asSheet()); };
@@ -118,10 +120,11 @@ export function createPopover(cam, onChange, opts = {}) {
       open = m;
       render(head, body, m);
     }
-    clickAt = how.at || null;
+    clickAt = how.at ? { at: how.at, anchor: null } : null;
     if (wasHidden) returnFocus = document.activeElement;
     syncSheet();
     pop.hidden = false;
+    park(false);
     measure();
     place();
     onChange();
@@ -132,6 +135,7 @@ export function createPopover(cam, onChange, opts = {}) {
     if (pop.hidden) return;
     const inside = pop.contains(document.activeElement);
     pop.hidden = arrow.hidden = true;
+    park(false);
     open = null;
     onChange();
     hudChanged();
@@ -173,16 +177,37 @@ export function createPopover(cam, onChange, opts = {}) {
     .map((node) => node.getBoundingClientRect())
     .filter((r) => r.width && r.height);
   on("hud", () => { hudRects = null; if (open) { lastPos = ""; place(); } });
+  // Off screen (the view panned away, or opened for a far place): hidden,
+  // not parked at an edge; it comes back when the anchor does. Hidden by
+  // visibility, so it keeps its size and the map labels stop avoiding it.
+  function park(on) {
+    if (parked === on) return;
+    parked = on;
+    pop.style.visibility = on ? "hidden" : "";
+    if (on) { arrow.hidden = true; lastPos = ""; }
+    hudChanged();
+  }
   function place() {
     if (!open) return;
     if (asSheet()) {
+      park(false);
       if (lastPos !== "sheet") { lastPos = "sheet"; pop.style.transform = ""; arrow.hidden = true; }
       return;
     }
     const a = anchorOf(open);
     let [ax, ay] = toScreen(a.x, a.z, a.y);
     const onScreen = ax >= 0 && ax <= innerWidth && ay >= 0 && ay <= innerHeight;
-    if (!onScreen && clickAt) [ax, ay] = clickAt;
+    // Opened by a click while the anchor (say a tall roof) is off screen:
+    // beside the click instead, until the view moves.
+    if (clickAt) {
+      clickAt.anchor ??= [ax, ay];
+      if (Math.hypot(ax - clickAt.anchor[0], ay - clickAt.anchor[1]) > 2) clickAt = null;
+    }
+    if (!onScreen) {
+      if (!clickAt) { park(true); return; }
+      [ax, ay] = clickAt.at;
+    }
+    park(false);
     // Half the footprint's on-screen width, so a side placement clears it.
     let half = 0;
     const f = a.mask;
@@ -234,5 +259,5 @@ export function createPopover(cam, onChange, opts = {}) {
     }
   }
 
-  return { show, hide, place, refresh, contains: (node) => pop.contains(node), get open() { return open; }, el: pop };
+  return { show, hide, place, refresh, contains: (node) => pop.contains(node), get open() { return open; }, get parked() { return parked; }, el: pop };
 }

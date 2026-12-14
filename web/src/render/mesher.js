@@ -16,20 +16,21 @@
 // level that is ready. Hidden geometry is uploaded to the GPU while the
 // renderer idles (idle()), so the CPU copies can go.
 //
-// House tiles (meta.tiles, docs/data-contract.md): at level 0 the houses
-// askew to the grid are drawn from their own turned grids, so their walls
-// and roofs come out straight. The level-0 chunk mesh leaves the marked
-// houses out (open ground; mesh-core.js untile) and carries the tiles whose
-// centre is in the chunk as one child mesh (Float32 positions, voxel shading
-// in tile-local units: voxelMaterial({ local })), so they show, hide and cast
-// shadows with it. Levels 1 and 2 keep the stepped houses of the world grid.
-// ?tiles=0 turns the tiles off.
+// House tiles (meta.tiles, docs/data-contract.md): the houses askew to the
+// grid are drawn from their own turned grids, so their walls and roofs come
+// out straight. At every level the chunk mesh leaves the marked houses out
+// (open ground; mesh-core.js untile) and carries the tiles whose centre is in
+// the chunk, at that level (downsampled 2x2 / 4x4 like the world), as one
+// child mesh (Float32 positions, voxel shading in tile-local units:
+// voxelMaterial({ local })), so they show, hide and cast shadows with it. A
+// model with a turned volume (meta.models[].rot, the church) is drawn from
+// that the same way. ?tiles=0 turns both off (stepped houses and church).
 import {
   BufferAttribute, BufferGeometry, Box3, InterleavedBuffer, InterleavedBufferAttribute, Mesh, MeshBasicMaterial, Scene, Sphere, Vector3, WebGLRenderTarget,
 } from "three";
 import { gunzip, base64Bytes } from "../core/data.js";
 import { N, U, wx, wz } from "../core/grid.js";
-import { Builder, LOD_FACTORS, TILE_MARK, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, tileChunk, tileMesher } from "./mesh-core.js";
+import { Builder, LOD_FACTORS, TILE_MARK, TileBuilder, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, tileChunk, tileMesher } from "./mesh-core.js";
 import { voxelMaterial } from "./material.js";
 import MeshWorker from "./mesh-worker.js?worker&inline";
 
@@ -147,16 +148,22 @@ function propsGeometry(props, L, B) {
 // Hand-made voxel model (meta.models entry): a Uint8 palette-index volume,
 // flat index (zz * sy + y) * sx + x, voxel (x, y, zz) in grid cell
 // (i + x, j + y) at height z + zz. Faces against the model itself or the
-// column grid are culled; the rest is greedy-merged per slice.
+// column grid are culled; the rest is greedy-merged per slice. L = null: a
+// turned volume (meta.models[].rot, {x, y, a, z, ...} framed like a house
+// tile) into a TileBuilder, in tile-local corners (X = x, Z = -y); its faces
+// are culled against itself only.
 function modelGeometry(model, L, B) {
-  const { i: mi, j: mj, z: mz, sx, sy, sz, vol } = model;
-  if (vol.length < sx * sy * sz) throw new Error(`model ${model.name}: ${vol.length} bytes, expected ${sx * sy * sz}`);
+  const { sx, sy, sz, vol } = model, mi = model.i ?? 0, mj = model.j ?? 0, mz = model.z;
+  if (vol.length < sx * sy * sz) throw new Error(`model ${model.name ?? "(turned)"}: ${vol.length} bytes, expected ${sx * sy * sz}`);
   const dims = [sx, sy, sz];
-  const grid = gridSolid(L);
+  const grid = L ? gridSolid(L) : () => false;
   const at = (x, y, zz) => vol[(zz * sy + y) * sx + x];
   const filled = (x, y, zz) => (x >= 0 && y >= 0 && zz >= 0 && x < sx && y < sy && zz < sz && at(x, y, zz) !== 0) || grid(mi + x, mj + y, mz + zz);
-  // Model voxel -> world.
-  const W = (x, y, zz, out, o) => { out[o] = wx(mi + x); out[o + 1] = mz + zz; out[o + 2] = wz(mj + y); };
+  // Model voxel -> world (or tile-local) corner.
+  const W = L
+    ? (x, y, zz, out, o) => { out[o] = wx(mi + x); out[o + 1] = mz + zz; out[o + 2] = wz(mj + y); }
+    : (x, y, zz, out, o) => { out[o] = x; out[o + 1] = mz + zz; out[o + 2] = -y; };
+  if (!L) B.setTile(model);
   const c = new Float64Array(12);
   const v = [0, 0, 0];
   for (let axis = 0; axis < 3; axis++) {
@@ -227,7 +234,8 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   let tiles = null;
   if (TILES_ON && meta.tiles?.length && meta.tileBytes && L.tile_lo && L.tile_hi) tiles = withOffsets(meta.tiles);
   else for (const k of TILE_MARK) delete layers[k];
-  const tmat = tiles ? voxelMaterial({ local: true, uniforms: mat.userData.uniforms }) : null;
+  const turned = TILES_ON && (meta.models || []).some((m) => m.rot);
+  const tmat = tiles || turned ? voxelMaterial({ local: true, uniforms: mat.userData.uniforms }) : null;
   const index = sharedIndex();
   const meshes = Array.from({ length: levels }, () => new Array(nc * nc)); // undefined: not built yet, null: empty
   const stats = { quads: [0, 0, 0], bytes: 0 };
@@ -256,7 +264,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     stats.bytes += quadBytes(g);
     return m;
   };
-  // r: the chunk's grid geometry, tr: its house tiles' (level 0).
+  // r: the chunk's grid geometry, tr: its house tiles'.
   function add(cj, ci, level, r, tr = null) {
     let m = r ? newMesh(r, mat, level) : null;
     if (tr) {
@@ -276,14 +284,16 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   // Props and models: always shown, at every level.
   const glow = glowClasser(meta.pal);
   const extra = [];
-  const addExtra = (r) => {
+  let extraBytes = 0;
+  const addExtra = (r, material = mat) => {
     if (!r) return;
     const g = toGeometry(r);
     index.add(g);
-    const m = new Mesh(g, mat);
+    const m = new Mesh(g, material);
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
     extra.push(r.quads);
+    extraBytes += quadBytes(g);
   };
 
   // ---- jobs: (chunk row, level, chunk columns). First the coarsest level
@@ -336,7 +346,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
       if (!meshers.has(key)) meshers.set(key, bandMesher(band, job.level, opts));
       for (const ci of job.cis) {
         if (meshes[job.level][job.cj * nc + ci] !== undefined) continue;
-        got(job, job.cj, ci, job.level, meshers.get(key)(ci, job.cj), job.level === 0 && tm ? tm(ci, job.cj) : null);
+        got(job, job.cj, ci, job.level, meshers.get(key)(ci, job.cj), tm ? tm(ci, job.cj, job.level) : null);
         if (performance.now() - slice > 12) {
           await new Promise((r) => setTimeout(r));
           slice = performance.now();
@@ -418,11 +428,18 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     try {
       model.vol = await gunzip(base64Bytes(model.data));
       delete model.data;
-      addExtra(modelGeometry(model, L, new Builder(meta.palette, glow)));
+      if (model.rot?.data) {
+        model.rot.vol = await gunzip(base64Bytes(model.rot.data));
+        delete model.rot.data;
+      }
+      if (turned && model.rot) addExtra(modelGeometry(model.rot, null, new TileBuilder(meta.palette, glow, N)), tmat);
+      else addExtra(modelGeometry(model, L, new Builder(meta.palette, glow)));
     } catch (e) { console.error(e); }
   }
   await firstP;
-  done.then(() => { layers = null; delete meta.tileBytes; });
+  // A task later: landmarks (set up right after the first level) copies the
+  // tile layers its hover shells need.
+  done.then(() => setTimeout(() => { layers = null; delete meta.tileBytes; }));
 
   // ---- level selection
   function update(ppu) {
@@ -488,6 +505,6 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     /** Quads of the full-detail scene (grid level 0 with the house tiles, props, models). */
     get quads() { return stats.quads[0] + extra.reduce((a, b) => a + b, 0); },
     get levelQuads() { return stats.quads.slice(0, levels); },
-    get bytes() { return stats.bytes + extra.reduce((a, b) => a + b, 0) * 48 + index.bytes; },
+    get bytes() { return stats.bytes + extraBytes + index.bytes; },
   };
 }

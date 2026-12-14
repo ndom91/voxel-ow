@@ -25,7 +25,7 @@ export function setupLamps(scene, meta, L) {
   hg.setAttribute("position", new BufferAttribute(hp, 3));
   const haloMat = new PointsMaterial({
     map: glowTexture([[0, "rgba(255,240,200,1)"], [0.2, "rgba(255,210,130,0.55)"], [1, "rgba(255,186,100,0)"]]),
-    sizeAttenuation: false, transparent: true, depthWrite: false, blending: AdditiveBlending,
+    sizeAttenuation: false, transparent: true, depthWrite: false, blending: AdditiveBlending, fog: false,
   });
   const halos = new Points(hg, haloMat);
   halos.renderOrder = 5;

@@ -7,7 +7,16 @@
 //   out of sight. Head- and taillights glow at night.
 // - Junctions (3+ roads): an approaching car claims the node; the higher road
 //   class goes first, then rechts vor links, then whoever came first. The
-//   others stop 4 m short. Nobody waits more than 6 s (no deadlocks).
+//   others stop 4 m short, or further back where a waiting car would clip a
+//   lane through the junction. Nobody waits more than 6 s (no deadlocks).
+//   Junctions under 15 m apart are one box: claimed at the first, held until
+//   the car has left the last, so nobody stops between them.
+// - Parked cars (props, setObstacles): cars ease towards the crown over
+//   several metres to keep 0.35 m off them, or wait behind one while an
+//   oncoming car is too close to pass.
+// - Walkers wait at the kerb until no car would reach their crossing within
+//   the crossing time + 1 s; cars brake for walkers in their lane, and
+//   walkers on the carriageway step aside for a car coming along it.
 // - Dead ends: a U-turn arc across the road, or a three-point turn on roads
 //   under 5 m; dead-end streets are rarely chosen.
 // - Pedestrians wander towards the old core, the school, the bus stops and
@@ -31,7 +40,7 @@ import { RES, U, heightAt, wx, wz } from "../../core/grid.js";
 import { voxelMaterial } from "../../render/material.js";
 import { CAR_L, CAR_W } from "../props/place.js";
 import { PEAK_CARS, PEAK_PEDS, targets } from "./density.js";
-import { buildGraph, endNode, pickWeighted, sampleRoute, startNode, tangent } from "./graph.js";
+import { buildGraph, endNode, nearestSegment, pickWeighted, pointOn, sampleRoute, segmentIndex, startNode, tangent, walksOffRoads } from "./graph.js";
 import { CAR_COLORS, SHIRT_COLORS, UMBRELLA_COLORS, VOXEL_M, carVoxels, centredGlow, centredMesh, pedVoxels } from "./models.js";
 
 const MAX_CARS = 72, MAX_PEDS = 72;
@@ -46,12 +55,19 @@ const MAIN = new Set(["primary", "secondary", "tertiary", "primary_link"]);
 const RANK = { primary: 4, secondary: 3, tertiary: 2 };
 const rank = (cls) => RANK[cls] ?? 1;
 const STOP_M = 4, CLAIM_M = 12, RELEASE_M = 6, MAX_WAIT_S = 6;
+const CLUSTER_M = 15; // junctions closer than this along the roads are one box
 // Dead ends: U-turn speed, three-point turn below this road width.
 const UTURN_V = 2, KTURN_V = 1.8, KTURN_W = 5;
 // Pedestrians: lookahead, sidestep, following distance.
 const LOOK_M = 3, DODGE_M = 0.6, PASS_M = 0.8, FOLLOW_M = 1.2, BUCKET_M = 8;
 // Parked cars: clearance to a walker's centre, step-out lead, step speed.
 const PARK_CLEAR_M = 0.35, PARK_LEAD_M = 1.2, PARK_STEP = 1.5; // m, m, m/s
+// Passing parked cars: clearance (m), lane ramp (m sideways per m along),
+// how far ahead (m) a car looks for one it can't pass beside an oncoming car.
+const PASS_CLEAR_M = 0.35, PASS_SLOPE = 0.12, PASS_LOOK_M = 25, YAW_MAX = 0.05;
+// Walkers and cars: band beyond a car's side a walker in it stops the car
+// (m), where a walker steps to for a passing car (m), longest kerb wait (s).
+const PED_BAND_M = 0.3, PED_STEP_M = 0.5, KERB_MAX_S = 20;
 
 // The shared voxel material, plus: pure white vertex colours take the
 // instance colour (car bodies, shirts). Night uniforms are the scene's.
@@ -79,12 +95,18 @@ export function setupTraffic(ctx) {
   if (!meta.ways?.roads?.edges?.length) return null;
   const roads = buildGraph(meta.ways.roads, "roads");
   const walks = buildGraph(meta.ways.walks, "walks");
+  const walkFix = walksOffRoads(walks, roads, U); // footpaths drawn on a carriageway -> its sidewalk
+  // Where walkers count as on the road: the carriageway plus 0.3 m, or the
+  // moving cars' envelope plus 0.2 m where that is wider (narrow roads).
+  for (const e of roads.edges) e.kerb = Math.max(e.width / 2 + 0.3, Math.max(0.8, Math.min(2.0, e.width * 0.25)) + CAR_W / 2 + 0.2) * U;
+  const roadIdx = segmentIndex(roads.edges);
+  const roadAt = (x, y) => nearestSegment(roadIdx, x, y, 5 * U, (d, s) => s.e.kerb);
 
   // ---- meshes
   const tmat = trafficMaterial(mat);
   const carVox = carVoxels();
   const scale = VOXEL_M * U; // world units per model voxel
-  const glowMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending });
+  const glowMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending, fog: false });
   const carMesh = new InstancedMesh(centredMesh(carVox), tmat, MAX_CARS);
   const carGlow = new InstancedMesh(centredGlow(carVox), glowMat, MAX_CARS);
   carGlow.instanceMatrix = carMesh.instanceMatrix; // same placements
@@ -134,9 +156,9 @@ export function setupTraffic(ctx) {
   // Dead-end branches: from each dead end (1 road, not at the crop edge)
   // back along plain road (degree-2 nodes) to the first junction.
   const deadNode = new Uint8Array(roads.nodes.length);
+  const inc = roads.nodes.map(() => []);
+  for (const e of roads.edges) { inc[e.a].push(e); if (e.b !== e.a) inc[e.b].push(e); }
   {
-    const inc = roads.nodes.map(() => []);
-    for (const e of roads.edges) { inc[e.a].push(e); if (e.b !== e.a) inc[e.b].push(e); }
     for (let n = 0; n < roads.nodes.length; n++) {
       if (roadDeg[n] !== 1 || roads.border.has(n)) continue;
       let cur = n, via = null;
@@ -150,13 +172,48 @@ export function setupTraffic(ctx) {
       }
     }
   }
+  // Junction boxes: junctions under CLUSTER_M apart along the roads (through
+  // plain road nodes) are one box. jcl[n]: the box of junction n (-1: none);
+  // inner[e.id]: the box an edge between its junctions lies in (-1: none).
+  const jcl = new Int32Array(roads.nodes.length).fill(-1);
+  const inner = new Int32Array(roads.edges.length).fill(-1);
+  {
+    const up = roads.nodes.map((_, n) => n);
+    const find = (n) => { while (up[n] !== n) n = up[n] = up[up[n]]; return n; };
+    const isJ = (n) => roadDeg[n] >= 3 && !roads.border.has(n);
+    const paths = [];
+    for (let n = 0; n < roads.nodes.length; n++) {
+      if (!isJ(n)) continue;
+      for (const e0 of inc[n]) {
+        let cur = n, e = e0, len = 0;
+        const path = [];
+        for (;;) {
+          path.push(e);
+          len += e.len * RES;
+          const o = e.a === cur ? e.b : e.a;
+          if (len >= CLUSTER_M || o === n) break;
+          if (isJ(o)) { up[find(o)] = find(n); paths.push([n, path]); break; }
+          if (roadDeg[o] !== 2 || roads.border.has(o)) break;
+          const nx = inc[o].find((x) => x !== e);
+          if (!nx) break;
+          cur = o; e = nx;
+        }
+      }
+    }
+    for (let n = 0; n < roads.nodes.length; n++) if (roadDeg[n] >= 3) jcl[n] = find(n);
+    for (const [n, path] of paths) for (const e of path) inner[e.id] = jcl[n];
+  }
 
   // ---- state
   const cars = [], peds = [];
   let enabled = true, night = 0, raining = false, tgt = { cars: 0, peds: 0, match: null, nightMain: false };
   let lastT = null, lastTick = -Infinity, lastPop = -Infinity, lastTarget = -Infinity, lastInv = -Infinity;
   let anyVisible = false, shownCars = false, shownPeds = false, costMs = 0;
-  let arrivals = 0, waitPeak = 0, pedMinM = Infinity, pedIds = 0;
+  let arrivals = 0, waitPeak = 0, pedMinM = Infinity, pedIds = 0, carIds = 0;
+  // Since the last refill / resetStats(): closest moving to parked car (m,
+  // body to body) and walkers inside a car's outline (once per pair per 2 s).
+  let minParkedGapM = Infinity, pedCarHits = 0, simT = 0;
+  const hitSeen = new Map();
   const v3 = new Vector3(), dummy = new Object3D();
   const P = [0, 0], A = [0, 0], B = [0, 0], T0 = [0, 0], T1 = [0, 0];
   const approach = new Map(), inBox = new Map(), buckets = new Map();
@@ -191,10 +248,13 @@ export function setupTraffic(ctx) {
       return w * w * (c.e === e ? 0.04 : 1);
     });
   }
-  // Speed (m/s) to take the junction at the end of the current edge.
+  // Speed limit (m/s) of a car on edge e: the limit, scaled by its driver.
+  const vmaxOn = (c, e) => (e.kmh / 3.6) * SPEED_SCALE * c.drive;
+  // Speed (m/s) to take the junction at the end of the current edge (and
+  // the next edge's limit).
   function turnSpeed(c) {
-    const vmax = c.vmax;
-    if (!c.next) return vmax;
+    if (!c.next) return c.vmax;
+    const vmax = Math.min(c.vmax, vmaxOn(c, c.next.e));
     if (isUturn(c)) return Math.min(vmax, c.e.width < KTURN_W ? KTURN_V : UTURN_V);
     tangent(c.e, c.dir, false, T0);
     tangent(c.next.e, c.next.dir, true, T1);
@@ -209,13 +269,14 @@ export function setupTraffic(ctx) {
   }
 
   // ---- spawning
-  const carEdgeW = (e) => (tgt.nightMain && !MAIN.has(e.cls) ? 0 : (CLASS_W[e.cls] ?? 1) * e.len);
+  const carEdgeW = (e) => (inner[e.id] >= 0 || (tgt.nightMain && !MAIN.has(e.cls)) ? 0 : (CLASS_W[e.cls] ?? 1) * e.len);
   function placeCar(e, dir, s, appear) {
     const c = {
       e, dir, s, prev: null, next: null, v: 0, appear, leaving: false, color: Math.floor(Math.random() * CAR_COLORS.length),
-      box: null, arr: 0, wait: 0, force: false, yieldTo: null, man: null,
+      box: null, arr: 0, wait: 0, force: false, yieldTo: null, man: null, plan: null, uid: ++carIds, yaw: 0, passWait: false,
     };
-    c.vmax = (e.kmh / 3.6) * SPEED_SCALE * rnd(0.9, 1.06);
+    c.drive = rnd(0.9, 1.06);
+    c.vmax = vmaxOn(c, e);
     c.next = nextCar(e, dir);
     c.v = Math.min(c.vmax, turnSpeed(c));
     c.lane = laneOff(e);
@@ -247,7 +308,7 @@ export function setupTraffic(ctx) {
       e, dir, s, prev: null, next: null, appear, leaving: false, pause: 0, phase: Math.random() * 2,
       v: rnd(1.15, 1.5), jitter: rnd(-0.3, 0.3) * U, color: Math.floor(Math.random() * SHIRT_COLORS.length), init: true,
       side: 1, dodge: 0, dodgeT: 0, park: 0, turn: 0, vEff: 0, fx: 1, fy: 0, umbrella: Math.random() < 0.85, stopAt: null, waitNode: -1, waitLen: 0,
-      id: ++pedIds,
+      id: ++pedIds, onRoad: false, kerbWait: 0, crossOK: false, cross: null, carOff: 0, vx: 0, vy: 0,
     };
     p.next = nextPed(e, dir);
     peds.push(p);
@@ -278,7 +339,7 @@ export function setupTraffic(ctx) {
   function repopulate(cam) {
     cars.length = 0;
     peds.length = 0;
-    waitPeak = 0;
+    resetStats();
     retarget(clock.ms());
     for (let k = 0; k < Math.round(tgt.cars); k++) spawnCar(cam, true);
     for (let k = 0; k < Math.round(tgt.peds); k++) spawnPed(cam, true);
@@ -302,14 +363,24 @@ export function setupTraffic(ctx) {
   }
 
   // ---- junctions
-  // A car's movement through the junction ahead: approach edge, entry
-  // direction tin, exit edge and turn (cross of in and out: > 0.5 left,
+  // A car's movement through the junction (box) ahead: approach edge, entry
+  // direction tin, exit edge (the first one out of the box: the way through
+  // a box is planned now, c.plan) and turn (cross of in and out: > 0.5 left,
   // < -0.5 right). Fixed while it stays on the edge.
   function movement(c) {
     if (c.from === c.e && c.fromDir === c.dir) return;
-    c.from = c.e; c.fromDir = c.dir; c.exit = c.next.e;
+    c.from = c.e; c.fromDir = c.dir;
+    c.plan = [];
+    let out = c.next;
+    while (inner[out.e.id] >= 0 && c.plan.length < 4) {
+      const nx = nextCar(out.e, out.dir);
+      if (!nx) break;
+      c.plan.push(nx);
+      out = nx;
+    }
+    c.exit = out.e;
     tangent(c.e, c.dir, false, T0);
-    tangent(c.next.e, c.next.dir, true, T1);
+    tangent(out.e, out.dir, true, T1);
     c.tin = [T0[0], T0[1]];
     c.turn = T0[0] * T1[1] - T0[1] * T1[0];
     c.rank = rank(c.e.cls);
@@ -317,8 +388,8 @@ export function setupTraffic(ctx) {
   // Do the movements of a (approaching) and o (approaching, or in the box) cross?
   function conflicts(a, o) {
     if (o.from === a.from && o.fromDir === a.fromDir) return false; // following through
-    if (o.box != null && o.e !== o.from) { // o is past the node, on its way out
-      if (o.e === a.from || o.s * RES > 3) return false;
+    if (o.box != null && o.e === o.exit && o.e !== o.from) { // o is out of the box, on its way out
+      if (o.e === a.from || o.s * RES > CAR_L + 1) return false;
     }
     if ((a.turn < -0.5 || o.turn < -0.5) && a.exit !== o.exit) return false; // right turns stay clear
     const oncoming = a.tin[0] * o.tin[0] + a.tin[1] * o.tin[1] < -0.7;
@@ -343,24 +414,32 @@ export function setupTraffic(ctx) {
     for (const c of cars) {
       c.yieldTo = null;
       if (c.box != null) {
-        // Release about 6 m into the next edge (or once further on).
-        const past = c.e !== c.from || c.dir !== c.fromDir;
-        if (past && (startNode(c.e, c.dir) !== c.box || c.s * RES > RELEASE_M)) { c.box = null; c.from = null; }
+        // Hold the box through it; release about 6 m out (or once further on).
+        const held = inner[c.e.id] === c.box || (c.e === c.from && c.dir === c.fromDir);
+        if (!held && (jcl[startNode(c.e, c.dir)] !== c.box || c.s * RES > RELEASE_M)) { c.box = null; c.from = null; }
         else { push(inBox, c.box, c); continue; }
+      }
+      if (inner[c.e.id] >= 0 && c.next && !c.man) { // inside a box without a claim: take it now
+        movement(c);
+        c.jn = inner[c.e.id];
+        commit(c);
+        push(inBox, c.box, c);
+        continue;
       }
       const n = c.next && !c.man && !isUturn(c) ? endNode(c.e, c.dir) : -1;
       const dEnd = (c.e.len - c.s) * RES;
-      if (n < 0 || roadDeg[n] < 3 || dEnd > Math.max(CLAIM_M, (c.v * c.v) / (2 * BRAKE) + STOP_M + 2)) {
+      const stopM = n < 0 ? STOP_M : stopAt(c.e, c.dir);
+      if (n < 0 || roadDeg[n] < 3 || dEnd > Math.max(CLAIM_M + stopM - STOP_M, (c.v * c.v) / (2 * BRAKE) + stopM + 2)) {
         c.arr = 0; c.wait = 0; c.force = false;
         continue;
       }
       movement(c);
-      c.dEnd = dEnd; c.jn = n;
+      c.dEnd = dEnd; c.jn = jcl[n]; c.stopM = stopM;
       if (!c.arr) {
         c.arr = ++arrivals;
-        if (dEnd < STOP_M - 0.5) { commit(c); push(inBox, n, c); continue; } // appeared inside the box
+        if (dEnd < stopM - 0.5) { commit(c); push(inBox, c.jn, c); continue; } // appeared inside the box
       }
-      push(approach, n, c);
+      push(approach, c.jn, c);
     }
     for (const [n, list] of approach) {
       const box = inBox.get(n);
@@ -431,6 +510,7 @@ export function setupTraffic(ctx) {
     c.dir = -c.dir;
     c.s = Math.max(0, Math.min(c.e.len, c.e.len - (m.s0 + m.x)));
     c.next = nextCar(c.e, c.dir);
+    c.plan = null;
     c.man = null;
     return true;
   }
@@ -470,15 +550,49 @@ export function setupTraffic(ctx) {
           if (along > 0 && along < 30 && side < 2.4 && Math.cos(b.heading - c.heading) > 0.3) gapM = Math.min(gapM, along - 4);
         }
       }
+      // Walkers in the lane ahead of the bumper (now, or where they walk to
+      // by the time we'd get there), not those waiting at the kerb: stop
+      // 1.2 m short.
+      if (c.i != null) {
+        const hx = Math.cos(c.heading), hy = Math.sin(c.heading), look = Math.max(8, (c.v * c.v) / (2 * BRAKE) + 6);
+        for (const p of peds) {
+          if (p.ri == null || p.appear < 0.3 || p.kerbWait) continue;
+          const dx = (p.ri - c.i) * RES, dy = (p.rj - c.j) * RES;
+          if (Math.abs(dx) > look + 3 || Math.abs(dy) > look + 3) continue;
+          const along = dx * hx + dy * hy;
+          if (along < CAR_L / 2 - 0.2 || along > look) continue;
+          const t = Math.min(1.5, (along - CAR_L / 2) / Math.max(c.v, 1)), vx = p.vx * RES * t, vy = p.vy * RES * t;
+          const lat = Math.min(Math.abs(dx * hy - dy * hx), Math.abs((dx + vx) * hy - (dy + vy) * hx));
+          if (lat < CAR_W / 2 + PED_BAND_M) gapM = Math.min(gapM, MIN_GAP_M + along - CAR_L / 2 - 1.2);
+        }
+      }
+      // Parked cars ahead that need the oncoming lane: wait short of them
+      // while an oncoming car would meet us there. Two cars waiting for each
+      // other: the older one goes.
+      c.passWait = false;
+      const zone = c.man || c.i == null ? null : passZone(c);
+      if (zone && zone[0] * RES > 1) {
+        const tClear = ((zone[1] + CAR_L * U) * RES) / Math.max(c.v, 3);
+        for (const o of cars) {
+          if (o === c || (o.passWait && o.uid > c.uid)) continue;
+          let so; // o ahead of c, cells
+          if (o.e === c.e && o.dir === -c.dir) so = c.e.len - o.s - c.s;
+          else if (c.next && o.e === c.next.e && o.dir === -c.next.dir) so = c.e.len - c.s + c.next.e.len - o.s;
+          else continue;
+          if (so < zone[0] - CAR_L * U) continue; // already past the parked cars
+          if (so - o.v * U * tClear < zone[1] + CAR_L * U) { c.passWait = true; break; }
+        }
+        if (c.passWait) gapM = Math.min(gapM, MIN_GAP_M + zone[0] * RES - 1);
+      }
       const dEnd = (c.e.len - c.s) * RES;
       const vTurn = turnSpeed(c);
       const uturn = isUturn(c), reach = uturn ? turnReach(c) : 0;
       let vt = Math.min(c.vmax, Math.sqrt(vTurn * vTurn + 2 * BRAKE * Math.max(0, dEnd - reach * RES)), Math.max(0, (gapM - MIN_GAP_M) / HEADWAY_S));
       if (gapM < MIN_GAP_M) vt = 0;
-      // Give way: stop at the line 4 m before the junction. Too close to
-      // stop for a car that only just claimed it: go.
+      // Give way: stop at the stop line (4 m before the junction, or further
+      // back, stopAt). Too close to stop for a car that only just claimed it: go.
       if (c.yieldTo) {
-        const dStop = c.dEnd - STOP_M;
+        const dStop = c.dEnd - c.stopM;
         if (c.yieldTo.box == null && c.wait === 0 && c.v * c.v > 2 * 3 * BRAKE * Math.max(0.01, dStop)) c.yieldTo = null;
         else {
           vt = Math.min(vt, Math.sqrt(2 * BRAKE * Math.max(0, dStop - 0.2)));
@@ -486,14 +600,15 @@ export function setupTraffic(ctx) {
           if (c.wait > waitPeak) waitPeak = c.wait;
         }
       }
-      if (!c.yieldTo && c.arr && c.dEnd <= STOP_M + 0.5) commit(c);
+      if (!c.yieldTo && c.arr && c.dEnd <= c.stopM + 0.5) commit(c);
       c.v = vt < c.v ? Math.max(vt, c.v - 3 * BRAKE * dt) : Math.min(vt, c.v + ACCEL * dt);
       c.s += c.v * dt * U;
       if (uturn && c.s >= c.e.len - reach) { c.s = Math.min(c.s, c.e.len); startTurn(c); }
       while (!c.man && c.s > c.e.len) {
         c.s -= c.e.len;
         if (!c.next) { c.gone = true; break; } // drove out of the crop
-        enterEdge(c, c.next, nextCar);
+        enterEdge(c, c.next, c.plan?.length ? () => c.plan.shift() : nextCar);
+        c.vmax = vmaxOn(c, c.e); // was the spawn edge's limit for the whole trip
       }
       if (c.gone) continue;
       if (c.man) { placeY(c, dt); continue; } // the turn takes over the pose from the next step
@@ -503,16 +618,28 @@ export function setupTraffic(ctx) {
       sampleRoute(c, -1.5 * U, B);
       let tx = A[0] - B[0], ty = A[1] - B[1];
       const tl = Math.hypot(tx, ty);
-      c.lane += (laneOff(c.e) - c.lane) * Math.min(1, dt * 2);
+      // Lane: towards the crown past parked cars (follow the ramp exactly
+      // when it narrows), else ease back out; yaw a little with the sidestep.
+      const want = laneAt(c.e, c.dir, c.s, c.next, c.prev), lane0 = c.lane;
+      const capped = want < laneOff(c.e) - 1e-3;
+      c.lane = c.init || (capped && want < c.lane) ? want : c.lane + (want - c.lane) * Math.min(1, dt * 2);
+      const ds = c.v * dt * U;
+      const yawT = ds > 1e-3 ? Math.max(-YAW_MAX, Math.min(YAW_MAX, Math.atan2(lane0 - c.lane, ds))) : 0;
+      c.yaw += (yawT - c.yaw) * Math.min(1, dt * 6);
       if (tl > 1e-3) { tx /= tl; ty /= tl; } else { tx = Math.cos(c.heading ?? 0); ty = Math.sin(c.heading ?? 0); }
       const di = P[0] + ty * c.lane, dj = P[1] - tx * c.lane; // right of travel
-      const h = Math.atan2(ty, tx);
-      const k = c.init ? 1 : Math.min(1, dt * 10);
+      const h = Math.atan2(ty, tx) + (c.init ? 0 : c.yaw);
+      // Straight onto the route (the offset line is smooth already): easing
+      // the position made fast cars cut the inside of bends by up to 0.3 m.
+      // Only a jump (the end of a turn manoeuvre) is eased out.
+      const jump = Math.hypot(di - c.i, dj - c.j) > Math.max(0.3 * U, 2 * c.v * dt * U);
+      const k = c.init || !jump ? 1 : Math.min(1, dt * 10);
       if (c.init) { c.i = di; c.j = dj; c.heading = h; }
       c.i += (di - c.i) * k; c.j += (dj - c.j) * k;
       c.heading += wrapAngle(h - c.heading) * Math.min(1, c.init ? 1 : dt * 9);
       placeY(c, dt);
       c.init = false;
+      if (parkedBk && c.appear > 0.5) parkedGap(c);
       // Fade in after spawning; leave (out of sight, or fade at the crop edge).
       const fadeOut = c.leaving || (!c.next && roads.border.has(endNode(c.e, c.dir)) && dEnd < 10);
       c.onScreen = shownCars && onScreen(c.i, c.j, c.y, cam);
@@ -521,6 +648,21 @@ export function setupTraffic(ctx) {
       if (fadeOut && c.appear <= 0) c.gone = true;
     }
     removeGone(cars);
+  }
+  // Track the closest approach of a moving car to a parked one (stats).
+  const cb = new Float64Array(8);
+  function parkedGap(c) {
+    carBox(c.i, c.j, c.heading, cb);
+    const bi = Math.floor(c.i / PBK), bj = Math.floor(c.j / PBK), r2 = ((CAR_L + 1.5) * U) ** 2;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const list = parkedBk.get((bi + a) * 4096 + bj + b);
+      if (list) for (const pb of list) {
+        const pi = (pb[0] + pb[4]) / 2, pj = (pb[1] + pb[5]) / 2;
+        if ((pi - c.i) ** 2 + (pj - c.j) ** 2 > r2) continue;
+        const g = boxGap(cb, pb) * RES;
+        if (g < minParkedGapM) minParkedGapM = g;
+      }
+    }
   }
   // Height and pitch from the ground under the front and rear axles.
   function placeY(c, dt) {
@@ -581,11 +723,11 @@ export function setupTraffic(ctx) {
   // from node a, lateral > 0 to the right of a -> b): { s0, s1, lat, lo, hi },
   // lo..hi the band of lateral offsets the car (plus clearance) blocks.
   let parkedOn = null;
-  const SEG_B = 32; // cells per bucket of walkSegments
-  // Walk segments as [edge, index], by bucket (bi * 4096 + bj).
-  function walkSegments() {
+  const SEG_B = 32; // cells per bucket of edgeSegments
+  // Edge segments as [edge, index], by bucket (bi * 4096 + bj).
+  function edgeSegments(edges) {
     const segs = new Map();
-    for (const e of walks.edges) {
+    for (const e of edges) {
       const p = e.pts;
       for (let q = 0; q < p.length / 2 - 1; q++) {
         const x0 = Math.min(p[2 * q], p[2 * q + 2]), x1 = Math.max(p[2 * q], p[2 * q + 2]);
@@ -595,7 +737,7 @@ export function setupTraffic(ctx) {
     }
     return segs;
   }
-  // Each walk edge's nearest segment to (x, y) within reach -> Map(edge -> [dist, q, u]).
+  // Each edge's nearest segment to (x, y) within reach -> Map(edge -> [dist, q, u]).
   function nearestPerEdge(segs, x, y, reach) {
     const best = new Map();
     for (let bi = Math.floor((x - reach) / SEG_B); bi <= Math.floor((x + reach) / SEG_B); bi++) {
@@ -613,8 +755,11 @@ export function setupTraffic(ctx) {
   }
   function setObstacles(list) {
     parkedOn = null;
+    laneCaps = null;
+    parkedBk = null;
     if (!list?.length) return 0;
-    const segs = walkSegments(), reach = 8 * U;
+    roadCaps(list);
+    const segs = edgeSegments(walks.edges), reach = 8 * U;
     let n = 0;
     parkedOn = new Map();
     for (const c of list) {
@@ -639,6 +784,154 @@ export function setupTraffic(ctx) {
     }
     return n;
   }
+  // Parked cars along the roads: per road edge and direction, sampled every
+  // cell from node a, the largest lane offset (cap, cells right of travel) a
+  // passing car may drive at, and the smallest (floor: a car parked on the
+  // far side), keeping PASS_CLEAR_M from the parked car's real outline (the
+  // moving car squared to the road there), ramped at PASS_SLOPE either side
+  // so cars ease over. edge id -> { cap: [dir +1, dir -1], floor: [...] }.
+  let laneCaps = null, parkedBk = null;
+  const PBK = 16; // cells per bucket of parked cars (stats)
+  function roadCaps(list) {
+    laneCaps = new Map();
+    parkedBk = new Map();
+    const segs = edgeSegments(roads.edges), reach = (CAR_L + 2) * U;
+    const hl = (CAR_L / 2 + PASS_CLEAR_M) * U, side = (CAR_W / 2 + PASS_CLEAR_M) * U;
+    const C = [0, 0], F = [0, 0], Bk = [0, 0], Y = [0, 0];
+    for (const pc of list) {
+      const b = carBox(pc.i, pc.j, pc.h, new Float64Array(8));
+      push(parkedBk, Math.floor(pc.i / PBK) * 4096 + Math.floor(pc.j / PBK), b);
+      for (const [e, [, q, u]] of nearestPerEdge(segs, pc.i, pc.j, reach)) {
+        const s0 = e.cum[q] + u * (e.cum[q + 1] - e.cum[q]), n = Math.floor(e.len) + 1;
+        let rec = laneCaps.get(e.id);
+        if (!rec) {
+          const arr = (v) => new Float32Array(n).fill(v);
+          laneCaps.set(e.id, rec = { cap: [arr(Infinity), arr(Infinity)], floor: [arr(-Infinity), arr(-Infinity)] });
+        }
+        for (let k = Math.max(0, Math.floor(s0 - reach)); k <= Math.min(n - 1, Math.ceil(s0 + reach)); k++) {
+          pointOn(e, 1, k, C);
+          pointOn(e, 1, Math.min(e.len, k + 1.5 * U), F);
+          pointOn(e, 1, Math.max(0, k - 1.5 * U), Bk);
+          let tx = F[0] - Bk[0], ty = F[1] - Bk[1];
+          const tl = Math.hypot(tx, ty) || 1;
+          tx /= tl; ty /= tl;
+          // The parked outline's lateral extent (y > 0 right of a -> b) where
+          // it is beside a moving car here (|x| < hl).
+          Y[0] = Infinity; Y[1] = -Infinity;
+          for (let v = 0; v < 4; v++) {
+            const w = (v + 1) % 4, ax = b[2 * v] - C[0], ay = b[2 * v + 1] - C[1], bx = b[2 * w] - C[0], by = b[2 * w + 1] - C[1];
+            slabY(ax * tx + ay * ty, ax * ty - ay * tx, bx * tx + by * ty, bx * ty - by * tx, hl, Y);
+          }
+          if (Y[0] > Y[1]) continue;
+          if (Y[0] > 0) {
+            rec.cap[0][k] = Math.min(rec.cap[0][k], Y[0] - side);
+            rec.floor[1][k] = Math.max(rec.floor[1][k], side - Y[0]);
+          } else if (Y[1] < 0) {
+            rec.cap[1][k] = Math.min(rec.cap[1][k], -Y[1] - side);
+            rec.floor[0][k] = Math.max(rec.floor[0][k], Y[1] + side);
+          }
+        }
+      }
+    }
+    for (const rec of laneCaps.values()) {
+      for (const d of [0, 1]) { ramp(rec.cap[d], PASS_SLOPE); ramp(rec.floor[d], -PASS_SLOPE); }
+      rec.min = rec.cap.map((a) => a.reduce((m, v) => Math.min(m, v), Infinity));
+    }
+  }
+  // Limit the change between neighbouring samples to slope (min / max envelope).
+  function ramp(a, slope) {
+    const lo = slope > 0;
+    for (let k = 1; k < a.length; k++) a[k] = lo ? Math.min(a[k], a[k - 1] + slope) : Math.max(a[k], a[k - 1] + slope);
+    for (let k = a.length - 2; k >= 0; k--) a[k] = lo ? Math.min(a[k], a[k + 1] + slope) : Math.max(a[k], a[k + 1] + slope);
+  }
+  // y range of segment (x0, y0)-(x1, y1) within |x| <= h, into Y.
+  function slabY(x0, y0, x1, y1, h, Y) {
+    let t0 = 0, t1 = 1;
+    const dx = x1 - x0;
+    if (Math.abs(dx) < 1e-9) { if (Math.abs(x0) > h) return; } else {
+      let ta = (-h - x0) / dx, tb = (h - x0) / dx;
+      if (ta > tb) { const t = ta; ta = tb; tb = t; }
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+      if (t0 > t1) return;
+    }
+    const ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1;
+    Y[0] = Math.min(Y[0], ya, yb); Y[1] = Math.max(Y[1], ya, yb);
+  }
+  // Lane cap (which 0) or floor (1), cells, at s along (e, dir); none: +-Infinity.
+  function capAt(e, dir, s, which) {
+    const rec = laneCaps?.get(e.id);
+    if (!rec) return which ? -Infinity : Infinity;
+    const a = (which ? rec.floor : rec.cap)[dir > 0 ? 0 : 1];
+    const x = Math.max(0, Math.min(a.length - 1, dir > 0 ? s : e.len - s)), k = Math.floor(x), f = x - k;
+    const v0 = a[k], v1 = a[Math.min(a.length - 1, k + 1)];
+    if (!Number.isFinite(v0) || !Number.isFinite(v1)) return which ? Math.max(v0, v1) : Math.min(v0, v1);
+    return v0 + (v1 - v0) * f;
+  }
+  // Lane (cells right of the centre line) at s on (e, dir), with the ramps
+  // running on from the previous / next edge.
+  function laneAt(e, dir, s, next, prev) {
+    const base = laneOff(e);
+    if (!laneCaps) return base;
+    let cap = capAt(e, dir, s, 0), floor = capAt(e, dir, s, 1);
+    if (next) {
+      const d = (e.len - s) * PASS_SLOPE;
+      cap = Math.min(cap, capAt(next.e, next.dir, 0, 0) + d);
+      floor = Math.max(floor, capAt(next.e, next.dir, 0, 1) - d);
+    }
+    if (prev) {
+      const d = s * PASS_SLOPE;
+      cap = Math.min(cap, capAt(prev.e, prev.dir, prev.e.len, 0) + d);
+      floor = Math.max(floor, capAt(prev.e, prev.dir, prev.e.len, 1) - d);
+    }
+    return Math.max(Math.min(base, cap), floor);
+  }
+  // Ahead of c (up to PASS_LOOK_M): where its lane needs the oncoming lane
+  // to pass parked cars -> [from, to] cells ahead, or null.
+  function passZone(c) {
+    if (!laneCaps || c.e.oneway) return null;
+    const safe = -laneOff(c.e) + (CAR_W + PASS_CLEAR_M) * U; // an oncoming car still keeps its clearance
+    const low = (e, dir) => (laneCaps.get(e.id)?.min[dir > 0 ? 0 : 1] ?? Infinity) < safe;
+    if (!low(c.e, c.dir) && !(c.next && low(c.next.e, c.next.dir))) return null;
+    let from = -1;
+    for (let d = 0; d <= PASS_LOOK_M * U; d += U) {
+      const s = c.s + d;
+      const l = s <= c.e.len ? laneAt(c.e, c.dir, s, c.next, null) : c.next ? laneAt(c.next.e, c.next.dir, s - c.e.len, null, null) : Infinity;
+      if (l < safe) { if (from < 0) from = d; } else if (from >= 0) return [from, d];
+    }
+    return from >= 0 ? [from, PASS_LOOK_M * U] : null;
+  }
+  // The four corners (cells) of a car's outline at (i, j), heading h.
+  function carBox(i, j, h, out) {
+    const hx = Math.cos(h), hy = Math.sin(h), a = (CAR_L / 2) * U, b = (CAR_W / 2) * U;
+    out[0] = i + hx * a - hy * b; out[1] = j + hy * a + hx * b;
+    out[2] = i + hx * a + hy * b; out[3] = j + hy * a - hx * b;
+    out[4] = i - hx * a + hy * b; out[5] = j - hy * a - hx * b;
+    out[6] = i - hx * a - hy * b; out[7] = j - hy * a + hx * b;
+    return out;
+  }
+  const inBoxPt = (b, x, y) => {
+    let sg = 0;
+    for (let v = 0; v < 4; v++) {
+      const w = (v + 1) % 4, cr = (b[2 * w] - b[2 * v]) * (y - b[2 * v + 1]) - (b[2 * w + 1] - b[2 * v + 1]) * (x - b[2 * v]);
+      sg |= cr > 0 ? 1 : cr < 0 ? 2 : 0;
+    }
+    return sg !== 3;
+  };
+  // Gap between two car outlines (cells; 0 when they touch or overlap).
+  function boxGap(A, B) {
+    for (let v = 0; v < 4; v++) if (inBoxPt(B, A[2 * v], A[2 * v + 1]) || inBoxPt(A, B[2 * v], B[2 * v + 1])) return 0;
+    let d = Infinity;
+    for (const [P1, P2] of [[A, B], [B, A]]) {
+      for (let v = 0; v < 4; v++) for (let w = 0; w < 4; w++) {
+        const ax = P2[2 * w], ay = P2[2 * w + 1], dx = P2[2 * ((w + 1) % 4)] - ax, dy = P2[2 * ((w + 1) % 4) + 1] - ay;
+        const l2 = dx * dx + dy * dy, x = P1[2 * v], y = P1[2 * v + 1];
+        const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+        d = Math.min(d, Math.hypot(ax + t * dx - x, ay + t * dy - y));
+      }
+    }
+    return d;
+  }
+
   /** Lateral correction (cells, travel frame) that takes a walker at
    *  offset off clear of a parked car beside it, or 0. */
   function parkedStep(p, off) {
@@ -654,16 +947,119 @@ export function setupTraffic(ctx) {
     return 0;
   }
 
+  // ---- walkers and the carriageway
+  // May a walker's figure step to (x, y)? Stepping onto a carriageway across
+  // it waits at the kerb while a car would reach the crossing within the
+  // crossing time + 1 s. fast: the figure is catching up a jump (1.8x pace).
+  function mayStep(p, x, y, fast) {
+    const hit = roadAt(x, y);
+    if (!hit) { p.onRoad = false; p.crossOK = false; return true; }
+    const blk = carBlocks(x, y, p.ri, p.rj);
+    if (blk) { sidestep(p, blk, Math.hypot(x - p.ri, y - p.rj)); return false; } // never into a car
+    if (p.onRoad || p.crossOK) { p.onRoad = true; p.crossOK = false; return true; }
+    const { s } = hit, sl = Math.sqrt(s.l2) || 1;
+    const mx = x - p.ri, my = y - p.rj, ml = Math.hypot(mx, my) || 1;
+    const sin = Math.abs(mx * s.dy - my * s.dx) / (ml * sl);
+    if (sin < 0.5) { p.onRoad = true; return true; } // along the road, not across it
+    const crossM = (2 * s.e.kerb * RES) / sin;
+    p.cross = { x: s.ax + hit.u * s.dx, y: s.ay + hit.u * s.dy, w: s.e.kerb * RES, t: crossM / (fast ? p.v * 1.8 : p.v) + 1 };
+    if (carComing(p.cross)) { p.kerbWait = 1e-3; return false; }
+    p.onRoad = true;
+    return true;
+  }
+  // Would a car reach the crossing cr ({x, y}: on the centre line, w: half
+  // width in m, t: s) within cr.t? Cars along the road, and any car heading
+  // for it from within 12 m (turning in at a junction).
+  function carComing(cr) {
+    for (const c of cars) {
+      if (c.i == null || c.appear < 0.2) continue;
+      const dx = cr.x - c.i, dy = cr.y - c.j;
+      if (Math.abs(dx) > 110 * U || Math.abs(dy) > 110 * U) continue;
+      const hx = Math.cos(c.heading), hy = Math.sin(c.heading);
+      const along = (dx * hx + dy * hy) * RES;
+      if (along < -(CAR_L / 2 + 0.8)) continue;
+      if (Math.abs(dx * hy - dy * hx) * RES > cr.w + 1 && Math.hypot(dx, dy) * RES > 12) continue;
+      if (Math.max(0, along - CAR_L / 2 - 1) / Math.max(c.v, 0.3) < cr.t) return true;
+    }
+    return false;
+  }
+  // A walker blocked by car c steps sideways out of its way instead (by
+  // step cells, away from its centre line), so neither waits for the other.
+  function sidestep(p, c, step) {
+    const hx = Math.cos(c.heading), hy = Math.sin(c.heading), lat = (p.ri - c.i) * hy - (p.rj - c.j) * hx;
+    if (Math.abs(lat) * RES > CAR_W / 2 + PED_BAND_M + 0.05) return;
+    const sg = lat >= 0 ? 1 : -1; // right of the car: +
+    p.ri += hy * sg * step; p.rj -= hx * sg * step;
+  }
+  // Would a walker stepping from (x0, y0) to (x, y) come within 0.3 m of a
+  // car's outline, closer than it was? -> that car, or null.
+  function carBlocks(x, y, x0, y0) {
+    for (const c of cars) {
+      if (c.i == null || c.appear < 0.2) continue;
+      const dx = (x - c.i) * RES, dy = (y - c.j) * RES;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) continue;
+      const hx = Math.cos(c.heading), hy = Math.sin(c.heading);
+      if (Math.abs(dx * hx + dy * hy) > CAR_L / 2 + 0.3 || Math.abs(dx * hy - dy * hx) > CAR_W / 2 + 0.3) continue;
+      if (Math.hypot(dx, dy) < Math.hypot((x0 - c.i) * RES, (y0 - c.j) * RES)) return c;
+    }
+    return null;
+  }
+  // Sideways step (cells, walker's right) that takes a walker at (x, y) on
+  // the carriageway out of the way of the cars coming along it: to the
+  // car's right (the kerb) unless clearly on its left.
+  function carPush(p, x, y) {
+    let best = 0;
+    for (const c of cars) {
+      if (c.i == null || c.appear < 0.2) continue;
+      const dx = x - c.i, dy = y - c.j;
+      if (Math.abs(dx) > 30 * U || Math.abs(dy) > 30 * U) continue;
+      const hx = Math.cos(c.heading), hy = Math.sin(c.heading), cos = p.fx * hx + p.fy * hy;
+      if (Math.abs(cos) < 0.7) continue; // crossing, not walking along
+      const along = (dx * hx + dy * hy) * RES, lat = (dx * hy - dy * hx) * RES;
+      if (along < -CAR_L / 2 - 6 || along > 25) continue; // coming, or standing in the way
+      const need = CAR_W / 2 + PED_STEP_M - Math.abs(lat);
+      if (need <= 0) continue;
+      const r = (lat >= -0.15 ? 1 : -1) * need * cos;
+      if (Math.abs(r) > Math.abs(best)) best = r;
+    }
+    return Math.max(-1.4, Math.min(1.4, best)) * U;
+  }
+  // Walkers inside a car's outline (stats): once per pair per 2 s.
+  function countHits() {
+    for (const c of cars) {
+      if (c.i == null || c.appear < 0.5) continue;
+      const hx = Math.cos(c.heading), hy = Math.sin(c.heading);
+      for (const p of peds) {
+        if (p.ri == null || p.appear < 0.5) continue;
+        const dx = (p.ri - c.i) * RES, dy = (p.rj - c.j) * RES;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) continue;
+        if (Math.abs(dx * hx + dy * hy) >= CAR_L / 2 || Math.abs(dx * hy - dy * hx) >= CAR_W / 2) continue;
+        const k = c.uid * 65536 + p.id, last = hitSeen.get(k);
+        if (last == null || simT - last > 2) pedCarHits++;
+        hitSeen.set(k, simT);
+      }
+    }
+    if (hitSeen.size > 256) for (const [k, t] of hitSeen) if (simT - t > 2) hitSeen.delete(k);
+  }
+  function resetStats() {
+    minParkedGapM = Infinity; pedCarHits = 0; waitPeak = 0;
+    hitSeen.clear();
+  }
+
   function stepPeds(dt, cam) {
     fillBuckets();
     pedMinM = Infinity;
     for (const p of peds) {
+      if (p.kerbWait) {
+        p.kerbWait += dt;
+        if (p.kerbWait > KERB_MAX_S || !carComing(p.cross)) { p.kerbWait = 0; p.crossOK = true; }
+      }
       // Hold position while the figure catches up with a jump (corners,
       // crossing to the other sidewalk), or while waiting at a stop.
       const lag = p.ri == null ? 0 : Math.hypot(p.di - p.ri, p.dj - p.rj) * RES;
       if (p.pause > 0) { p.pause -= dt; if (p.pause <= 0) p.waitNode = -1; }
       if (p.turn > 0) p.turn -= dt;
-      const walking = p.pause <= 0 && p.turn <= 0 && lag < 1.5;
+      const walking = p.pause <= 0 && p.turn <= 0 && lag < 1.5 && !p.kerbWait;
       p.vEff = 0;
       if (walking) {
         const v = p.ri == null ? p.v : avoid(p);
@@ -702,29 +1098,38 @@ export function setupTraffic(ctx) {
       let off = p.side * (p.e.off * U + p.jitter) + p.dodge * U;
       p.park += Math.max(-PARK_STEP * dt * U, Math.min(PARK_STEP * dt * U, parkedStep(p, off) - p.park));
       off += p.park;
+      // On the carriageway: step aside for a car coming along it.
+      const push = p.onRoad ? carPush(p, P[0] + ty * off, P[1] - tx * off) : 0;
+      p.carOff += Math.max(-1.5 * PARK_STEP * dt * U, Math.min(1.5 * PARK_STEP * dt * U, push - p.carOff));
+      off += p.carOff;
       p.di = P[0] + ty * off; p.dj = P[1] - tx * off;
-      if (p.init) { p.ri = p.di; p.rj = p.dj; p.heading = Math.atan2(ty, tx); p.init = false; }
+      if (p.init) { p.ri = p.di; p.rj = p.dj; p.heading = Math.atan2(ty, tx); p.init = false; p.onRoad = !!roadAt(p.ri, p.rj); }
       const dx = p.di - p.ri, dy = p.dj - p.rj, d = Math.hypot(dx, dy);
       const maxStep = p.v * 1.8 * dt * U;
+      const ri0 = p.ri, rj0 = p.rj;
       if (d > 1e-4) {
-        const m = Math.min(1, maxStep / d);
-        p.ri += dx * m; p.rj += dy * m;
-        if (d > 0.05 * U && p.turn <= 0) p.heading += wrapAngle(Math.atan2(dy, dx) - p.heading) * Math.min(1, dt * 10);
+        const m = Math.min(1, maxStep / d), ni = p.ri + dx * m, nj = p.rj + dy * m;
+        if (mayStep(p, ni, nj, lag >= 1.5)) {
+          p.ri = ni; p.rj = nj;
+          if (d > 0.05 * U && p.turn <= 0) p.heading += wrapAngle(Math.atan2(dy, dx) - p.heading) * Math.min(1, dt * 10);
+        }
       }
+      if (dt > 0) { p.vx = (p.ri - ri0) / dt; p.vy = (p.rj - rj0) / dt; } // cells/s, for the cars
       if (p.turn > 0) p.heading += wrapAngle(Math.atan2(ty, tx) - p.heading) * Math.min(1, dt / p.turn); // round over 0.5 s
       else if (p.pause > 0 && p.waitNode >= 0) {
         const face = Math.atan2(ty, tx) + (p.side > 0 ? 1 : -1) * Math.PI / 2; // towards the road
         p.heading += wrapAngle(face - p.heading) * Math.min(1, dt * 3);
       }
-      if (lag >= 1.5) p.phase += (p.v * dt) / 0.55; // still stepping while crossing
+      if (lag >= 1.5 && !p.kerbWait) p.phase += (p.v * dt) / 0.55; // still stepping while crossing
       p.y = ground(p.ri, p.rj);
-      p.pose = p.pause > 0 || p.turn > 0 || (p.vEff < 0.05 && lag < 1.5) ? 0 : Math.floor(p.phase) % 2;
+      p.pose = p.pause > 0 || p.turn > 0 || p.kerbWait || (p.vEff < 0.05 && lag < 1.5) ? 0 : Math.floor(p.phase) % 2;
       p.onScreen = shownPeds && onScreen(p.ri, p.rj, p.y, cam);
       if (p.leaving && !p.onScreen) { p.gone = true; continue; }
       p.appear = Math.max(0, Math.min(1, p.appear + (p.leaving ? -dt : dt) / 0.5));
       if (p.leaving && p.appear <= 0) p.gone = true;
     }
     removeGone(peds);
+    countHits();
   }
 
   function removeGone(list) {
@@ -788,6 +1193,7 @@ export function setupTraffic(ctx) {
     const t0 = performance.now();
     const dt = lastT == null ? 0 : Math.min(0.25, (t - lastT) / 1000);
     lastT = t; lastTick = t;
+    simT += dt;
     const ms = clock.ms();
     if (needFill) { night = lighting.night; repopulate(cam); needFill = false; }
     if (t - lastTarget > 1000) {
@@ -809,6 +1215,67 @@ export function setupTraffic(ctx) {
     const minGap = pxPerM < 1 ? 100 : pxPerM < 2.5 ? 50 : 0;
     if ((anyVisible && t - lastInv >= minGap) || was !== anyVisible || zoomChanged) { lastInv = t; invalidate(); }
     costMs += (performance.now() - t0 - costMs) * 0.05;
+  }
+
+  // Stop lines: at least STOP_M before the junction, further back where a
+  // car waiting there would be within 0.3 m of a lane through the box (acute
+  // corners, boxes of several junctions). stopLine[e.id * 2 + (dir < 0)], m.
+  const stopLine = new Float32Array(roads.edges.length * 2).fill(STOP_M);
+  const lineIdx = (e, dir) => e.id * 2 + (dir < 0 ? 1 : 0);
+  const stopAt = (e, dir) => stopLine[lineIdx(e, dir)];
+  {
+    const wrongWay = (e, dir) => dir * e.oneway < 0;
+    const byBox = new Map();
+    for (let n = 0; n < roads.nodes.length; n++) if (jcl[n] >= 0) push(byBox, jcl[n], n);
+    const Q = [0, 0], Q1 = [0, 0], Q0 = [0, 0], box = new Float64Array(8);
+    // Car outline in the lane of (e, dir) with its centre s cells along.
+    const laneBox = (e, dir, s, out) => {
+      pointOn(e, dir, s, Q);
+      pointOn(e, dir, Math.min(e.len, s + 1.5 * U), Q1);
+      pointOn(e, dir, Math.max(0, s - 1.5 * U), Q0);
+      let tx = Q1[0] - Q0[0], ty = Q1[1] - Q0[1];
+      const tl = Math.hypot(tx, ty) || 1;
+      tx /= tl; ty /= tl;
+      const l = laneOff(e);
+      return carBox(Q[0] + ty * l, Q[1] - tx * l, Math.atan2(ty, tx), out);
+    };
+    for (const nodes of byBox.values()) {
+      const K = jcl[nodes[0]], lanes = [];
+      const seen = new Set();
+      for (const n of nodes) for (const e of inc[n]) {
+        if (seen.has(e)) continue;
+        seen.add(e);
+        // Lanes through the box: the inner edges whole, the others 15 m from it.
+        for (const dir of [1, -1]) {
+          if (wrongWay(e, dir)) continue;
+          const toBox = jcl[endNode(e, dir)] === K, fromBox = jcl[startNode(e, dir)] === K;
+          for (let s = 0; s <= e.len; s += U) {
+            if (inner[e.id] !== K && !(fromBox && s < 15 * U) && !(toBox && e.len - s < 15 * U)) continue;
+            lanes.push({ e, b: laneBox(e, dir, s, new Float64Array(8)) });
+          }
+        }
+      }
+      for (const n of nodes) for (const e of inc[n]) {
+        if (inner[e.id] === K) continue;
+        for (const dir of [1, -1]) {
+          if (endNode(e, dir) !== n || wrongWay(e, dir)) continue;
+          let d = STOP_M;
+          for (; d < 12; d += 0.5) {
+            if (e.len * RES - d < 1) break;
+            laneBox(e, dir, e.len - d * U, box);
+            const ci = (box[0] + box[4]) / 2, cj = (box[1] + box[5]) / 2;
+            let clear = true;
+            for (const o of lanes) {
+              if (o.e === e) continue;
+              if (Math.abs((o.b[0] + o.b[4]) / 2 - ci) > 6 * U || Math.abs((o.b[1] + o.b[5]) / 2 - cj) > 6 * U) continue;
+              if (boxGap(box, o.b) * RES < 0.3) { clear = false; break; }
+            }
+            if (clear) break;
+          }
+          stopLine[lineIdx(e, dir)] = d;
+        }
+      }
+    }
   }
 
   on("settings", (s) => {
@@ -838,7 +1305,15 @@ export function setupTraffic(ctx) {
       turning: cars.filter((c) => c.man).length,
       // Closest two (drawn) walkers in the last step, metres.
       pedMinM: Number.isFinite(pedMinM) ? +pedMinM.toFixed(3) : null,
+      // Since the last refill / resetStats(): closest moving to parked car
+      // (m, outline to outline), walkers inside a car's outline.
+      minParkedGapM: Number.isFinite(minParkedGapM) ? +minParkedGapM.toFixed(3) : null,
+      pedCarHits,
+      passWait: cars.filter((c) => c.passWait).length, kerbWait: peds.filter((p) => p.kerbWait).length,
+      boxes: { multi: new Set([...inner].filter((k) => k >= 0)).size, innerEdges: inner.filter((k) => k >= 0).length, stopLinesBack: stopLine.filter((d) => d > STOP_M).length, stopLineMaxM: Math.max(...stopLine) },
+      walksMoved: { edges: walkFix.edges, metres: +walkFix.metres.toFixed(1) },
     }),
+    resetStats,
     /** Parked cars ({i, j, h}, props) for the walkers to step round -> stretches registered. */
     setObstacles,
     cars, peds, roads, walks,

@@ -102,10 +102,10 @@ function floodlights(pitch, masts, lights) {
   const toAim = new Vector3(), toCorner = new Vector3();
   for (const [i, j, z] of masts) {
     const pos = toWorld(i + 0.5, j + 0.5, z + 1);
-    const head = new Mesh(new BoxGeometry(2.2 * U, 1.3 * U, 1.3 * U), new MeshBasicMaterial({ color: 0xfff6d8 }));
+    const head = new Mesh(new BoxGeometry(2.2 * U, 1.3 * U, 1.3 * U), new MeshBasicMaterial({ color: 0xfff6d8, fog: false }));
     head.position.copy(pos);
     head.lookAt(aim.position);
-    const glow = new Sprite(new SpriteMaterial({ map: halo, blending: AdditiveBlending, depthWrite: false, transparent: true }));
+    const glow = new Sprite(new SpriteMaterial({ map: halo, blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
     glow.position.copy(pos);
     glow.scale.set(14 * U, 14 * U, 1);
     const src = aim.position.clone().lerp(pos, BACK);

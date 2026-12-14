@@ -72,9 +72,12 @@ lattice where no crown covers the nDSM canopy) a species and a procedural crown
 (`build.shape_trees`). The floating segment of a cell holds the crown with the
 highest top there, with that crown's own bottom and colour:
 
-- **default:** a rounded cloud (dome on top, flat underside with a short
-  rounded rim), radius at most 0.55 × its height. The orthophoto leaf class at
-  the trunk in one of five per-tree shades (`leaf<k>`, `leaf<k>_d2|_d1|_l1|_l2`),
+- **default:** a rounded cloud (dome on top, flat underside with a rounded
+  rim over the outer half for wide crowns, else the outer quarter), radius at
+  most 0.55 × its height. Where the canopy clip cuts a crown short of its rim,
+  the crown is rounded down towards the cut. The orthophoto leaf class at
+  the trunk in one of five per-tree shades (`leaf<k>`, `leaf<k>_d2|_d1|_l1|_l2`;
+  wide crowns never go darker than `leaf<k>` on the body),
   its top band four steps lighter and a small top-centre cap six steps lighter
   (`leaf<k>_l3` … `leaf<k>_l8`, 4 % steps). Side knobs are short (1–2 voxel)
   floating cells one ring out.
@@ -82,8 +85,9 @@ highest top there, with that crown's own bottom and colour:
   `apple_trunk` trunk (top band `apple_leaf_top`). Red fruit voxels are in
   `props`, on the crown's visible rim and top.
 - **spruce:** stacked diamonds (Manhattan distance) narrowing to a point,
-  dark cool `spruce` on a short `spruce_trunk`. The tip rises to 1.5 m over
-  the tallest neighbouring crown, at most 2 m above the nDSM.
+  dark cool `spruce` on a short `spruce_trunk`, its top 1 m the lighter
+  `spruce_top`. The tip rises to 1.5 m over the tallest neighbouring crown, at
+  most 2 m above the nDSM (in dense woods 2.5 m and 3 m).
 - **birch:** a small, lifted `birch_leaf` crown (top band `birch_leaf_top`). The
   trunk column's `wall` is `birch_trunk`, and the viewer bands it with
   `birch_band` every 3 voxels.
@@ -241,6 +245,23 @@ Hand-detailed voxel volumes, currently only `st_stephanus`:
   `flags`, `roof` and `wall` are set to 0, and `ground` to paving. Only the
   terrain remains.
 
+**Turned volume (`rot`, optional).** A model askew to the grid can carry a
+second copy built on a grid turned to its main axis, so its walls are straight:
+`rot = {x, y, a, z, sx, sy, sz, data}`. Added in version 1 without a bump; old
+viewers ignore it. Absent with `--no-tiles`.
+
+- Framed like a [house tile](#house-tiles): `a` is the angle in degrees from
+  world `+i` towards world `+j` (in (−45°, 45°]), `(x, y)` the world position of
+  corner `(0, 0)` in fractional cells, and turned point `(ti, tj)` lies at world
+  `(x + ti·cos a − tj·sin a, y + ti·sin a + tj·cos a)`. Voxel `(x, y, zz)` spans
+  turned cells `[x, x+1) × [y, y+1)` at height `z + zz`.
+- `data`, C order and values as for the world volume (`sz * sy * sx` bytes).
+- The world volume stays the reference for the replace mask, landmark
+  footprints, picking, the world-grid features and as the fallback. The viewer
+  draws `rot` instead of the world volume when present (and house tiles are on).
+  Both come from the same footprints and heights; their surfaces differ by up to
+  about half a cell at the walls.
+
 ### Landmarks
 
 Clickable places from `data/landmarks.json` (written by `fetch_wiki.py`).
@@ -346,7 +367,8 @@ before them. Added in version 1 without a bump: old viewers ignore `tiles`,
 stepped houses, which stay in the world layers unchanged.
 
 **Which buildings:** LoD2 buildings whose wall angle (the `wdir` angle, mod 90°)
-is more than 4° off the grid, except those under a model (the church).
+is more than 1° off the grid (`TILE_MIN_OFF_DEG`), except those under a model
+(the church, which has its own turned volume, see [Models](#models)).
 Buildings within 2 cells of each other (a gap of at most one cell) whose angles
 agree within 3° share one tile, transitively, so terraced rows and attached
 barns have no seams. A tile can hold buildings that aren't houses (garages,
@@ -405,8 +427,9 @@ mean what they mean in the world, with these differences:
 
 **World marker.** The world cells of every tiled building (its `bid` cells,
 the stepped footprint) carry `tile index + 1` in `tile_lo`/`tile_hi`. The
-viewer draws those buildings from the tile at full detail and from the world
-columns elsewhere (coarse LOD, picking, traffic). The tile's straight
+viewer draws those buildings from the tile at every LOD level (coarse levels
+downsample the tile with the world's rule) and reads the world columns for
+everything else (picking, traffic, labels). The tile's straight
 footprint and the world's stepped one differ by up to about half a cell at the
 walls. The world `ground` under marked cells is the photo colour of the roof,
 not a ground colour.

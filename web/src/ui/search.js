@@ -104,7 +104,7 @@ function searchEntries(meta, landmarks) {
 const typeOf = (e) => (e.cat === "fire" || e.cat === "health" ? t(`kind.${e.cat}`) : tOr(`kind.${e.kind}`, e.kind));
 
 /** -> { focus() } */
-export function setupSearch({ meta, landmarks, nav }) {
+export function setupSearch({ meta, landmarks, buses, nav }) {
   const { entries, suggestions } = searchEntries(meta, landmarks);
   const input = $("search"), list = $("searchResults"), panel = $("searchPanel"), closeBtn = $("searchClose");
   let results = [], shown = [], active = -1;
@@ -179,11 +179,16 @@ export function setupSearch({ meta, landmarks, nav }) {
   }
   function choose(e) {
     const v = nav.getView();
-    nav.flyTo({ cx: e.x, cy: e.y, zoom: nav.zoomFor(e.text === "Ober-Wöllstadt" ? 0.55 : KIND_PX[e.kind] ?? 3.2), el: Math.max(30, Math.min(55, v.el)) });
+    const landed = nav.flyTo({ cx: e.x, cy: e.y, zoom: nav.zoomFor(e.text === "Ober-Wöllstadt" ? 0.55 : KIND_PX[e.kind] ?? 3.2), el: Math.max(30, Math.min(55, v.el)) });
     remember(e);
     input.value = e.text;
     input.blur();
-    landmarks?.openFor(e); // its info popover, if it's a landmark
+    // Once there: a bus stop's departures, or a landmark's info popover.
+    landed.then((ok) => {
+      if (!ok) return;
+      if (e.kind === "bus" && buses?.visible) buses.openStop(e.text);
+      else landmarks?.openFor(e);
+    });
   }
 
   // Mobile: while focused, the field sits at the top with a close key.

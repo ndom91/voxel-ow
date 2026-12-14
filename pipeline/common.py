@@ -308,6 +308,8 @@ def make_palette() -> Palette:
     p.add("plinth", (150, 146, 140))
     for name in RIDGED_ROOFS:
         p.add(f"roof_{name}_ridge", tuple(int(v * 0.8) for v in p.colors[p[f"roof_{name}"]]))
+    # Later additions (last, so the indices above stay put)
+    p.add("spruce_top", (62, 108, 92))  # a spruce's top metre: lighter and a little cooler, a tip that reads in woods
     return p
 
 

@@ -5,6 +5,9 @@
 // A fixed override (the Dorfuhr's Wetter row, ?weather=rain|snow|fog|clear
 // with optional &amount=0..1, owViewer.setWeather) replaces it on any clock,
 // without fetching. Session only: not stored, not in the share URL.
+//
+// fog (0..1, lighting.fog): fog proper (codes 45/48, the fog override with
+// its amount), or a light haze in rain and snow.
 import { emit, on } from "../core/events.js";
 import { every, invalidate, signal } from "../core/frame.js";
 import { clamp } from "../core/util.js";
@@ -22,11 +25,20 @@ const PRESETS = {
 };
 export const WEATHER_KINDS = Object.keys(PRESETS);
 
+// Haze in rain and snow, per unit of precipitation amount.
+const HAZE = { rain: 0.18, snow: 0.35 };
+// Fog proper by weather code (45 fog, 48 rime fog).
+const FOG_CODES = { 45: 0.7, 48: 0.8 };
+const fogOf = (code, precip, amount) => FOG_CODES[code] ?? (precip ? HAZE[precip] * amount : 0);
+
 function preset(kind, amount) {
   const p = PRESETS[kind];
-  const a = p.precip ? clamp(Number.isFinite(amount) ? amount : 0.7, 0.05, 1) : 0;
+  const a = p.precip || kind === "fog" ? clamp(Number.isFinite(amount) ? amount : 0.7, 0.05, 1) : 0;
   // Heavier rain: a darker sky; drizzle (amount ~0.2) a lighter one.
-  return { ...p, cloud: p.precip ? clamp(p.cloud * (0.75 + 0.3 * a), 0, 1) : p.cloud, amount: a, at: Date.now(), fixed: true };
+  return {
+    ...p, cloud: p.precip ? clamp(p.cloud * (0.75 + 0.3 * a), 0, 1) : p.cloud, amount: p.precip ? a : 0,
+    fog: kind === "fog" ? a : fogOf(p.code, p.precip, a), at: Date.now(), fixed: true,
+  };
 }
 
 export function setupWeather(clock, settings) {
@@ -42,11 +54,12 @@ export function setupWeather(clock, settings) {
       const code = c.weather_code;
       const snow = (code >= 71 && code <= 77) || code === 85 || code === 86;
       const wet = snow || (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
+      const amount = wet ? clamp(0.35 + (c.precipitation || 0) / 3, 0.35, 1) : 0;
       data = {
         temp: c.temperature_2m, code,
         cloud: clamp((c.cloud_cover ?? 0) / 100, 0, 1) * (code === 45 || code === 48 ? 1 : 0.85),
         precip: wet ? (snow ? "snow" : "rain") : null,
-        amount: wet ? clamp(0.35 + (c.precipitation || 0) / 3, 0.35, 1) : 0,
+        amount, fog: fogOf(code, wet ? (snow ? "snow" : "rain") : null, amount),
         at: Date.now(),
       };
     } catch (e) {
@@ -66,7 +79,7 @@ export function setupWeather(clock, settings) {
     if (!data || Date.now() - data.at > POLL_MS) load();
     timer = every(POLL_MS, load);
   }
-  /** kind: "auto" (live Open-Meteo) or one of WEATHER_KINDS; amount 0..1 for rain / snow. */
+  /** kind: "auto" (live Open-Meteo) or one of WEATHER_KINDS; amount 0..1 for rain / snow / fog. */
   function set(k, amount) {
     k = PRESETS[k] ? k : "auto";
     kind = k;

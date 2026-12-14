@@ -31,17 +31,29 @@ export const chunkSize = (U) => Math.max(64, Math.round(128 * U));
 // its class (shifted by the hour's uRoll) is below the hour's lit fraction;
 // 1 = glows on top of its own colour whenever windows are lit (one window
 // class, and the buses' glass, signs and tail lights); 31 = a street lamp
-// (always on at night). One random class 1..30 per window quad. Face index
-// 6 = a side face that's lit like a top face, its real face index (0..3) in
-// place of the glow class (coarse LOD roof steps, see makeMesher).
+// (always on at night). One random class 1..30 per window quad, from a hash
+// of the quad's first corner (x, y, z) in whole cells and voxels: world
+// corners for the grid (Builder), tile-local corners plus the tile's whole
+// cell offset for house tiles and turned models (TileBuilder), so both kinds
+// draw their classes the same way. The hash is mixed until its low bits are
+// even: windows come in runs of whole metres, so the plain multiply-xor of
+// their corners kept one parity (half the classes empty). Face index 6 = a
+// side face that's lit like a top face, its real face index (0..3) in place
+// of the glow class (coarse LOD roof steps, see makeMesher).
 export const GLOW_LAMP = 31;
 export function glowClasser(P) {
   return (ci, x, y, z) => {
     if (ci === P.lamp) return GLOW_LAMP;
     if (ci !== P.window) return 0;
-    return 1 + ((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0) % 30;
+    let h = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+    return 1 + ((h ^ (h >>> 16)) >>> 0) % 30;
   };
 }
+
+// wdir values whose walls are at least 8 degrees off the grid.
+const ROTATED = Array.from({ length: 256 }, (_, v) => v > 0 && v <= 181 && Math.min(v - 1, 181 - v) >= 16);
 
 /** Bounding box and sphere of the first v vertices of pos (4 values each, x y z first). */
 function bounds(pos, v) {
@@ -88,7 +100,7 @@ export class Builder {
     const rgb = this.palette[ci] || [255, 0, 255];
     const pos = this.pos, col = this.col;
     // Face 6 = a side face lit like a top (direction in the glow bits, no glow).
-    const a = face < 6 ? face | (this.glow(ci, ax + cx, ay + cy, az + cz) << 3) : face;
+    const a = face < 6 ? face | (this.glow(ci, ax, ay, az) << 3) : face;
     let o = this.vn * 4;
     pos[o] = ax; pos[o + 1] = ay; pos[o + 2] = az; pos[o + 3] = wn;
     pos[o + 4] = bx; pos[o + 5] = by; pos[o + 6] = bz; pos[o + 7] = wn;
@@ -146,12 +158,13 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
   // tile: a house tile (N x NH cells, see TileBuilder), buildings only. No
   // ground columns: building walls go down to one voxel below their terr (the
   // world's ground meets them there), and the ground beside a wall doesn't
-  // hide it. Corners in tile-local units, X = i, Z = -j.
+  // hide it. Corners in tile-local units of full-detail cells, X = i * S,
+  // Z = -j * S (a coarse tile, tileLayers, has S = 2 or 4).
   // Coarsest level: the step faces of a roof are lit like its top. Its steps
   // are 4 cells wide and would show as bright and dark bands, where the
   // other levels' steps are about a pixel and blend. Marked in the run colour.
   const UPLIT = S >= 4 ? 256 : 0;
-  const wx = tile ? (i) => i : (i) => i * S - HALF, wz = tile ? (j) => -j : (j) => HALF - j * S;
+  const wx = tile ? (i) => i * S : (i) => i * S - HALF, wz = tile ? (j) => -j * S : (j) => HALF - j * S;
   const vox = (m) => Math.max(1, Math.round(m * U)), voxH = (m) => Math.max(1, Math.round(m * UH));
 
   // Facade pattern sizes in metres, as whole voxels (heights) or cells.
@@ -189,8 +202,6 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
     return top[k] > terr[k] ? roof[k] : ground[k] || P.grass1;
   }
 
-  // wdir values whose walls are at least 8 degrees off the grid.
-  const ROTATED = Array.from({ length: 256 }, (_, v) => v > 0 && v <= 181 && Math.min(v - 1, 181 - v) >= 16);
   const isWdir = (i, j) => i >= 0 && j >= 0 && i < N && j < NH && wdir[j * N + i - OFF] !== 0 && top[j * N + i - OFF] > terr[j * N + i - OFF];
   // Lighting-normal override (Builder.quad's wn) for side face d of cell
   // (i, j) of a building whose walls run at an angle to the grid (wdir).
@@ -523,26 +534,31 @@ export function downsample(L, n, J0, c0, c1, f) {
   for (const k of MESH_LAYERS) out[k] = new Uint8Array(rows * m);
   const { terr, top, eave, roof, wall, ground, flags, cb, ct, cc } = L;
   const wdir = L.wdir;
+  const oT = out.terr, oTop = out.top, oE = out.eave, oR = out.roof, oW = out.wall, oG = out.ground, oF = out.flags, oD = out.wdir;
   const ks = new Int32Array(ff), hs = new Int32Array(ff), ord = new Int32Array(ff), cnt = new Uint8Array(256);
-  // Most common value of a[k] over the block's cells with (top > terr) === b;
-  // dflt if none. Thin lines (pitch markings, ridge caps, a solar panel)
-  // then fade out instead of turning into a dotted pattern.
+  const kb = new Uint8Array(ff); // the block's cells: building (top > terr)?
+  // Most common value of a[k] over the block's cells with kb === b; dflt if
+  // none. Thin lines (pitch markings, ridge caps, a solar panel) then fade
+  // out instead of turning into a dotted pattern.
   const mode = (a, b, dflt) => {
     let best = dflt, bc = 0;
     for (let q = 0; q < ff; q++) {
-      const k = ks[q];
-      if ((top[k] > terr[k]) !== b) continue;
-      const c = ++cnt[a[k]];
-      if (c > bc || (c === bc && a[k] === dflt)) { bc = c; best = a[k]; }
+      if (kb[q] !== b) continue;
+      const v = a[ks[q]], c = ++cnt[v];
+      if (c > bc || (c === bc && v === dflt)) { bc = c; best = v; }
     }
     for (let q = 0; q < ff; q++) cnt[a[ks[q]]] = 0;
     return best;
   };
-  // Index into ks of the cell ranked R in hs (descending; ties keep order).
+  // Index into ks of the cell ranked R in hs (descending; ties keep order):
+  // a stable insertion sort that only keeps the first R + 1.
   const ranked = () => {
+    let m = 0;
     for (let q = 0; q < ff; q++) {
-      let p = q;
-      while (p > 0 && hs[ord[p - 1]] < hs[q]) { ord[p] = ord[p - 1]; p--; }
+      const v = hs[q];
+      if (m > R && hs[ord[R]] >= v) continue;
+      let p = m > R ? R : m++;
+      while (p > 0 && hs[ord[p - 1]] < v) { ord[p] = ord[p - 1]; p--; }
       ord[p] = q;
     }
     return ks[ord[R]];
@@ -552,36 +568,38 @@ export function downsample(L, n, J0, c0, c1, f) {
     for (let x = 0; x < m; x++) {
       const k0 = j * n + x * f - OFF;
       for (let b = 0, q = 0; b < f; b++) for (let a = 0; a < f; a++, q++) {
-        const k = k0 + b * n + a;
-        ks[q] = k; hs[q] = terr[k] > top[k] ? terr[k] : top[k];
+        const k = k0 + b * n + a, t = terr[k], u = top[k];
+        ks[q] = k; hs[q] = t > u ? t : u; kb[q] = u > t ? 1 : 0;
       }
       const s = ranked(), o = y * m + x;
-      const house = top[s] > terr[s];
+      const house = top[s] > terr[s] ? 1 : 0;
       // Mean height of the block's cells of the surviving kind, rounded half
       // to even: a 2x2 block across one roof step (mean x.5) would otherwise
       // always round up, and the roof would still rise.
       let hsum = 0, hn = 0;
       for (let q = 0; q < ff; q++) {
-        const k = ks[q];
-        if ((top[k] > terr[k]) === house) { hsum += house ? top[k] : terr[k]; hn++; }
+        if (kb[q] === house) { hsum += house ? top[ks[q]] : terr[ks[q]]; hn++; }
       }
       const hm = hsum / hn;
       let h = Math.round(hm);
       if (h - hm === 0.5 && h & 1) h--;
       if (house) {
         const t = Math.max(h, terr[s] + 1);
-        out.terr[o] = terr[s]; out.top[o] = t; out.eave[o] = Math.min(eave[s], t);
+        oT[o] = terr[s]; oTop[o] = t; oE[o] = Math.min(eave[s], t);
+        oR[o] = mode(roof, 1, roof[s]); oG[o] = ground[s];
+        if (wdir) oD[o] = wdir[s];
       } else {
-        out.terr[o] = h; out.top[o] = Math.min(top[s], h); out.eave[o] = eave[s];
+        oT[o] = h; oTop[o] = Math.min(top[s], h); oE[o] = eave[s];
+        oR[o] = roof[s]; oG[o] = mode(ground, 0, ground[s]);
       }
-      out.roof[o] = house ? mode(roof, true, roof[s]) : roof[s];
-      out.wall[o] = wall[s];
-      out.ground[o] = house ? ground[s] : mode(ground, false, ground[s]);
-      out.flags[o] = flags[s] & FLAG_WINDOWS;
-      if (wdir && house) out.wdir[o] = wdir[s];
-      for (let q = 0; q < ff; q++) hs[q] = ct[ks[q]];
-      const c = ranked();
-      if (ct[c]) { out.cb[o] = cb[c]; out.ct[o] = ct[c]; out.cc[o] = cc[c]; }
+      oW[o] = wall[s];
+      oF[o] = flags[s] & FLAG_WINDOWS;
+      let floating = false; // most blocks have no floating segment: skip the ranking
+      for (let q = 0; q < ff; q++) if ((hs[q] = ct[ks[q]])) floating = true;
+      if (floating) {
+        const c = ranked();
+        if (ct[c]) { out.cb[o] = cb[c]; out.ct[o] = ct[c]; out.cc[o] = cc[c]; }
+      }
     }
   }
   return out;
@@ -593,44 +611,63 @@ export function downsample(L, n, J0, c0, c1, f) {
  * marked cell (tile_lo/tile_hi) is open ground at its terr, coloured like
  * the nearest open ground (the world ground under a house is the photo's
  * roof colour), and the world's one-voxel eave overhangs of those houses are
- * gone (the tiles have their own). rows = rows in the band. Returns L itself
- * if nothing is marked.
+ * gone (the tiles have their own). rows = rows in the band, of which only
+ * [r0, r1) hold the ground and floating layers (bandFor's S0, S1). Returns L
+ * itself if nothing is marked.
  */
-export function untile(L, n, rows) {
-  const lo = L.tile_lo, hi = L.tile_hi, { terr, top, cb, ct } = L, len = rows * n;
-  const mk = (k) => (lo[k] | hi[k]) !== 0, marked = [];
-  for (let k = 0; k < len; k++) if (mk(k)) marked.push(k);
-  if (!marked.length) return L;
+export function untile(L, n, rows, r0 = 0, r1 = rows) {
+  const lo = L.tile_lo, hi = L.tile_hi, { terr, top, cb, ct } = L, len = rows * n, k0 = r0 * n, k1 = r1 * n;
+  let any = false, nm = 0;
+  for (let k = 0; k < len; k++) if (lo[k] | hi[k]) { any = true; if (k >= k0 && k < k1) nm++; }
+  if (!any) return L;
   const out = { ...L, top: top.slice(), flags: L.flags.slice(), ground: L.ground.slice(), ct: ct.slice() };
-  for (const k of marked) { out.top[k] = 0; out.flags[k] = 0; out.ground[k] = 0; }
+  for (let k = 0; k < len; k++) if (lo[k] | hi[k]) { out.top[k] = 0; out.flags[k] = 0; }
+  // Ground and overhangs only where the band holds them (rows [r0, r1)).
+  const marked = new Int32Array(nm);
+  for (let k = k0, q = 0; k < k1; k++) if (lo[k] | hi[k]) marked[q++] = k;
+  const g = out.ground, state = new Uint8Array(len); // 1: marked, ground not set yet; 2: queued
+  for (const k of marked) { g[k] = 0; state[k] = 1; }
   // Overhangs: one-voxel slabs on free cells next to a marked cell whose roof
   // top they hang from (pipeline overhangs()).
-  for (let k = 0; k < len; k++) {
-    if (!ct[k] || ct[k] - cb[k] !== 1 || top[k] || mk(k)) continue;
+  for (const k of marked) {
     const i = k % n, j = (k - i) / n;
-    search: for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
-      const ii = i + a, jj = j + b;
-      if ((a || b) && ii >= 0 && jj >= 0 && ii < n && jj < rows && mk(jj * n + ii) && top[jj * n + ii] === ct[k]) { out.ct[k] = 0; break search; }
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const ii = i + a, jj = j + b, m = jj * n + ii;
+      if ((a || b) && ii >= 0 && jj >= 0 && ii < n && jj < rows && ct[m] && ct[m] - cb[m] === 1 && !top[m] && !state[m] && top[k] === ct[m]) out.ct[m] = 0;
     }
   }
-  // Ground: grown in from the open cells around, a ring per pass.
-  const g = out.ground, D = [1, -1, n, -n];
-  let todo = marked;
-  for (let pass = 0; todo.length && pass < 64; pass++) {
-    const left = [], got = [];
-    for (const k of todo) {
-      const i = k % n;
-      let c = 0;
-      for (let d = 0; d < 4 && !c; d++) {
-        const m = k + D[d];
-        if (m < 0 || m >= len || (d === 0 && i === n - 1) || (d === 1 && i === 0)) continue;
-        if (g[m] && (mk(m) || top[m] <= terr[m])) c = g[m];
-      }
-      if (c) got.push(k, c); else left.push(k);
+  // Ground: grown in from the open cells around, a ring at a time (breadth
+  // first); each cell takes the first coloured open or untiled neighbour of
+  // the rings before it, in DI/DJ order.
+  const D = [1, -1, n, -n];
+  const pick = (k) => {
+    const i = k % n;
+    for (let d = 0; d < 4; d++) {
+      const m = k + D[d];
+      if (m < 0 || m >= len || (d === 0 && i === n - 1) || (d === 1 && i === 0)) continue;
+      if (g[m] && !state[m] && (lo[m] | hi[m] || top[m] <= terr[m])) return g[m];
     }
-    if (!got.length) break;
-    for (let q = 0; q < got.length; q += 2) g[got[q]] = got[q + 1];
-    todo = left;
+    return 0;
+  };
+  let ring = new Int32Array(nm), next = new Int32Array(nm), rn = 0;
+  const col = new Uint8Array(nm);
+  for (const k of marked) if (pick(k)) ring[rn++] = k;
+  for (let pass = 0; rn && pass < 64; pass++) {
+    for (let q = 0; q < rn; q++) col[q] = pick(ring[q]);
+    for (let q = 0; q < rn; q++) { g[ring[q]] = col[q]; state[ring[q]] = 0; }
+    let nn = 0;
+    for (let q = 0; q < rn; q++) {
+      const k = ring[q], i = k % n;
+      for (let d = 0; d < 4; d++) {
+        const m = k + D[d];
+        if (m < 0 || m >= len || (d === 0 && i === n - 1) || (d === 1 && i === 0) || state[m] !== 1) continue;
+        state[m] = 2;
+        next[nn++] = m;
+      }
+    }
+    for (let q = 0; q < nn; q++) state[next[q]] = 1;
+    [ring, next] = [next, ring];
+    rn = nn;
   }
   return out;
 }
@@ -677,10 +714,7 @@ export class TileBuilder {
     const rgb = this.palette[ci] || [255, 0, 255];
     const [m0, m1, m2, m3, m4, m5] = this.m, oi = this.oi, oj = this.oj;
     const wn = face < 4 ? this.wn[face] : 0;
-    // Seeded by one corner: the corner sums Builder uses come out with the
-    // same parity on every tile window (whole 1 m runs), which would leave
-    // half the glow classes empty.
-    const a = face | (this.glow(ci, ax + oi, ay, az - oj) << 3);
+    const a = face | (this.glow(ci, ax + oi, ay, az - oj) << 3); // first corner, as in Builder
     const pos = this.pos, loc = this.loc, col = this.col;
     let o = this.vn * 4;
     const v = (x, y, z) => {
@@ -710,10 +744,35 @@ export function tileChunk(t, CHUNK, nc) {
 }
 
 /**
- * House tile meshes per world chunk: tiles = [{x, y, a, w, h, off}] (meta.tiles
- * entries plus the byte offset of their layers in bytes, laid out like
- * meta.tile_data), names = meta.tile_layers. -> chunk(ci, cj): one merged
- * TileBuilder.finish() of the tiles whose centre is in that chunk, or null.
+ * A house tile's layers (w x h, names = meta.tile_layers, from bytes at
+ * off) at LOD level `level`: as stored at level 0; at the coarse levels
+ * downsampled f x f like the world (downsample), after padding to whole
+ * blocks (open ground, the edge's terr). -> { L, w, h } in cells of that level.
+ */
+export function tileLayers(t, bytes, names, level) {
+  const { w, h } = t, wh = w * h, f = LOD_FACTORS[level], L = {};
+  names.forEach((k, q) => (L[k] = bytes.subarray(t.off + q * wh, t.off + (q + 1) * wh)));
+  if (f === 1) return { L, w, h };
+  const W = Math.ceil(w / f) * f, H = Math.ceil(h / f) * f, P = {};
+  for (const k of names) {
+    const a = new Uint8Array(W * H);
+    for (let j = 0; j < H; j++) {
+      if (k === "terr") for (let i = 0; i < W; i++) a[j * W + i] = L.terr[Math.min(j, h - 1) * w + Math.min(i, w - 1)];
+      else if (j < h) a.set(L[k].subarray(j * w, (j + 1) * w), j * W);
+    }
+    P[k] = a;
+  }
+  return { L: downsample(P, W, 0, 0, H / f, f), w: W / f, h: H / f };
+}
+
+/**
+ * House tile meshes per world chunk and LOD level: tiles = [{x, y, a, w, h,
+ * off}] (meta.tiles entries plus the byte offset of their layers in bytes,
+ * laid out like meta.tile_data), names = meta.tile_layers. -> chunk(ci, cj,
+ * level): one merged TileBuilder.finish() of the tiles whose centre is in that
+ * chunk, or null. Coarse levels mesh the downsampled tiles (tileLayers), with
+ * the world's coarse rules (only the window flag, roof steps lit like tops at
+ * 4 x 4).
  */
 export function tileMesher(tiles, bytes, names, { n, U, palette, pal }) {
   const CHUNK = chunkSize(U), nc = Math.ceil(n / CHUNK), glow = glowClasser(pal), byChunk = new Map();
@@ -722,15 +781,14 @@ export function tileMesher(tiles, bytes, names, { n, U, palette, pal }) {
     if (!byChunk.has(key)) byChunk.set(key, []);
     byChunk.get(key).push(t);
   }
-  return (ci, cj) => {
+  return (ci, cj, level = 0) => {
     const list = byChunk.get(`${ci},${cj}`);
     if (!list) return null;
-    const B = new TileBuilder(palette, glow, n);
+    const B = new TileBuilder(palette, glow, n), S = LOD_FACTORS[level];
     for (const t of list) {
-      const wh = t.w * t.h, L = {};
-      names.forEach((k, q) => (L[k] = bytes.subarray(t.off + q * wh, t.off + (q + 1) * wh)));
+      const { L, w, h } = tileLayers(t, bytes, names, level);
       B.setTile(t);
-      makeMesher(L, pal, null, Math.max(t.w, t.h), { n: t.w, nh: t.h, U, tile: true })(0, 0, B);
+      makeMesher(L, pal, null, Math.max(w, h), { n: w, nh: h, U, S, tile: true })(0, 0, B);
     }
     return B.finish();
   };
@@ -758,7 +816,8 @@ export function bandFor(L, n, U, r0, r1, extra = []) {
     a.set(L[k].subarray(lo * n, hi * n), (lo - J0) * n);
     layers[k] = a;
   }
-  return { J0, J1, layers };
+  // S0, S1: the band rows the short-halo layers (and the tile markers) fill.
+  return { J0, J1, S0: Math.max(0, r0 - h) - J0, S1: Math.min(n, r1 + h) - J0, layers };
 }
 
 /**
@@ -770,13 +829,11 @@ export function bandMesher(band, level, { n, U, palette, pal }) {
   const f = LOD_FACTORS[level], CHUNK = chunkSize(U);
   const glow = glowClasser(pal);
   const newBuilder = () => new Builder(palette, glow);
-  if (f === 1) {
-    // House tiles draw the marked houses at this level (tileMesher).
-    const L = band.layers.tile_lo && band.layers.tile_hi ? untile(band.layers, n, band.J1 - band.J0) : band.layers;
-    return makeMesher(L, pal, newBuilder, CHUNK, { n, U, J0: band.J0 });
-  }
+  // House tiles draw the marked houses at every level (tileMesher).
+  const L = band.layers.tile_lo && band.layers.tile_hi ? (band.untiled ??= untile(band.layers, n, band.J1 - band.J0, band.S0, band.S1)) : band.layers;
+  if (f === 1) return makeMesher(L, pal, newBuilder, CHUNK, { n, U, J0: band.J0 });
   const c0 = Math.ceil(band.J0 / f), c1 = band.J1 === n ? n / f : Math.floor(band.J1 / f);
-  const CL = downsample(band.layers, n, band.J0, c0, c1, f);
+  const CL = downsample(L, n, band.J0, c0, c1, f);
   return makeMesher(CL, pal, newBuilder, CHUNK / f, { n: n / f, U, J0: c0, S: f });
 }
 

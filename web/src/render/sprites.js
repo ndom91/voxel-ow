@@ -36,7 +36,7 @@ export function drawPill(ctx, w, h, bh, { fill, stroke = null, inset = 1, tail =
 /** Billboard anchored at its bottom centre, drawn on top of the scene. Sized
  *  per frame from userData.px (half its pixel size) by its owner. */
 export function labelSprite(tex, w, h, kind, renderOrder = 10) {
-  const s = new Sprite(new SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  const s = new Sprite(new SpriteMaterial({ map: tex, depthTest: false, transparent: true, fog: false }));
   s.center.set(0.5, 0);
   s.renderOrder = renderOrder;
   s.userData = { kind, px: [w / 2, h / 2] };

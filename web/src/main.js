@@ -98,6 +98,7 @@ async function main() {
     let draw = renderRequested();
     const w = weather.active;
     lighting.cloud = w ? w.cloud : 0;
+    lighting.fog = w?.fog || 0;
     // Lighting follows the clock continuously (fast at 25x/50x); checked at
     // 10 Hz while the camera rests, drawn only if it moved by a visible step.
     if (draw || t - lastLight > 100) {
@@ -170,7 +171,7 @@ async function main() {
       get viewVersion() { return nav.version; },
       get frames() { return frameCount(); },
       applySettings: (s) => settings.set(s, false),
-      /** Weather override on any clock: "rain" | "snow" | "fog" | "clear", or "auto" / null for live weather; amount 0..1. */
+      /** Weather override on any clock: "rain" | "snow" | "fog" | "clear", or "auto" / null for live weather; amount 0..1 (rain, snow, fog). */
       setWeather: (kind, amount) => weather.set(kind ?? "auto", amount),
       invalidate, capture: ctx.capture, onFrame,
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },

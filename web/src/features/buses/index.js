@@ -49,10 +49,13 @@ const API = "https://api.transitous.org/api/v1/";
 // platform nodes (public_transport=platform), not Transitous's: at Rathaus
 // and Hanauer Straße those are 40-60 m off the real poles (but on the same
 // sides). boardAt: a hand placement for the departure board (see boardSpot).
+// dirs: each side's direction while no departure in the fetched window
+// says otherwise (the towns most of its buses head for, from Transitous).
+const DIRS = ["Friedberg / Bad Nauheim", "Kaichen / Bönstadt"];
 const STOPS = [
-  { id: "de-DELFI_de:06440:26052:1:1", name: "Hanauer Straße", lat: 50.2948219, lon: 8.7541495, p2: [50.2944111, 8.7544305] },
-  { id: "de-DELFI_de:06440:26053:1:1", name: "Rathaus", lat: 50.2973672, lon: 8.7512366, p2: [50.2971042, 8.7513372] },
-  { id: "de-DELFI_de:06440:26054:1:1", name: "Gießener Straße", lat: 50.3008868, lon: 8.7518061, p2: [50.3011803, 8.7514505], boardAt: { pad: 0, along: 18 } },
+  { id: "de-DELFI_de:06440:26052:1:1", name: "Hanauer Straße", lat: 50.2948219, lon: 8.7541495, p2: [50.2944111, 8.7544305], dirs: DIRS },
+  { id: "de-DELFI_de:06440:26053:1:1", name: "Rathaus", lat: 50.2973672, lon: 8.7512366, p2: [50.2971042, 8.7513372], dirs: DIRS },
+  { id: "de-DELFI_de:06440:26054:1:1", name: "Gießener Straße", lat: 50.3008868, lon: 8.7518061, p2: [50.3011803, 8.7514505], boardAt: { pad: 0, along: 18 }, dirs: DIRS },
 ];
 const REFRESH_MS = 10 * 60e3; // stoptimes poll (real time); timetable only, nothing changes faster
 const BUCKET_MS = 10 * 60e3; // stoptimes window start rounded down to this, so requests repeat
@@ -66,6 +69,8 @@ const HORIZON_S = 3 * 3600; // ...to at least this far ahead (or n events)
 const TRIP_SPAN_MS = 15 * 60e3; // load trips stopping in the village within +-this of now
 const SHADOW_MS = 250; // shadow map refresh while buses move on screen
 const CLICK_PX = { mouse: 5, pen: 8, touch: 12 }; // more movement than this is a drag (as landmarks)
+const MIN_OPEN_PX_PER_M = 1.5; // openStop() zooms in first when further out than this...
+const OPEN_PX_PER_M = 3.2; // ...to this (the search's close-up)
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 
 // Side of the street from a departure's place.stopId: ...:1:1 -> 0, ...:2:2 -> 1.
@@ -116,9 +121,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // ---- stops and their boards
   const stops = STOPS.map((s) => {
     const [i, j] = toCell(geo, s.lat, s.lon);
-    // side: the popover's platform (0 = :1:1, 1 = :2:2); dirs: the towns
-    // each side heads for, kept from the last stoptimes that had any.
-    const st = { ...s, i, j, pads: [[i, j], toCell(geo, s.p2[0], s.p2[1])], times: [], placed: false, side: 0, dirs: ["", ""], boardSide: 0 };
+    // side: the popover's platform (0 = :1:1, 1 = :2:2).
+    const st = { ...s, i, j, pads: [[i, j], toCell(geo, s.p2[0], s.p2[1])], times: [], placed: false, side: 0, boardSide: 0 };
     st.board = makeBoard(st);
     group.add(st.board.rig);
     return st;
@@ -288,7 +292,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // ---- bus models: one geometry per line colour, one shared glow overlay
   const geoms = new Map();
   let model = null, glowGeom = null;
-  const glowMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending });
+  const glowMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending, fog: false });
   function busGeometry(line) {
     const rgb = lineColor(line), key = rgb.join();
     if (!geoms.has(key)) {
@@ -401,7 +405,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       stale ||= r.value.stale;
       stops[q].times = r.value.v;
     });
-    for (const st of stops) for (const side of [0, 1]) st.dirs[side] = directionOf(st, side) || st.dirs[side];
     lastFetchFailed = !ok || stale;
     if (ok) { everOk = true; offline = stale; winFrom = from; winTo = now + HORIZON_S * 1e3; }
     else { offline = true; console.warn("buses: Transitous unreachable:", results[0].reason?.message); }
@@ -420,11 +423,15 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     return st.times.filter((x) => x.dep != null && x.dep >= now - 30e3 && (side == null || x.side === side)).sort((a, b) => a.dep - b.dep);
   }
   // "Friedberg / Bad Nauheim": the two towns a side's departures head for
-  // most often (not the village itself: a few trips end at the Rathaus).
-  function directionOf(st, side) {
+  // most often (not the village itself: a few trips end at the Rathaus),
+  // from now to the end of the fetched window: the departures the board and
+  // the popover list. None (late evening, offline, a jump not fetched yet):
+  // the side's default from STOPS. Per clock minute, so the board and the
+  // popover agree.
+  function directionOf(st, side, now) {
     const n = new Map();
-    for (const x of departures(st, -Infinity, side)) if (x.town && !/Wöllstadt$/.test(x.town)) n.set(x.town, (n.get(x.town) || 0) + 1);
-    return [...n].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([town]) => town).join(" / ");
+    for (const x of departures(st, Math.floor(now / 60e3) * 60e3, side)) if (x.town && !x.cancelled && !/Wöllstadt$/.test(x.town)) n.set(x.town, (n.get(x.town) || 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([town]) => town).join(" / ") || st.dirs[side];
   }
 
   // ---- buses in the scene
@@ -574,7 +581,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     for (const st of stops) {
       if (st.board.rig.visible !== showBoards) { st.board.rig.visible = showBoards; boardsMoved = true; }
       if (showBoards && scaleBoard(st.board, bs)) boardsMoved = true;
-      if (redraw && drawBoard(st.board, everOk ? departures(st, now, st.boardSide) : [], now, !everOk && offline, st.dirs[st.boardSide])) changed = true;
+      if (redraw && drawBoard(st.board, everOk ? departures(st, now, st.boardSide) : [], now, !everOk && offline, directionOf(st, st.boardSide, now))) changed = true;
     }
     if (stopsPlaced) { stopsPlaced = false; boardsMoved = true; }
     if (boardsMoved) { changed = true; lighting.markShadowDirty(); } // boards and stops cast shadows
@@ -596,7 +603,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   }
   // The open popover's side of the street (st.side), its direction and the other side's.
   function stopInfo(st) {
-    const now = clock.ms(), side = st.side, dir = st.dirs[side], otherDir = st.dirs[1 - side];
+    const now = clock.ms(), side = st.side, dir = directionOf(st, side, now), otherDir = directionOf(st, 1 - side, now);
     if (!everOk) return { state: offline ? "offline" : "loading", rows: [], now, side, dir, otherDir };
     const rows = departures(st, now, side).slice(0, 5).map((x) => ({ line: x.line, dest: x.dest, via: viaFor(x, st), dep: x.dep, cancelled: x.cancelled }));
     const endOfDay = winTo != null && dayKey.format(winTo) !== dayKey.format(now);
@@ -604,14 +611,42 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   }
   const pop = createStopPopover(nav.cam, stopInfo, invalidate);
   const anchorAbove = (i, j, z) => ({ x: i, y: j, z });
+  const platformAnchor = (st) => anchorAbove(st.i, st.j, ground(st.i, st.j) + 3.5 * U);
   // how.side: 0 / 1 (or "north" / "south"); default: the platform nearest
   // the stop's map label.
   function openStop(st, how = {}) {
-    st.anchor = how.anchor || st.anchor || anchorAbove(st.i, st.j, ground(st.i, st.j) + 3.5 * U);
+    st.anchor = how.anchor || st.anchor || platformAnchor(st);
     const side = { north: 0, south: 1 }[how.side] ?? how.side;
     st.side = side === 0 || side === 1 ? side : st.labelSide ?? 0;
     pop.show(st, how);
     pop.refresh(); // same stop, other side: show() alone keeps the old rows
+  }
+  // By name (search, tests): where its label is, else its :1:1 platform. If
+  // that is off screen, under a HUD box or a speck (zoomed far out), fly
+  // there first (zooming in only in the last case) and open on landing; a
+  // gesture or another flight on the way cancels it.
+  let going = null;
+  function goToStop(st, side) {
+    const anchor = st.labelAnchor || platformAnchor(st);
+    const near = nav.pxPerUnit() * U >= MIN_OPEN_PX_PER_M;
+    going = null;
+    if (near && inView(anchor)) { openStop(st, { anchor, side }); return; }
+    pop.hide(false);
+    const trip = going = {};
+    nav.flyTo({ cx: anchor.x, cy: anchor.y, ...(near ? {} : { zoom: nav.zoomFor(OPEN_PX_PER_M) }) })
+      .then((landed) => { if (landed && going === trip) { going = null; openStop(st, { anchor, side }); } });
+  }
+  // Is grid point a on screen (36 px in from the edges) and clear of the HUD boxes?
+  function inView(a) {
+    toWorld(a.x, a.y, a.z, tmp).project(nav.cam);
+    const x = ((tmp.x + 1) / 2) * innerWidth, y = ((1 - tmp.y) / 2) * innerHeight, m = 36;
+    if (!(x >= m && x <= innerWidth - m && y >= m && y <= innerHeight - m)) return false;
+    for (const node of document.querySelectorAll("[data-hud]")) {
+      if (pop.contains(node) || node.hidden || !node.checkVisibility?.({ checkVisibilityCSS: true })) continue;
+      const r = node.getBoundingClientRect();
+      if (r.width && r.height && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return false;
+    }
+    return true;
   }
 
   // Bus stop labels open it too (Enter/Space when focused). Presses, wheel
@@ -634,10 +669,11 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     el.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
-      openStop(st, { anchor: anchorAbove(lab.x, lab.y, lab.z), side: st.labelSide });
+      openStop(st, { anchor: st.labelAnchor, side: st.labelSide });
     });
     st.labelSide = nearestSide(st, lab.x, lab.y);
-    labelOwner.set(el, { st, anchor: anchorAbove(lab.x, lab.y, lab.z), side: st.labelSide });
+    st.labelAnchor = anchorAbove(lab.x, lab.y, lab.z);
+    labelOwner.set(el, { st, anchor: st.labelAnchor, side: st.labelSide });
   });
   const ownerOf = (node) => labelOwner.get(node?.closest?.(".poi")) || null;
 
@@ -750,9 +786,9 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     },
     /** Open a stop's departures popover by name ("Rathaus"), optionally for
      *  one side (0 / "north" = :1:1, 1 / "south" = :2:2); search and tests. */
-    openStop: (name, side) => { const st = stops.find((s) => s.name === name); if (st) openStop(st, { side }); return Boolean(st); },
+    openStop: (name, side) => { const st = stops.find((s) => s.name === name); if (st) goToStop(st, side); return Boolean(st); },
     /** Each stop's sides: direction text and which side its board shows (tests). */
-    sides: () => stops.map((st) => ({ stop: st.name, dirs: [...st.dirs], boardSide: st.boardSide, labelSide: st.labelSide ?? null, open: pop.open === st ? st.side : null })),
+    sides: () => stops.map((st) => ({ stop: st.name, dirs: [0, 1].map((q) => directionOf(st, q, clock.ms())), boardSide: st.boardSide, labelSide: st.labelSide ?? null, open: pop.open === st ? st.side : null })),
     /** The stop whose stele/shelter is under client pixel (x, y), or null (tests). */
     pickStop: (x, y) => pickStop(x, y)?.st.name ?? null,
     /** Client pixel of a platform's stele top (tests). */
