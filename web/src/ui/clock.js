@@ -104,8 +104,10 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
     leavingLive();
     const ms = clock.ms();
     let add = (8 - villageWeekday(ms)) % 7; // to the next Monday
-    if (add === 0 && villageHour(ms) >= 7.5) add = 7;
-    clock.set(parseVillageTime(`${villageDay(ms, add)}T07:30`));
+    if (add === 0 && villageHour(ms) >= 7 + 34 / 60) add = 7;
+    // 07:34: the FB-70 to Friedberg leaves Rathaus at 07:35 (Monday
+    // timetable, checked 2026-12-14), so a bus is in view on landing.
+    clock.set(parseVillageTime(`${villageDay(ms, add)}T07:34`));
     const stop = meta.labels.find((l) => l.kind === "bus" && l.text === "Rathaus") || meta.labels.find((l) => l.kind === "bus");
     if (stop) nav.flyTo({ cx: stop.x, cy: stop.y, zoom: nav.zoomFor(1.2) });
   });
