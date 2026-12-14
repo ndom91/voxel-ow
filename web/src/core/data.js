@@ -20,7 +20,9 @@ export function base64Bytes(b64) {
 }
 
 async function fetchBuild() {
-  const name = new URLSearchParams(location.search).get("build") || "ow_0.5m";
+  // The Cloudflare deploy names its data by content hash (scripts/cf-build.mjs).
+  const name = document.querySelector('meta[name="ow-data"]')?.content
+    || new URLSearchParams(location.search).get("build") || "ow_0.5m";
   const get = async (ext) => {
     const r = await fetch(`/data/build/${name}${ext}`);
     // Vite's dev server answers a missing file with index.html and a 200.
