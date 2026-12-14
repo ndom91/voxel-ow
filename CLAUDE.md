@@ -267,6 +267,7 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
 
 ### Local OSM corrections
 - `osm.EXCLUDE` lists OSM elements that are wrong locally; they're dropped on load. Currently it holds way 1285798999, a bogus "Fritz-Erler-Schule" on Rosbacher Weg 32. The real school is way 1063580995, Gartenstraße 19, next to the Römerhalle. Worth fixing upstream in OSM too.
+- **Private corrections** (`common.load_local_fixes`): `data/local_fixes.json`, gitignored and optional, for fixes at private places that shouldn't be published in this public repo. `no_windows: [[lat, lon], ...]` drops the windows (and with them the door, chimney and Advent lights) of the LoD2 building under each point (`style_buildings`); `no_trees: [[lat, lon, radius_m], ...]` clears the vegetation mask within the radius (`add_vegetation`), so no tree or bush grows there. Deploys are built locally, so they include them; a build without the file simply skips them.
 
 ### Landmarks found in the data
 - St. Stephanus church (the 1753 Saalkirche): about 50.2988 N, 8.7507 E. Churches are found via ALKIS function codes 3040–3043.

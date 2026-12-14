@@ -8,3 +8,4 @@ web/dist/
 .ruff_cache/
 .DS_Store
 .wrangler/
+data/local_fixes.json

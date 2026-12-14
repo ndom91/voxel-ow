@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import zlib
@@ -28,6 +29,20 @@ OSM_BBOX = (50.284, 8.728, 50.311, 8.777)  # south, west, north, east: the crop 
 # St. Stephanus (the 1753 Saalkirche) and the ALKIS function codes for churches.
 CHURCH_LATLON = (50.29884, 8.75067)
 CHURCH_FUNCTIONS = {"3040", "3041", "3042", "3043"}
+
+# Local corrections that shouldn't live in the public repo (private places):
+# data/local_fixes.json, gitignored and optional, read by load_local_fixes().
+LOCAL_FIXES = ROOT / "data/local_fixes.json"
+
+
+def load_local_fixes() -> dict:
+    """{"no_windows": [[lat, lon], ...], "no_trees": [[lat, lon, radius_m], ...]}
+    from LOCAL_FIXES, or empty lists without the file. no_windows: the LoD2
+    building under each point gets no windows (and so no door); no_trees: no
+    tree or bush within radius_m of each point."""
+    fixes = json.loads(LOCAL_FIXES.read_text()) if LOCAL_FIXES.exists() else {}
+    return {"no_windows": fixes.get("no_windows", []), "no_trees": fixes.get("no_trees", [])}
+
 
 TO_UTM = Transformer.from_crs("EPSG:4326", "EPSG:25832", always_xy=True)
 TO_WGS = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)

@@ -33,7 +33,7 @@ import buildings as bld
 import landmarks as lm
 import osm
 from church import build_model as build_church
-from common import (CENTER, CHURCH_FUNCTIONS, CHURCH_LATLON, CROP_M, RIDGED_ROOFS, ROOT, TO_WGS, Grid, Palette,
+from common import (CENTER, CHURCH_FUNCTIONS, CHURCH_LATLON, CROP_M, RIDGED_ROOFS, ROOT, TO_WGS, Grid, Palette, load_local_fixes,
                     load_dop, load_height, make_palette, min_area_rect, stable_hash)
 
 FORMAT_VERSION = 1  # meta["version"]; bump when docs/data-contract.md changes incompatibly
@@ -606,6 +606,11 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
     style = BuildingStyle(np.zeros(nb, np.uint8), np.zeros(nb, bool), np.zeros(nb, bool), [],
                           np.zeros(nb, bool), np.zeros((nb, 2)), np.zeros(nb))
     doors = houses = fachwerk = shuttered = 0
+    no_windows = set()  # local corrections (common.load_local_fixes): buildings without windows
+    for lat, lon in load_local_fixes()["no_windows"]:
+        fi, fj = (int(v) for v in grid.lonlat_to_cell(lon, lat))
+        if 0 <= fi < n and 0 <= fj < n and bid[fj, fi] >= 0:
+            no_windows.add(int(bid[fj, fi]))
     for k, b in enumerate(buildings):
         cells = order[starts[k] : ends[k]]
         if len(cells) == 0:
@@ -660,7 +665,7 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
             if old or (in_core and b.pitched and area >= FACHWERK_MIN_M2 and (h % 1000) < FACHWERK_SHARE * 1000):
                 f |= FLAG_FACHWERK
                 wc = pal["infill"]
-        if (top_v[cj, ci].max() - terr_v[cj, ci].min()) < 3 / res:
+        if (top_v[cj, ci].max() - terr_v[cj, ci].min()) < 3 / res or k in no_windows:
             f &= ~FLAG_WINDOWS
         if residential and f & FLAG_WINDOWS and not f & FLAG_FACHWERK and (h >> 16) % 100 < SHUTTER_SHARE * 100:
             f |= (1 + (h >> 12) % 3) << SHUTTER_SHIFT  # one shutter colour per house
@@ -762,6 +767,10 @@ def add_vegetation(src: Sources, L: Layers, block: np.ndarray, ndsm: np.ndarray,
     veg = (ndsm > 2.2) & ~blocked & leafy
     veg = ndi.binary_opening(veg, iterations=grid.cells(1))
     del blocked
+    jj, ii = np.ogrid[: grid.n, : grid.n]
+    for lat, lon, r_m in load_local_fixes()["no_trees"]:  # local corrections (common.load_local_fixes)
+        fi, fj = grid.lonlat_to_cell(lon, lat)
+        veg &= (ii + 0.5 - fi) ** 2 + (jj + 0.5 - fj) ** 2 > (r_m / grid.res) ** 2
 
     hv = np.round(ndsm / grid.res).astype(np.int16)
     tree = veg & (hv > grid.cells(4))
