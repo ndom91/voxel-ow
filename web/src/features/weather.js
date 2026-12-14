@@ -21,7 +21,7 @@ import { every, invalidate, signal } from "../core/frame.js";
 import { clamp } from "../core/util.js";
 import { LAT, LON } from "../render/lighting.js";
 
-const URL = `https://api.open-meteo.com/v1/forecast?latitude=${LAT.toFixed(2)}&longitude=${LON.toFixed(2)}&current=temperature_2m,weather_code,cloud_cover,precipitation,snow_depth&timezone=Europe%2FBerlin`;
+const URL = `https://api.open-meteo.com/v1/forecast?latitude=${LAT.toFixed(2)}&longitude=${LON.toFixed(2)}&current=temperature_2m,weather_code,cloud_cover,precipitation,snow_depth,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=Europe%2FBerlin`;
 const POLL_MS = 15 * 60e3;
 // Extra attempts after a failure, between polls (sum 15 min = one poll).
 const RETRY_MS = [1, 2, 4, 8].map((m) => m * 60e3);
@@ -75,6 +75,7 @@ export function setupWeather(clock, settings) {
         precip: wet ? (snow ? "snow" : "rain") : null,
         amount, fog: fogOf(code, wet ? (snow ? "snow" : "rain") : null, amount),
         cover: clamp((c.snow_depth || 0) / FULL_COVER_M, 0, 1),
+        wind: { speed: c.wind_speed_10m, dir: c.wind_direction_10m }, // m/s; degrees it comes from (features/smoke.js)
         at: Date.now(),
       };
       fails = 0;

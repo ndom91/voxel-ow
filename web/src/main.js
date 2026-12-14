@@ -17,6 +17,7 @@ import { setupLamps } from "./features/lamps.js";
 import { setupFollow } from "./features/follow.js";
 import { setupLandmarks } from "./features/landmarks/index.js";
 import { setupMatchday } from "./features/matchday.js";
+import { setupSmoke } from "./features/smoke.js";
 import { setupSnow } from "./features/snow.js";
 import { makePrecip } from "./features/precip.js";
 import { setupWeather } from "./features/weather.js";
@@ -159,6 +160,7 @@ async function main() {
   };
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
   ctx.snow = optional("snow", () => setupSnow(ctx)); // reads the ground layer, before it goes below
+  ctx.smoke = optional("smoke", () => setupSmoke(ctx)); // chimney smoke when it's cold
   ctx.air = optional("air", () => setupAir(ctx)); // planes overhead (live, via the Worker's /api/air)
   ctx.buses = optional("buses", () => setupBuses(ctx));
   ctx.traffic = optional("traffic", () => setupTraffic(ctx)); // cars and pedestrians (meta.ways)
@@ -204,7 +206,7 @@ async function main() {
   if (new URLSearchParams(location.search).has("debug")) {
     window.owViewer = {
       meta, N, L, clock, renderer, scene, cam: nav.cam, controls: nav.controls, lighting, weather,
-      matchday: ctx.matchday, snow: ctx.snow, buses: ctx.buses, air: ctx.air, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
+      matchday: ctx.matchday, snow: ctx.snow, smoke: ctx.smoke, buses: ctx.buses, air: ctx.air, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
       get stats() { return statsLine; },
       homeView: nav.homeView, getView: nav.getView, setView: nav.setView, flyTo: nav.flyTo, footprint: nav.footprint, zoomFor: nav.zoomFor, heightAt,
       get settings() { return settings.values; },
