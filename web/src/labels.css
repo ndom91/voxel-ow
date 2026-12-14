@@ -19,9 +19,9 @@
   filter: var(--poi-shadow); will-change: transform;
 }
 .poi.on { visibility: visible; }
-.poi.on.link { pointer-events: auto; cursor: pointer; }
-.poi.link:focus { outline: none; }
-.poi.link:focus-visible .poi-box { outline: 3px solid var(--px-active, #f1d98a); outline-offset: 2px; }
+.poi.on.clickable { pointer-events: auto; cursor: pointer; }
+.poi.clickable:focus { outline: none; }
+.poi.clickable:focus-visible .poi-box { outline: 3px solid var(--px-active, #f1d98a); outline-offset: 2px; }
 
 .poi-box {
   display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 3px;
@@ -29,6 +29,7 @@
   font-size: 15px; font-weight: 600;
 }
 .poi-tile { display: block; flex: none; image-rendering: pixelated; }
+.poi-box { position: relative; }
 .poi-ptr { position: absolute; top: 100%; left: 0; width: 10px; height: 6px; color: var(--poi-border); }
 .poi-ptr svg { display: block; shape-rendering: crispEdges; }
 
@@ -36,3 +37,38 @@
 .poi.t0 .poi-box { gap: 8px; padding: 3px 10px 3px 3px; font-size: 22px; font-weight: 700; }
 /* Tier 3: minor places (listed houses, Wegekreuz, Pietà, bridges, small shops). */
 .poi.t3 .poi-box { gap: 4px; padding: 1px 6px 1px 2px; font-size: 13px; font-weight: 500; color: var(--poi-fg-minor); }
+
+/* Clickable labels (labels.setClickable: a map picker owns them). The end
+   is a chevron 3px after the name, or for a bus stop with a bus within
+   45 min a departure tab: an ink block flush with the right end, inside
+   the border, full inner height, so the label keeps its height. Its
+   min-width fits "45 min", so the countdown never changes the width. */
+.poi-chev { display: block; flex: none; margin-left: -3px; }
+.poi-chev svg { display: block; }
+.poi.t3 .poi-chev { margin-left: -1px; }
+.poi-tab {
+  align-self: stretch; display: flex; align-items: center; justify-content: center; flex: none;
+  box-sizing: border-box; min-width: 52px; margin: -2px -8px -2px 0; padding: 0 5px;
+  background: var(--px-ink, #2f3447); color: var(--px-active, #f1d98a);
+  font-family: var(--px-font-num, 'Jersey 10', monospace); font-size: 19px; font-weight: 400; line-height: 1;
+}
+.poi.t3 .poi-tab { min-width: 38px; margin: -1px -6px -1px 0; padding: 0 4px; font-size: 14px; }
+.poi-layer.night .poi-tab { background: var(--poi-border); }
+
+/* Hover (mouse only) and pressed, on clickable tier 2 and 3 labels. */
+@media (hover: hover) {
+  .poi.on.clickable:not(.t0):hover .poi-box { background: var(--px-active, #f1d98a); color: var(--px-ink, #2f3447); }
+}
+.poi.on.clickable:not(.t0):active .poi-box { background: #e2c56f; color: var(--px-ink, #2f3447); transform: translateY(1px); }
+
+/* Idle hints (features/hints.js): a stepped double light band sweeps the
+   label once; hints.js sets --sweep-to and --sweep-n (4px steps). With
+   reduced motion the label just turns hover yellow for a moment. */
+.poi.hint-sweep .poi-box::after {
+  content: ""; position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .75) 0 3px, transparent 3px 5px, rgba(255, 255, 255, .5) 5px 7px) no-repeat;
+  background-size: 7px 100%; background-position: -7px 0;
+  animation: poi-sweep var(--sweep-ms, .7s) steps(var(--sweep-n, 20), end) forwards;
+}
+@keyframes poi-sweep { to { background-position: var(--sweep-to, 100%) 0; } }
+.poi.hint-hl .poi-box { background: var(--px-active, #f1d98a); color: var(--px-ink, #2f3447); }

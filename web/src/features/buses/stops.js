@@ -42,8 +42,9 @@ function stopVoxels(shelter) {
 
   // Shelter: 3 m x 1.5 m x 2.4 m, open towards the road.
   const panes = [];
+  const x0s = 16, x1s = 39, ys = 6, z1s = top + 19;
   if (shelter) {
-    const x0 = 16, x1 = 39, y0 = 6, y1 = 17, z0 = top + 1, z1 = top + 19;
+    const x0 = x0s, x1 = x1s, y0 = ys, y1 = 17, z0 = top + 1, z1 = z1s;
     for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1], [(x0 + x1) >> 1, y1]]) box(x, x, y, y, z0, z1 - 1, C.frame);
     box(x0 - 1, x1 + 1, y0 - 1, y1 + 1, z1, z1, C.frame); // roof
     box(x0, x1, y1, y1, z0, z0, C.frame); // back sill
@@ -79,7 +80,13 @@ function stopVoxels(shelter) {
     if (c) box(xs, xs + 1, yc + dy, yc + dy, zc + dz, zc + dz, c);
   }
   const glow = new Map([[C.window, 1], [C.poster, GLOW_LAMP]]);
-  return { sx, sy, sz, vol, glow, panes, stele: [xs + 1, yc, zc + 5] };
+  // Hint sparkles (features/hints.js): the roundel's top, then the
+  // shelter's roof corner and its front post (else the stele's middle and
+  // the platform's far corner).
+  const sparkles = [[xs + 1, yc, zc + 5], ...(shelter
+    ? [[x1s + 2, ys - 1, z1s + 1], [x0s + 0.5, ys + 0.5, (top + 1 + z1s) / 2]]
+    : [[xs + 1, ya - 0.5, b0 + 8], [2, sy - 1, top + 1]])];
+  return { sx, sy, sz, vol, glow, panes, stele: [xs + 1, yc, zc + 5], sparkles };
 }
 
 function paneGeometry(panes) {
@@ -105,7 +112,8 @@ const glassMat = new MeshLambertMaterial({ color: 0xb4d2e0, transparent: true, o
 /** A stop's 3D model: a Group whose origin is the kerb's road face at the
  *  middle of the platform, at ground height; it faces local +X along the
  *  road and +Z away from it (rotate it about Y). -> { rig, meshes (solid
- *  parts, for picking), steleTop (local position, metres-scaled), len (m) }. */
+ *  parts, for picking), steleTop and sparkles (the hint points; local
+ *  positions, metres-scaled), len (m) }. */
 export function makeStop(mat, shelter) {
   const { solid, glass, v } = geometries()[shelter ? 0 : 1];
   const sc = U / S; // world units per stop voxel
@@ -124,6 +132,6 @@ export function makeStop(mat, shelter) {
     meshes.push(g);
   }
   rig.add(inner);
-  const [x, y, z] = v.stele;
-  return { rig, meshes, steleTop: [(x - v.sx / 2) * sc, (z - Z0) * sc, y * sc], len: v.sx / S, depth: v.sy / S, steleAt: (v.stele[0] - v.sx / 2) / S };
+  const local = ([x, y, z]) => [(x - v.sx / 2) * sc, (z - Z0) * sc, y * sc];
+  return { rig, meshes, steleTop: local(v.stele), sparkles: v.sparkles.map(local), len: v.sx / S, depth: v.sy / S, steleAt: (v.stele[0] - v.sx / 2) / S };
 }

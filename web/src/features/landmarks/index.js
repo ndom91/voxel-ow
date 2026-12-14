@@ -129,7 +129,22 @@ function straightShell(f, meta, L, picker) {
   return g;
 }
 
-/** -> { picker, searchEntries, openFor(entry) } or null without landmarks. */
+// Three points on a shell's top, spread out: the highest vertex, the top
+// vertex farthest from it, then the one farthest from both. Top: the upper
+// fifth of the shell's height range.
+function roofPoints(g) {
+  const a = g.attributes.position, pts = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < a.count; k++) { lo = Math.min(lo, a.getY(k)); hi = Math.max(hi, a.getY(k)); }
+  for (let k = 0; k < a.count; k++) if (a.getY(k) >= hi - (hi - lo) / 5) pts.push(new Vector3(a.getX(k), a.getY(k), a.getZ(k)));
+  if (!pts.length) return [];
+  const out = [pts.reduce((b, p) => (p.y > b.y ? p : b))];
+  const gap = (p) => Math.min(...out.map((q) => q.distanceTo(p))); // to the points picked so far
+  while (out.length < 3) out.push(pts.reduce((b, p) => (gap(p) > gap(b) ? p : b)));
+  return out;
+}
+
+/** -> { picker, searchEntries, openFor(entry), hintTargets() } or null without landmarks. */
 export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }) {
   const { cam } = nav;
   const canvas = renderer.domElement;
@@ -151,9 +166,7 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }
   const forward = (e) => { canvas.dispatchEvent(new e.constructor(e.type, e)); if (e.type === "wheel") e.preventDefault(); };
   function linkLabel(mark, m) {
     const { el } = mark;
-    el.classList.add("link");
-    el.tabIndex = 0;
-    el.setAttribute("role", "button");
+    labels.setClickable(mark, true);
     el.addEventListener("pointerdown", forward);
     el.addEventListener("wheel", forward, { passive: false });
     el.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -170,7 +183,7 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }
   for (const m of items) {
     for (const k of m.labels) { const mark = labels.poi(k); if (mark) linkLabel(mark, m); }
     if (!m.marks.length) {
-      m.pin = labels.add({ text: m.title, x: m.x, y: m.y, z: m.z + vox(2), kind: "landmark", cat: landmarkCat(m), tier: 3 });
+      m.pin = labels.add({ text: m.title, x: m.x, y: m.y, z: m.z + vox(2), kind: "landmark", cat: landmarkCat(m), tier: 3, clickable: true });
       linkLabel(m.pin, m);
     }
     m.searchText = m.pin && sameTitle(m) && addressOf(m) ? `${m.title}, ${addressOf(m)}` : m.title;
@@ -203,9 +216,10 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }
     return m.hl;
   }
   let hover = null;
+  const flashed = new Set(); // idle hints with reduced motion
   function paint() {
     for (const m of items) {
-      const on = m === hover || m === pop.open;
+      const on = m === hover || m === pop.open || flashed.has(m);
       const hl = on ? highlightMesh(m) : m.hl;
       if (hl) { hl.visible = on; hl.material = m === pop.open ? hlMatOpen : hlMat; }
     }
@@ -254,6 +268,16 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }
   });
 
   return {
+    /** Idle hints (hints.js): -> [{ anchor, sparkles (three world points on
+     *  the hover shell's top, spread out; none without a footprint), labels
+     *  (elements), flash(on) (the hover shell, reduced motion) }]. */
+    hintTargets: () => items.map((m) => {
+      if (m.mask && !m.hlGeom) m.hlGeom = highlightGeometry(m.mask, picker.cellTop);
+      return {
+        anchor: toWorld(m.x, m.y, m.z), sparkles: (m.roof ??= m.hlGeom ? roofPoints(m.hlGeom) : []), labels: m.marks.map((k) => k.el),
+        flash: (on) => { if (on) flashed.add(m); else flashed.delete(m); paint(); },
+      };
+    }),
     /** Map picker (clicks.js): a landmark's label or building. */
     picker: {
       own: ownerOf,

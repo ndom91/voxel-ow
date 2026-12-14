@@ -318,6 +318,8 @@ export function createView(renderer, L, meta, preset) {
     /** Turn the view with the followed vehicle's heading. */
     set followRotate(on) { if (follow) follow.rotate = Boolean(on); },
     get following() { return Boolean(follow); },
+    /** A flyTo is under way. */
+    get flying() { return Boolean(fly); },
     /** Once per frame after the feature hooks; true if it moved the camera. */
     stepFollow,
     /** Flight and damping, once per frame (may emit "view"). */

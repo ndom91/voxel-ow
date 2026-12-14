@@ -15,6 +15,7 @@ import { setupTraffic } from "./features/traffic/index.js";
 import { setupProps } from "./features/props/index.js";
 import { setupLamps } from "./features/lamps.js";
 import { setupFollow } from "./features/follow.js";
+import { setupHints } from "./features/hints.js";
 import { setupLandmarks } from "./features/landmarks/index.js";
 import { setupMatchday } from "./features/matchday.js";
 import { setupSmoke } from "./features/smoke.js";
@@ -168,14 +169,17 @@ async function main() {
   if (ctx.props) optional("parked-cars", () => ctx.traffic?.setObstacles(ctx.props.parked)); // walkers step round them
   ctx.landmarks = optional("landmarks", () => setupLandmarks(ctx)); // before the UI: search uses it
   ctx.follow = optional("follow", () => setupFollow(ctx)); // follow a bus or car; before the UI (its chip is a HUD box)
+  ctx.hints = optional("hints", () => setupHints(ctx)); // idle shimmer on stops and landmarks
   // Who gets a click on the map, first hit wins: planes, vehicles (buses,
-  // cars), then bus stops, then landmarks.
-  clicks.use([
+  // cars), then bus stops, then landmarks. The hints count the popovers
+  // they open (two, and the shimmer stops for good).
+  const pickers = [
     ctx.air?.picker,
     ctx.follow?.picker,
     ctx.buses?.stopPicker,
     ctx.landmarks?.picker,
-  ]);
+  ];
+  clicks.use(ctx.hints?.watch(pickers) ?? pickers);
 
   // Stats: quads of the full-detail scene, MB of all LOD levels, load and
   // mesh time to the first frame's geometry; final once every level is in.
@@ -222,7 +226,7 @@ async function main() {
       get postcard() { return ctx.postcard; },
       /** Follow a vehicle without the prompt: ("bus", tripId) | ("car", uid); -> started? follow.api: prompt, stop, state. */
       follow: Object.assign((kind, id) => ctx.follow?.start(kind, id) ?? false, { get api() { return ctx.follow; } }),
-      traffic: ctx.traffic,
+      traffic: ctx.traffic, hints: ctx.hints,
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },
     };
   }

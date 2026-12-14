@@ -149,6 +149,17 @@ const HUD_PAD = 8, HUD_DEPTH = 10; // no-go margin around HUD rects; slabs' side
 const EDGE = 4; // screen-edge margin
 const GAP = 2; // minimum space between two labels
 
+// Disclosure chevrons after the name of a clickable label (tier 2 and 3;
+// the village name keeps its look), drawn in the label's text colour.
+const CHEVRONS = {
+  2: ["XX....", "XXX...", ".XXX..", "..XXX.", "...XXX", "..XXX.", ".XXX..", "XXX...", "XX...."],
+  3: ["X...", "XX..", ".XX.", "..XX", ".XX.", "XX..", "X..."],
+};
+const chevronSvg = (rows) => {
+  const rects = rows.flatMap((r, y) => [...r].map((c, x) => (c === "X" ? `<rect x="${x}" y="${y}" width="1" height="1"/>` : ""))).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${rows[0].length}" height="${rows.length}" viewBox="0 0 ${rows[0].length} ${rows.length}" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true">${rects}</svg>`;
+};
+
 // Zoom range per kind, in screen px per metre (as the sprite labels had).
 function zoomOk(kind, pxPerM) {
   if (kind === "place") return pxPerM > 0.4 && pxPerM < 2.2; // village name only zoomed out; it would sit on the church
@@ -217,16 +228,56 @@ export function createLabels(meta, scene) {
   let sorted = [], measureDue = true, layoutDue = true, flipDue = true, visible = true;
   const anchor = new Vector3();
 
-  /** Add a place label; spec = {text, x, y, z, kind, cat?, tier?}. Returns
-   *  its handle {el, spec, shown}. */
+  /** Add a place label; spec = {text, x, y, z, kind, cat?, tier?,
+   *  clickable?}. Returns its handle {el, spec, shown}. */
   function add(spec) {
     spec = { ...spec, tier: spec.tier ?? 2, cat: CATEGORIES.includes(spec.cat) ? spec.cat : "sight" };
-    const p = { spec, ...poiElement(spec), pos: toWorld(spec.x, spec.y, spec.z), w: 0, h: 0, shown: false, at: "" };
+    const p = { spec, ...poiElement(spec), pos: toWorld(spec.x, spec.y, spec.z), w: 0, h: 0, shown: false, at: "", tab: null, chev: null };
     root.append(p.el);
     pois.push(p);
     sorted = [...pois].sort((a, b) => a.spec.tier - b.spec.tier || (PRIORITY[a.spec.kind] ?? 10) - (PRIORITY[b.spec.kind] ?? 10));
+    if (spec.clickable) setClickable(p, true);
     measureDue = layoutDue = true;
     return p;
+  }
+  const handle = (x) => (typeof x === "number" ? byIndex.get(x) : x);
+
+  // The end of a clickable label: a departure tab (bus stops with a bus
+  // soon) or else the chevron (not on the village name).
+  function setEnd(p) {
+    const box = p.el.firstChild, chev = p.el.classList.contains("clickable") && p.tab == null && p.spec.tier >= 2;
+    if (chev && !p.chev) {
+      p.chev = document.createElement("span");
+      p.chev.className = "poi-chev";
+      p.chev.innerHTML = chevronSvg(CHEVRONS[p.spec.tier === 3 ? 3 : 2]);
+      box.append(p.chev);
+    } else if (!chev && p.chev) { p.chev.remove(); p.chev = null; }
+    measureDue = layoutDue = true;
+  }
+  /** Mark a place label (handle or meta.labels index) as opening something:
+   *  pointer, hover and pressed looks, a chevron, keyboard focus. The
+   *  features whose map picker owns the label (clicks.js own()) call this. */
+  function setClickable(x, on = true) {
+    const p = handle(x);
+    if (!p || p.el.classList.contains("clickable") === on) return;
+    p.el.classList.toggle("clickable", on);
+    if (on) { p.el.tabIndex = 0; p.el.setAttribute("role", "button"); }
+    else { p.el.removeAttribute("tabindex"); p.el.removeAttribute("role"); }
+    setEnd(p);
+  }
+  /** A bus stop's departure tab: text ("4 min") or null for the chevron.
+   *  The tab has a fixed min-width, so only showing or hiding it lays the
+   *  labels out again. */
+  function setTab(x, text) {
+    const p = handle(x);
+    if (!p || (text ?? null) === (p.tab?.textContent ?? null)) return;
+    if (text == null) { p.tab.remove(); p.tab = null; setEnd(p); return; }
+    if (p.tab) { p.tab.textContent = text; return; }
+    p.tab = document.createElement("span");
+    p.tab.className = "poi-tab";
+    p.tab.textContent = text;
+    p.el.firstChild.append(p.tab);
+    setEnd(p);
   }
   meta.labels.forEach((lab, k) => { if (lab.kind !== "street") byIndex.set(k, add(lab)); });
 
@@ -333,7 +384,7 @@ export function createLabels(meta, scene) {
   let minGap = 0, lastLayout = -Infinity;
 
   return {
-    group, root, update, add,
+    group, root, update, add, setClickable, setTab,
     /** At most one full layout per ms (follow mode moves the view every
      *  frame); in between, shown labels only move with their places. 0: off. */
     throttle(ms) { minGap = ms; layoutDue = true; },
