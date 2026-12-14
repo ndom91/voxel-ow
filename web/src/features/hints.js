@@ -8,8 +8,9 @@
 // opened two popovers by clicking things on the map. Not while following a
 // vehicle, during a flight, with a popover open or the tab hidden, nor with
 // Settings -> Hinweise off. A pass takes the things in view nearest the
-// screen centre (at most 6), 120 ms apart. With reduced motion it's a 600 ms
-// static highlight instead (labels in hover yellow, landmark hover shells).
+// screen centre (at most 6), in random order about half a second apart.
+// With reduced motion it's a 600 ms static highlight instead (labels in
+// hover yellow, landmark hover shells).
 import { CanvasTexture, Group, NearestFilter, SRGBColorSpace, Sprite, SpriteMaterial, Vector3 } from "three";
 import { every, invalidate, onFrame, signal } from "../core/frame.js";
 
@@ -18,8 +19,12 @@ const IDLE_MS = 20e3; // later passes after this long without input...
 const GAP_MS = 60e3; // ...and at most one per this
 const PER_SESSION = 3;
 const LEARN_OPENS = 2; // map popovers opened by clicks before hints stop for good
-const MAX_ITEMS = 6, ITEM_MS = 120; // things per pass, stagger
-const SPARK_MS = 160, FRAME_MS = 80; // sparkles per thing are this far apart; each frame lasts this
+const MAX_ITEMS = 6; // things per pass
+// Things start in random order, ITEM_MS + up to ITEM_JITTER_MS apart, so
+// neighbouring stops never twinkle together; a thing's own sparkles are
+// SPARK_MS + up to SPARK_JITTER_MS apart. Each sparkle frame lasts FRAME_MS.
+const ITEM_MS = 450, ITEM_JITTER_MS = 300;
+const SPARK_MS = 120, SPARK_JITTER_MS = 120, FRAME_MS = 80;
 const STILL_MS = 600; // reduced motion: static highlight
 const ART_PX = 2; // screen px per sparkle pixel, at any zoom
 const SPLASH_GONE = { dive: 2400, fast: 1250, reduce: 300 }; // index.html removes the splash after this
@@ -49,6 +54,16 @@ function read(storage, key) {
 }
 function write(storage, key, value) {
   try { storage.setItem(key, value); } catch { /* ignore */ }
+}
+
+// A copy of list in random order (Fisher-Yates).
+function shuffled(list) {
+  const out = [...list];
+  for (let k = out.length - 1; k > 0; k--) {
+    const r = Math.floor(Math.random() * (k + 1));
+    [out[k], out[r]] = [out[r], out[k]];
+  }
+  return out;
 }
 
 /** -> { watch(pickers), run(), state() } */
@@ -109,11 +124,18 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
       busyUntil = t0 + STILL_MS * slow;
       return items.length;
     }
-    items.forEach((x, k) => {
-      const at = t0 + k * ITEM_MS * slow;
-      x.sparkles.forEach((p, q) => sparks.push({ p, start: at + q * SPARK_MS * slow, frame: FRAME_MS * slow, sprite: null }));
-    });
-    busyUntil = t0 + ((items.length - 1) * ITEM_MS + 2 * SPARK_MS + 3 * FRAME_MS) * slow;
+    const gap = (base, jitter) => (base + Math.random() * jitter) * slow;
+    let at = t0, last = t0;
+    for (const x of shuffled(items)) {
+      let start = at;
+      for (const p of x.sparkles) {
+        sparks.push({ p, start, frame: FRAME_MS * slow, sprite: null });
+        last = Math.max(last, start);
+        start += gap(SPARK_MS, SPARK_JITTER_MS);
+      }
+      at += gap(ITEM_MS, ITEM_JITTER_MS);
+    }
+    busyUntil = last + 3 * FRAME_MS * slow;
     invalidate();
     return items.length;
   }
