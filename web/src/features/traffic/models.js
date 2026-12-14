@@ -63,26 +63,48 @@ export function carVoxels() {
   return { sx, sy, sz, vol, lit, glow };
 }
 
+/** Umbrella canopies in rain (instance colours, sRGB 0..255). */
+export const UMBRELLA_COLORS = [
+  [204, 44, 44], [40, 84, 170], [236, 196, 52], [34, 36, 40], [44, 132, 92], [222, 104, 150], [240, 240, 232], [236, 120, 40],
+];
+
 // A ~1.75 m figure, 2 voxels deep (x, facing +x) and 3 wide; pose 0 stands,
-// pose 1 is mid-stride.
-export function pedVoxels(pose) {
-  const C = { shoe: [52, 40, 34], legs: [52, 60, 82], skin: [232, 186, 150], hair: [86, 60, 40] };
-  const { sx, sy, sz, vol, set } = volume(2, 3, 7);
+// pose 1 is mid-stride. With an umbrella: a dark coat, and an open canopy
+// (the instance colour) over the head on a shaft from the right shoulder.
+export function pedVoxels(pose, umbrella = false) {
+  const C = { shoe: [52, 40, 34], legs: [52, 60, 82], skin: [232, 186, 150], hair: [86, 60, 40], coat: [62, 70, 84], shaft: [40, 40, 44] };
+  // The umbrella needs a wider volume; the figure stays centred in it.
+  const { sx, sy, sz, vol, set: put } = umbrella ? volume(6, 5, 11) : volume(2, 3, 7);
+  const ox = umbrella ? 2 : 0, oy = umbrella ? 1 : 0;
+  const set = (x, y, z, c) => put(x + ox, y + oy, z, c);
+  const body = umbrella ? C.coat : SLOT;
   for (const y of [0, 2]) {
-    for (let x = 0; x < sx; x++) {
+    for (let x = 0; x < 2; x++) {
       // Stride: left leg forward, right leg back at the feet.
       const foot = pose === 0 || (y === 0 ? x === 1 : x === 0);
       if (foot) set(x, y, 0, C.shoe);
       set(x, y, 1, C.legs);
     }
   }
-  for (let x = 0; x < sx; x++) for (let y = 0; y < sy; y++) {
-    set(x, y, 2, C.legs);
-    set(x, y, 3, SLOT);
-    set(x, y, 4, SLOT);
+  for (let x = 0; x < 2; x++) for (let y = 0; y < 3; y++) {
+    set(x, y, 2, umbrella ? C.coat : C.legs);
+    set(x, y, 3, body);
+    set(x, y, 4, body);
   }
   set(1, 1, 5, C.skin); set(0, 1, 5, C.hair);
   set(1, 1, 6, C.hair); set(0, 1, 6, C.hair);
+  if (umbrella) {
+    for (let z = 5; z <= 8; z++) put(3, 3, z, C.shaft);
+    // Canopy: a 6 x 5 ring without corners at z 9, a 4 x 3 dome at z 10,
+    // and rib tips dropping to z 8 next to the cut corners.
+    for (let x = 0; x < sx; x++) for (let y = 0; y < sy; y++) {
+      const ex = x === 0 || x === sx - 1, ey = y === 0 || y === sy - 1;
+      if (!(ex && ey)) put(x, y, 9, SLOT);
+      if (!ex && !ey) put(x, y, 10, SLOT);
+      const nx = x === 1 || x === sx - 2, ny = y === 1 || y === sy - 2;
+      if ((ex && ny) || (ey && nx)) put(x, y, 8, SLOT);
+    }
+  }
   return { sx, sy, sz, vol, lit: new Map(), glow: new Map() };
 }
 

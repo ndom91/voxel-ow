@@ -5,6 +5,7 @@ import { fmtHM } from "../../core/clock.js";
 import { U } from "../../core/grid.js";
 import { RAD, rgbCss } from "../../core/util.js";
 import { canvasTexture, drawCanvas, drawPill, labelSprite, textWidth } from "../../render/sprites.js";
+import { HOME } from "../../view.js";
 
 const LINE_COLORS = { "FB-71": [214, 52, 44], "FB-70": [28, 110, 196], "FB-40": [36, 150, 72] };
 const LINE_OTHER = [226, 136, 24];
@@ -33,20 +34,18 @@ export function busLabel(line, dest) {
     g.font = fontB; g.fillStyle = "#fff"; g.fillText(line, 6 + pad, bh / 2 + 1);
     g.font = font; g.fillStyle = "#1f232a"; g.fillText(text, 6 + lw + pad, bh / 2 + 1);
   });
-  // Depth-tested (labelSprite draws on top), so houses in front hide it;
-  // it floats 1.2 m above the roof, and the offset keeps the roof's own
-  // voxels from nibbling at its tail.
-  const s = labelSprite(canvasTexture(c), w, h, "bus", 11);
-  Object.assign(s.material, { depthTest: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
-  return s;
+  // Drawn on top (labelSprite); buses/index.js hides it when a house is in
+  // the way, so it never gets cut by roofs.
+  return labelSprite(canvasTexture(c), w, h, "bus", 11);
 }
 
 // Physical departure board: pole + housing + canvas display, facing the
-// default camera (azimuth 35 deg, from the south-east). A 2.4 m display (big
+// start view's camera (BOARD_AZ, view.js HOME). A 2.4 m display (big
 // for real life, but it has to read in the diorama) on a ~2.8 m pole;
 // scaleBoard() enlarges the panel (not the pole) when zoomed out until it
 // is about 220 px wide, up to 5x.
 export const BOARD_W_M = 2.4;
+export const BOARD_AZ = HOME.az;
 export function makeBoard(stop) {
   const W = BOARD_W_M * U, H = 1.6 * U, bottom = 2.0 * U, th = 0.16 * U;
   const canvas = document.createElement("canvas");
@@ -55,7 +54,7 @@ export function makeBoard(stop) {
   tex.colorSpace = SRGBColorSpace;
   tex.anisotropy = 8;
   const rig = new Group();
-  rig.rotation.y = 35 * RAD;
+  rig.rotation.y = BOARD_AZ * RAD;
   const metal = new MeshLambertMaterial({ color: 0x3a3f47 });
   const pole = new Mesh(new BoxGeometry(0.16 * U, 1, 0.16 * U), metal);
   pole.position.z = -th / 2 - 0.08 * U;

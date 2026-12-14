@@ -28,7 +28,9 @@ export { GLOW_LAMP } from "./mesh-core.js";
 // hysteresis. The shadow pass goes one level coarser below 3 px.
 const LEVEL_PX = [1.5, 0.75], SHADOW_PX = 3, HYST = 0.2;
 const params = new URLSearchParams(location.search);
+// ?lod=0: full detail only; ?lod=1 / ?lod=2: pin that level (comparisons).
 const LOD_ON = params.get("lod") !== "0";
+const LOD_PIN = /^[12]$/.test(params.get("lod") ?? "") ? +params.get("lod") : -1;
 
 // ---- worker pool, started before the build data arrives (startMeshWorkers)
 let pool = null;
@@ -171,6 +173,7 @@ function modelGeometry(model, L, B) {
 // Level for a cell size of ppu screen px, from level cur with hysteresis
 // (cur < 0: none).
 function levelFor(ppu, cur, levels) {
+  if (LOD_PIN >= 0) return Math.min(LOD_PIN, levels - 1);
   if (cur < 0) { let l = 0; while (l < levels - 1 && ppu < LEVEL_PX[l]) l++; return l; }
   let l = cur;
   while (l < levels - 1 && ppu < LEVEL_PX[l] * (1 - HYST)) l++;

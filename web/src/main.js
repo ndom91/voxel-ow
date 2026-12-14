@@ -167,6 +167,8 @@ async function main() {
       get viewVersion() { return nav.version; },
       get frames() { return frameCount(); },
       applySettings: (s) => settings.set(s, false),
+      /** Weather override on any clock: "rain" | "snow" | "fog" | "clear", or "auto" / null for live weather; amount 0..1. */
+      setWeather: (kind, amount) => weather.set(kind ?? "auto", amount),
       invalidate, capture: ctx.capture, onFrame,
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },
     };

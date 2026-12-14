@@ -17,6 +17,7 @@ const longDay = (ms) => new Intl.DateTimeFormat(LOCALE[lang()], { timeZone: "Eur
 export function setupClockUI(root, { clock, meta, weather, settings, buses, nav }) {
   const input = $("clockInput"), panel = $("clockPanel"), chip = $("clockChip");
   const modeBtns = [...panel.querySelectorAll("[data-mode]")], speedBtns = [...panel.querySelectorAll("[data-speed]")];
+  const weatherBtns = [...panel.querySelectorAll("[data-weather]")];
   const customBtn = modeBtns.find((b) => b.dataset.mode === "custom");
 
   // ---- clock slab
@@ -40,15 +41,16 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
       else b.replaceChildren(clock.speed > 1 ? `${t("clock.badgeCustom")} ${clock.speed}×` : t("clock.badgeCustom"));
       chip.setAttribute("aria-label", t("clock.aria", { mode: t(clock.live ? "clock.ariaLive" : "clock.ariaCustom") }));
     }
-    // Weather only applies to the live clock (weather.active is null otherwise).
+    // Live weather only applies to the live clock; a Wetter override to any.
     const w = weather.active;
-    const key = w ? `${Math.round(w.temp)}|${w.code}|${lang()}` : "";
+    // A forced Wetter choice has no temperature (temp null): text only.
+    const hasTemp = Boolean(w) && Number.isFinite(w.temp);
+    const key = w ? `${hasTemp ? Math.round(w.temp) : "-"}|${w.code}|${lang()}` : "";
     if (key !== lastWeather) {
       lastWeather = key;
-      const temp = w ? t("weather.temp", { temp: fmtNum(Math.round(w.temp)) }) : "";
       const text = w ? tOr(`weather.${w.code}`, "") : "";
-      $("weatherTemp").textContent = w ? ` · ${temp}` : "";
-      $("weatherText").textContent = text ? `, ${text}` : "";
+      $("weatherTemp").textContent = hasTemp ? ` · ${t("weather.temp", { temp: fmtNum(Math.round(w.temp)) })}` : "";
+      $("weatherText").textContent = text ? `${hasTemp ? "," : " ·"} ${text}` : "";
       chip.querySelector(".clock-sub").classList.toggle("has-weather", Boolean(w));
     }
   }
@@ -57,6 +59,7 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
   function syncPanel() {
     setRadios(modeBtns, (b) => (b.dataset.mode === "live") === clock.live);
     setRadios(speedBtns, (b) => +b.dataset.speed === clock.speed);
+    setRadios(weatherBtns, (b) => b.dataset.weather === weather.kind);
     if (document.activeElement !== input) input.value = fmtVillageTime(clock.ms());
   }
   // In Live, a step or a jump switches to Eigene Zeit; flash that key.
@@ -70,6 +73,7 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
   for (const b of modeBtns) b.addEventListener("click", () => (b.dataset.mode === "live" ? clock.goLive() : clock.set(clock.ms())));
   for (const b of panel.querySelectorAll("[data-step]")) b.addEventListener("click", () => { leavingLive(); clock.set(clock.ms() + +b.dataset.step); });
   for (const b of speedBtns) b.addEventListener("click", () => clock.setSpeed(+b.dataset.speed));
+  for (const b of weatherBtns) b.addEventListener("click", () => weather.set(b.dataset.weather));
   for (const g of panel.querySelectorAll('[role="radiogroup"]')) radioKeys(g);
   for (const b of panel.querySelectorAll(".key")) wire(b, "hi75-soft");
   input.addEventListener("change", (e) => {
@@ -161,7 +165,7 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
 
   on("clock", () => { render(true); if (!panel.hidden) syncPanel(); });
   on("settings", () => { render(true); renderBus(); });
-  on("weather", () => render(true));
+  on("weather", () => { render(true); if (!panel.hidden) syncPanel(); });
   on("lang", () => { lastBadge = ""; lastWeather = null; matchKey = ""; busKey = ""; render(true); renderBus(); });
   every(250, () => render(false));
   render(true);

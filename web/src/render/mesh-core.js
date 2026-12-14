@@ -382,12 +382,14 @@ export const LOD_FACTORS = [1, 2, 4];
 /**
  * f x f downsample of layer rows for a coarse LOD: rows [c0, c1) of the
  * (n / f)-cell grid, from a band of the fine grid (offset J0, which must hold
- * rows [c0 * f, c1 * f)). Each coarse cell takes all its column values from
- * one of its fine cells: the one whose column top ranks at 30 % from the top
+ * rows [c0 * f, c1 * f)). Each coarse cell takes its column values from one
+ * of its fine cells: the one whose column top ranks at 30 % from the top
  * (2x2: the second highest), so a building or tree covering a good part of
  * the block survives and a lone cell doesn't; the floating segment likewise
- * by its top. Of the facade flags only the windows stay (they light up at
- * night); doors and Fachwerk are sub-pixel at these zooms.
+ * by its top. The height is the rounded mean over the block's cells of the
+ * same kind (building tops, or ground terrain), so sloped roofs and terrain
+ * don't rise when the level switches. Of the facade flags only the windows
+ * stay (they light up at night); doors and Fachwerk are sub-pixel here.
  */
 export function downsample(L, n, J0, c0, c1, f) {
   const m = n / f, rows = c1 - c0, OFF = J0 * n, ff = f * f, R = Math.floor(ff * 0.3);
@@ -427,8 +429,24 @@ export function downsample(L, n, J0, c0, c1, f) {
         ks[q] = k; hs[q] = terr[k] > top[k] ? terr[k] : top[k];
       }
       const s = ranked(), o = y * m + x;
-      out.terr[o] = terr[s]; out.top[o] = top[s]; out.eave[o] = eave[s];
       const house = top[s] > terr[s];
+      // Mean height of the block's cells of the surviving kind, rounded half
+      // to even: a 2x2 block across one roof step (mean x.5) would otherwise
+      // always round up, and the roof would still rise.
+      let hsum = 0, hn = 0;
+      for (let q = 0; q < ff; q++) {
+        const k = ks[q];
+        if ((top[k] > terr[k]) === house) { hsum += house ? top[k] : terr[k]; hn++; }
+      }
+      const hm = hsum / hn;
+      let h = Math.round(hm);
+      if (h - hm === 0.5 && h & 1) h--;
+      if (house) {
+        const t = Math.max(h, terr[s] + 1);
+        out.terr[o] = terr[s]; out.top[o] = t; out.eave[o] = Math.min(eave[s], t);
+      } else {
+        out.terr[o] = h; out.top[o] = Math.min(top[s], h); out.eave[o] = eave[s];
+      }
       out.roof[o] = house ? mode(roof, true, roof[s]) : roof[s];
       out.wall[o] = wall[s];
       out.ground[o] = house ? ground[s] : mode(ground, false, ground[s]);

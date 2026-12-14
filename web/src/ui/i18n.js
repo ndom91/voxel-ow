@@ -25,7 +25,7 @@ const LOCALE = { de: "de-DE", en: "en-GB" };
 
 const I18N = {
   de: {
-    doc: { title: "Ober-Wöllstadt als Voxel-Diorama" },
+    doc: { title: "Voxel-Wöllstadt" },
     clock: {
       title: "Dorfuhr: Datum und Uhrzeit ändern",
       aria: "Dorfuhr, {mode}. Datum und Uhrzeit ändern",
@@ -38,6 +38,8 @@ const I18N = {
       dayBack: "−1 Tag", hourBack: "−1 Std.", hourFwd: "+1 Std.", dayFwd: "+1 Tag",
       dayBackTitle: "Einen Tag zurück", hourBackTitle: "Eine Stunde zurück", hourFwdTitle: "Eine Stunde vor", dayFwdTitle: "Einen Tag vor",
       speed: "Tempo", speedGroup: "Uhrtempo",
+      weather: "Wetter", weatherAuto: "Auto", weatherClear: "Klar", weatherRain: "Regen", weatherSnow: "Schnee",
+      weatherAutoTitle: "Echtes Wetter (Open-Meteo) zur Live-Zeit, keins bei eigener Zeit",
       jump: "Springen zu",
       jumpGame: "Nächstes Heimspiel",
       jumpRush: "Montag 07:30, Berufsverkehr",
@@ -153,7 +155,7 @@ const I18N = {
     },
   },
   en: {
-    doc: { title: "Ober-Wöllstadt voxel diorama" },
+    doc: { title: "Voxel-Wöllstadt" },
     clock: {
       title: "Village clock: change date and time",
       aria: "Village clock, {mode}. Change date and time",
@@ -166,6 +168,8 @@ const I18N = {
       dayBack: "−1 d", hourBack: "−1 h", hourFwd: "+1 h", dayFwd: "+1 d",
       dayBackTitle: "One day back", hourBackTitle: "One hour back", hourFwdTitle: "One hour forward", dayFwdTitle: "One day forward",
       speed: "Speed", speedGroup: "Clock speed",
+      weather: "Weather", weatherAuto: "Auto", weatherClear: "Clear", weatherRain: "Rain", weatherSnow: "Snow",
+      weatherAutoTitle: "Real weather (Open-Meteo) on the live clock, none on a custom time",
       jump: "Jump to",
       jumpGame: "Next home game",
       jumpRush: "Monday 07:30, rush hour",
