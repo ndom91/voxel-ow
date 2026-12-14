@@ -28,6 +28,7 @@ import {
   Points, PointsMaterial, Sprite, SpriteMaterial, SRGBColorSpace,
 } from "three";
 import { villageHour } from "../core/clock.js";
+import { DI, DJ, FLAG_DOOR, FLAG_FACHWERK, FLAG_WINDOWS, doorDir, tileAt, turnedPoint, withTileOffsets } from "../core/contract.js";
 import { on } from "../core/events.js";
 import { every, invalidate, onFrame } from "../core/frame.js";
 import { N, U, inGrid, toWorld, vox } from "../core/grid.js";
@@ -39,7 +40,7 @@ import { HOME } from "../view.js";
 import { toCell } from "./buses/route.js";
 import { decodeFootprint, inFootprint } from "./landmarks/pick.js";
 import { greedyMesh } from "./props/models.js";
-import { DI, DJ, doorRuns, hash } from "./props/place.js";
+import { doorRuns, hash } from "./props/place.js";
 import { trafficMaterial } from "./traffic/index.js";
 
 // ---- shares, colours, times
@@ -90,7 +91,7 @@ function frame(L, w, h, at) {
 }
 function tileFrame(t, id, bytes, names) {
   const a = (t.a * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-  const f = frame(tileLayers(t, bytes, names, 0).L, t.w, t.h, (x, y) => [t.x + x * c - y * s, t.y + x * s + y * c]);
+  const f = frame(tileLayers(t, bytes, names, 0).L, t.w, t.h, turnedPoint(t));
   f.id = id;
   f.local = (i, j) => { const dx = i - t.x, dy = j - t.y; return [dx * c + dy * s, -dx * s + dy * c]; };
   return f;
@@ -152,13 +153,10 @@ export function setupAdvent(ctx) {
   let offs = null;
   const tileOf = (i, j) => {
     if (!meta.tiles || !meta.tileBytes || !L.tile_lo || !L.tile_hi) return null;
-    const id = L.tile_lo[j * N + i] + 256 * L.tile_hi[j * N + i] - 1;
+    const id = tileAt(L, j * N + i);
     if (id < 0) return null;
-    if (!offs) {
-      let o = 0;
-      offs = meta.tiles.map((t) => { const r = o; o += meta.tile_layers.length * t.w * t.h; return r; });
-    }
-    if (!tiles.has(id)) tiles.set(id, tileFrame({ ...meta.tiles[id], off: offs[id] }, id, meta.tileBytes, meta.tile_layers));
+    offs ??= withTileOffsets(meta.tiles, meta.tile_layers);
+    if (!tiles.has(id)) tiles.set(id, tileFrame(offs[id], id, meta.tileBytes, meta.tile_layers));
     return tiles.get(id);
   };
 
@@ -172,15 +170,15 @@ export function setupAdvent(ctx) {
     for (let y = Math.max(0, Math.floor(ly - 6)); y <= Math.min(T.h - 1, ly + 6); y++) {
       for (let x = Math.max(0, Math.floor(lx - 6)); x <= Math.min(T.w - 1, lx + 6); x++) {
         const f = T.L.flags[T.k(x, y)];
-        if (!(f & 4)) continue;
+        if (!(f & FLAG_DOOR)) continue;
         const dist = Math.hypot(x + 0.5 - lx, y + 0.5 - ly);
-        if (dist < bd) { bd = dist; best = [x, y, (f >> 3) & 3]; }
+        if (dist < bd) { bd = dist; best = [x, y, doorDir(f)]; }
       }
     }
     if (!best) return null;
     let [x, y, d] = best;
     const [tx, ty] = axis(d);
-    while (T.inside(x - tx, y - ty) && T.L.flags[T.k(x - tx, y - ty)] & 4) { x -= tx; y -= ty; }
+    while (T.inside(x - tx, y - ty) && T.L.flags[T.k(x - tx, y - ty)] & FLAG_DOOR) { x -= tx; y -= ty; }
     return { F: T, x, y, d };
   }
 
@@ -216,19 +214,19 @@ export function setupAdvent(ctx) {
   // { x, y, z } on the glass, or null. The bays are laid out as mesh-core.js does.
   function windowFor(F, x, y, d, seed) {
     const { L: T } = F, f0 = T.flags[F.k(x, y)];
-    if (!(f0 & 1)) return null;
+    if (!(f0 & FLAG_WINDOWS)) return null;
     const [tx, ty] = axis(d);
     let back = 0, fwd = 0;
     while (back < CAP && F.house(x - tx * (back + 1), y - ty * (back + 1))) back++;
     while (fwd < CAP && F.house(x + tx * (fwd + 1), y + ty * (fwd + 1))) fwd++;
     const len = back + fwd + 1, sx = x - tx * back, sy = y - ty * back;
     let lo = 0, hi = len - 1;
-    if (f0 & 2 && FS.FINE && hi - lo - 2 * FS.BRACE >= FS.PITCH) { lo = FS.BRACE; hi = len - 1 - FS.BRACE; }
+    if (f0 & FLAG_FACHWERK && FS.FINE && hi - lo - 2 * FS.BRACE >= FS.PITCH) { lo = FS.BRACE; hi = len - 1 - FS.BRACE; }
     const nb = Math.floor((hi - lo) / FS.PITCH), off = lo + ((hi - lo - nb * FS.PITCH) >> 1);
     const doorNear = (cx, cy) => {
       for (let s = -FS.WIN_W; s <= FS.WIN_W; s++) {
         const a = cx + tx * s, b = cy + ty * s;
-        if (F.inside(a, b) && (T.flags[F.k(a, b)] & 4) && ((T.flags[F.k(a, b)] >> 3) & 3) === d) return true;
+        if (F.inside(a, b) && (T.flags[F.k(a, b)] & FLAG_DOOR) && doorDir(T.flags[F.k(a, b)]) === d) return true;
       }
       return false;
     };
@@ -240,7 +238,7 @@ export function setupAdvent(ctx) {
         const good = cells.every(([a, c]) => {
           if (!F.house(a, c) || F.bld(a + DI[d], c + DJ[d])) return false;
           const k = F.k(a, c);
-          if (!(T.flags[k] & 1) || (fl === 0 && doorNear(a, c))) return false;
+          if (!(T.flags[k] & FLAG_WINDOWS) || (fl === 0 && doorNear(a, c))) return false;
           return T.terr[k] + fl * FS.STOREY + FS.SILL + FS.WIN_H <= T.eave[k] - 1;
         });
         if (good) spots.push({ cells, fl });

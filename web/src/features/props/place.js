@@ -17,6 +17,7 @@
 //   shop nearest to it.
 // - Snowmen: 2-4 front lawns in front of a door (index.js shows them only
 //   under a snow cover).
+import { DI, DJ, FLAG_DOOR, doorDir } from "../../core/contract.js";
 import { N, U } from "../../core/grid.js";
 import { buildGraph, pointOn } from "../traffic/graph.js";
 
@@ -104,15 +105,14 @@ function addFootprint(set, fp) {
 /** Houses: one per door run in the flags layer (the run's first cell),
  *  {x, y: the door's outer face centre, i, j, d: direction (0 +i, 1 -i,
  *  2 +j, 3 -j)}. eachCell([x, y]) sees every door cell's face. */
-export const DI = [1, -1, 0, 0], DJ = [0, 0, 1, -1];
 export function doorRuns(flags, eachCell) {
   const houses = [];
   if (flags) for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
     const k = j * N + i, f = flags[k];
-    if (!(f & 4)) continue;
-    const d = (f >> 3) & 3, x = i + 0.5 + DI[d] * 0.5, y = j + 0.5 + DJ[d] * 0.5;
+    if (!(f & FLAG_DOOR)) continue;
+    const d = doorDir(f), x = i + 0.5 + DI[d] * 0.5, y = j + 0.5 + DJ[d] * 0.5;
     eachCell?.([x, y]);
-    if (!(flags[d < 2 ? k - N : k - 1] & 4)) houses.push({ x, y, i, j, d });
+    if (!(flags[d < 2 ? k - N : k - 1] & FLAG_DOOR)) houses.push({ x, y, i, j, d });
   }
   return houses;
 }

@@ -39,6 +39,7 @@ import { on } from "../../core/events.js";
 import { invalidate, onBeforeDraw, onFrame } from "../../core/frame.js";
 import { RES, U, heightAt, wx, wz } from "../../core/grid.js";
 import { voxelMaterial } from "../../render/material.js";
+import { replaceOnce } from "../../render/patch.js";
 import { CAR_L, CAR_W } from "../props/place.js";
 import { PEAK_CARS, PEAK_PEDS, targets } from "./density.js";
 import { buildGraph, endNode, nearestSegment, pickWeighted, pointOn, sampleRoute, segmentIndex, startNode, tangent, walksOffRoads } from "./graph.js";
@@ -90,10 +91,10 @@ export function trafficMaterial(base, cacheKey = "traffic-voxel") {
   m.onBeforeCompile = (s, r) => {
     compile(s, r);
     Object.assign(s.uniforms, base.userData.uniforms);
-    s.vertexShader = s.vertexShader.replace("#include <color_vertex>", `vColor = color;
+    s.vertexShader = replaceOnce(s.vertexShader, "#include <color_vertex>", `vColor = color;
 #ifdef USE_INSTANCING_COLOR
 if (min(min(color.r, color.g), color.b) > 0.996) vColor.rgb *= instanceColor;
-#endif`);
+#endif`, "traffic instance colour");
   };
   m.customProgramCacheKey = () => cacheKey;
   return m;

@@ -8,6 +8,7 @@
 import { BufferGeometry, Float32BufferAttribute, Mesh, Raycaster, Vector2, Vector3 } from "three";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame, signal } from "../../core/frame.js";
+import { tileAt, turnedPoint, withTileOffsets } from "../../core/contract.js";
 import { N, gridI, gridJ, inGrid, toWorld, vox } from "../../core/grid.js";
 import { HL_HOVER, HL_OPEN, highlightMaterial } from "../../render/highlight.js";
 import { tileLayers } from "../../render/mesh-core.js";
@@ -56,13 +57,6 @@ function highlightGeometry(f, cellTop) {
     (x, y) => (inGrid(f.i + x, f.j + y) ? cellTop(f.i + x, f.j + y) : 0), (x, y, z) => toWorld(f.i + x, f.j + y, z).toArray());
 }
 
-// Grid point (x, y) of a turned frame {x, y, a} (house tile, turned model) ->
-// fractional world cell.
-function turnedPoint(t) {
-  const a = (t.a * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-  return (x, y) => [t.x + x * c - y * s, t.y + x * s + y * c];
-}
-
 /**
  * Straight hover shells, built while the layers they need are still there
  * (setup): for a landmark whose building is drawn by a house tile, the tile
@@ -74,7 +68,7 @@ function turnedPoint(t) {
 function straightShell(f, meta, L, picker) {
   if (!f) return null;
   const at = (wx, wy) => { const i = Math.floor(wx), j = Math.floor(wy); return inGrid(i, j) ? j * N + i : -1; };
-  const marked = (k) => L.tile_lo && L.tile_hi && (L.tile_lo[k] | (L.tile_hi[k] << 8));
+  const marked = (k) => L.tile_lo && L.tile_hi && tileAt(L, k) >= 0;
   // Height the world draws at a cell: tiled houses are open ground there.
   const worldTop = (k) => (k < 0 ? 0 : marked(k) ? L.terr[k] : picker.cellTop(k % N, (k - (k % N)) / N));
   // Turned model under the footprint.
@@ -102,17 +96,15 @@ function straightShell(f, meta, L, picker) {
   const ids = new Set();
   for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
     if (!f.bits[y * f.w + x] || !inGrid(f.i + x, f.j + y)) continue;
-    const t = marked((f.j + y) * N + f.i + x);
-    if (t) ids.add(t - 1);
+    const id = tileAt(L, (f.j + y) * N + f.i + x);
+    if (id >= 0) ids.add(id);
   }
   if (!ids.size) return null;
   const geoms = [];
-  const names = meta.tile_layers, per = names.length;
-  let off = 0;
-  const offs = meta.tiles.map((t) => { const o = off; off += per * t.w * t.h; return o; });
+  const offs = withTileOffsets(meta.tiles, meta.tile_layers);
   for (const id of ids) {
-    const t = meta.tiles[id];
-    const { terr, top } = tileLayers({ ...t, off: offs[id] }, meta.tileBytes, names, 0).L;
+    const t = offs[id];
+    const { terr, top } = tileLayers(t, meta.tileBytes, meta.tile_layers, 0).L;
     const wp = turnedPoint(t);
     const inside = (x, y) => x >= 0 && y >= 0 && x < t.w && y < t.h;
     const isB = (x, y) => inside(x, y) && top[y * t.w + x] > terr[y * t.w + x];

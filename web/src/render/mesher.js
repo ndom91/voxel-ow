@@ -28,9 +28,10 @@
 import {
   BufferAttribute, BufferGeometry, Box3, InterleavedBuffer, InterleavedBufferAttribute, Mesh, MeshBasicMaterial, Scene, Sphere, Vector3, WebGLRenderTarget,
 } from "three";
+import { TILE_MARK, tileSize as tileSizeOf, withTileOffsets } from "../core/contract.js";
 import { gunzip, base64Bytes } from "../core/data.js";
 import { N, U, wx, wz } from "../core/grid.js";
-import { Builder, LOD_FACTORS, TILE_MARK, TileBuilder, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, snowClasser, tileChunk, tileMesher } from "./mesh-core.js";
+import { Builder, LOD_FACTORS, TileBuilder, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk, snowClasser, tileChunk, tileMesher } from "./mesh-core.js";
 import { voxelMaterial } from "./material.js";
 import MeshWorker from "./mesh-worker.js?worker&inline";
 
@@ -229,8 +230,8 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   const levels = LOD_ON && lodOk(N, U) ? LOD_FACTORS.length : 1;
   let layers = { ...L }; // main.js drops the layers it no longer needs from L; ours go once all is meshed
   // House tiles, each with the offset of its layers in meta.tileBytes.
-  const tileSize = (t) => meta.tile_layers.length * t.w * t.h;
-  const withOffsets = (ts) => { let off = 0; return ts.map((t) => { const o = { ...t, off }; off += tileSize(t); return o; }); };
+  const tileSize = (t) => tileSizeOf(t, meta.tile_layers);
+  const withOffsets = (ts) => withTileOffsets(ts, meta.tile_layers);
   let tiles = null;
   if (TILES_ON && meta.tiles?.length && meta.tileBytes && L.tile_lo && L.tile_hi) tiles = withOffsets(meta.tiles);
   else for (const k of TILE_MARK) delete layers[k];

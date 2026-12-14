@@ -3,21 +3,16 @@
 // in as arguments, so it runs the same in a worker, which never sees
 // initGrid().
 
+import { DI, DJ, DOOR_DIR_SHIFT, FLAG_BOXES, FLAG_DOOR, FLAG_FACHWERK, FLAG_WINDOWS, SHUTTER_SHIFT, TILE_MARK } from "../core/contract.js";
+
 // Face index, shared by the mesher, the vertex encoding and the shader:
 // 0 = east (+i, +X), 1 = west, 2 = north (+j, -Z), 3 = south, 4 = up, 5 = down.
-// Matches the door direction in the flags layer.
-const DI = [1, -1, 0, 0], DJ = [0, 0, 1, -1];
-// Flags bits (docs/data-contract.md, FLAG_* in pipeline/build.py): bits 3-4
-// door direction, bits 5-6 shutter colour (0 none, k = palette "shutter<k>").
-const FLAG_WINDOWS = 1, FLAG_FACHWERK = 2, FLAG_DOOR = 4, FLAG_BOXES = 128;
-const SHUTTER_SHIFT = 5;
+// Matches the door direction in the flags layer (DI/DJ, core/contract.js).
 const BOX_SHARE = 60; // % of street-facing ground-floor windows with a flower box
 const FACE_ANGLE = [0, Math.PI, Math.PI / 2, 1.5 * Math.PI]; // face index -> normal, radians from +i towards +j
 
 /** Layers the chunk mesher reads (wdir is optional: older builds lack it). */
 export const MESH_LAYERS = ["terr", "top", "eave", "roof", "wall", "ground", "flags", "cb", "ct", "cc", "wdir"];
-/** House tile marker layers (docs/data-contract.md, "House tiles"). */
-export const TILE_MARK = ["tile_lo", "tile_hi"];
 /** Layers whose facade walk (isHouse) reaches up to wallCap(U) cells along a
  *  wall; the tile marker clears top and flags, so it comes along. */
 export const WALK_LAYERS = ["terr", "top", "flags", ...TILE_MARK];
@@ -257,7 +252,7 @@ export function makeMesher(L, P, newBuilder, CHUNK, { n: N, nh: NH = N, U, J0 = 
   const isDoor = (i, j, d) => {
     if (i < 0 || j < 0 || i >= N || j >= NH) return false;
     const g = flags[j * N + i - OFF];
-    return (g & FLAG_DOOR) !== 0 && ((g >> 3) & 3) === d;
+    return (g & FLAG_DOOR) !== 0 && ((g >> DOOR_DIR_SHIFT) & 3) === d;
   };
 
   // ---- facade context of one side face of a column, set by facade()
