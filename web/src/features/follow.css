@@ -27,6 +27,11 @@
 @media (min-width: 600px) and (max-width: 1239px) {
   .follow-chip { left: auto; right: 12px; top: 254px; transform: none; max-width: calc(100vw - 424px); }
 }
+/* Too narrow for one row beside the clock column: text on top, keys below. */
+@media (min-width: 600px) and (max-width: 979px) {
+  .follow-chip { flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
+  .follow-chip .fl-text { flex: 1 1 calc(100% - 40px); }
+}
 @media (max-width: 599px) {
   .follow-chip { left: 12px; right: 12px; top: auto; bottom: 92px; transform: none; max-width: none; }
   .follow-chip .fl-text { flex: 1; }
