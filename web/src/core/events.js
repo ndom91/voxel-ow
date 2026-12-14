@@ -5,6 +5,7 @@
 //   "night"     lighting crossed into or out of night; arg = boolean
 //   "lang"      UI language switched; arg = "de" | "en"
 //   "weather"   new weather data (or none)
+//   "maptap"    clicks.js handled a map click; arg { event, hit }
 
 const subs = new Map();
 

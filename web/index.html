@@ -390,8 +390,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
       <div class="mm-window">
         <img id="minimapImg" alt="" draggable="false">
         <canvas id="minimapOverlay" tabindex="0" role="img" data-i18n-aria="minimap.aria"></canvas>
-        <span class="mini-key mm-north num" aria-hidden="true">N</span>
       </div>
+      <button type="button" id="mmCompass" class="mm-north" data-i18n-aria="minimap.north" data-i18n-title="minimap.north" data-hud><canvas width="20" height="20"></canvas></button>
     </div>
   </div>
 
@@ -454,10 +454,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
         <p data-i18n="help.intro"></p>
         <h3 class="sec-label" data-i18n="help.controls"></h3>
         <dl class="keys">
-          <dt data-i18n="help.drag"></dt><dd data-i18n="help.dragDo"></dd>
-          <dt data-i18n="help.rdrag"></dt><dd data-i18n="help.rdragDo"></dd>
-          <dt data-i18n="help.scroll"></dt><dd data-i18n="help.scrollDo"></dd>
-          <dt data-i18n="help.click"></dt><dd id="helpClick"></dd>
+          <dt class="mouse-only" data-i18n="help.drag"></dt><dd class="mouse-only" data-i18n="help.dragDo"></dd>
+          <dt class="mouse-only" data-i18n="help.rdrag"></dt><dd class="mouse-only" data-i18n="help.rdragDo"></dd>
+          <dt class="mouse-only" data-i18n="help.scroll"></dt><dd class="mouse-only" data-i18n="help.scrollDo"></dd>
+          <dt class="touch-only" data-i18n="help.tPan"></dt><dd class="touch-only" data-i18n="help.tPanDo"></dd>
+          <dt class="touch-only" data-i18n="help.tPinch"></dt><dd class="touch-only" data-i18n="help.tPinchDo"></dd>
+          <dt class="touch-only" data-i18n="help.tTwist"></dt><dd class="touch-only" data-i18n="help.tTwistDo"></dd>
+          <dt class="touch-only" data-i18n="help.tTilt"></dt><dd class="touch-only" data-i18n="help.tTiltDo"></dd>
+          <dt class="touch-only" data-i18n="help.tDouble"></dt><dd class="touch-only" data-i18n="help.tDoubleDo"></dd>
+          <dt class="touch-only" data-i18n="help.tTwoTap"></dt><dd class="touch-only" data-i18n="help.tTwoTapDo"></dd>
+          <dt><span class="mouse-only" data-i18n="help.click"></span><span class="touch-only" data-i18n="help.tap"></span></dt><dd id="helpClick"></dd>
+          <dt data-i18n="help.compass"></dt><dd data-i18n="help.compassDo"></dd>
           <dt><kbd class="mini-key num">/</kbd></dt><dd data-i18n="help.keySearch"></dd>
           <dt><kbd class="mini-key num">L</kbd></dt><dd data-i18n="help.keyLabels"></dd>
           <dt><kbd class="mini-key num">F</kbd></dt><dd data-i18n="help.keyFlood"></dd>

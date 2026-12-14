@@ -13,6 +13,7 @@ import { OrthographicCamera, Quaternion, Vector3 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { emit } from "./core/events.js";
 import { onResize } from "./core/frame.js";
+import { createTouch } from "./core/touch.js";
 import { N, RES, gridI, gridJ, heightAt, toWorld } from "./core/grid.js";
 import { RAD, clamp } from "./core/util.js";
 import { createPicker } from "./features/landmarks/pick.js";
@@ -86,6 +87,8 @@ export function createView(renderer, L, meta, preset) {
     controls.screenSpacePanning = sinEl() < LOW_TILT;
     try { return update(dt); } finally { controls.screenSpacePanning = false; }
   };
+  // Touch (core/touch.js): one finger pans, two pinch, twist or tilt.
+  const touch = createTouch(controls, cam, () => Boolean(follow));
 
   let version = 0;
   const changed = () => { version++; emit("view"); };
@@ -150,6 +153,7 @@ export function createView(renderer, L, meta, preset) {
   }
   function setView(p) {
     stopFollow("view");
+    turn = null;
     applyView(p);
     anchor();
     changed();
@@ -167,6 +171,7 @@ export function createView(renderer, L, meta, preset) {
     to.ty = p.ty ?? heightAt(to.cx, to.cy);
     to.az = from.az + ((((to.az - from.az) % 360) + 540) % 360) - 180;
     stopFly();
+    turn = null;
     stopFollow("fly"); // search, minimap, reset, the clock's jumps
     if (ms <= 0) { setView(to); return Promise.resolve(true); }
     const span = Math.hypot(to.cx - from.cx, to.cy - from.cy);
@@ -185,9 +190,26 @@ export function createView(renderer, L, meta, preset) {
     changed();
     done?.(true);
   }
+  // Azimuth-only turn around the orbit target (the compass while
+  // following: a flight would end the follow).
+  let turn = null;
+  function turnTo(az, ms = 600) {
+    stopFly();
+    const from = getView().az;
+    turn = { from, by: ((((az - from) % 360) + 540) % 360) - 180, done: 0, t0: performance.now(), ms };
+  }
+  function stepTurn(t) {
+    if (!turn) return;
+    const u = clamp((t - turn.t0) / turn.ms, 0, 1), want = turn.by * easeInOut(u);
+    cam.position.sub(controls.target).applyAxisAngle(UP, (want - turn.done) * RAD).add(controls.target);
+    cam.lookAt(controls.target);
+    turn.done = want;
+    if (u >= 1) turn = null;
+    changed();
+  }
   let held = false;
   // Every gesture (drag, wheel step, touch) starts with the pivot on the surface.
-  controls.addEventListener("start", () => { stopFly(); held = true; anchor(); if (follow) follow.pan = [0, 0]; });
+  controls.addEventListener("start", () => { stopFly(); turn = null; held = true; anchor(); if (follow) follow.pan = [0, 0]; });
   controls.addEventListener("end", () => { held = false; });
   controls.addEventListener("change", changed);
 
@@ -254,7 +276,7 @@ export function createView(renderer, L, meta, preset) {
     const half = innerWidth / 2, ppu = (innerHeight * cam.zoom) / (2 * frustum);
     const px = Math.max(lastT.distanceTo(controls.target) * ppu, 2 * Math.acos(Math.min(1, Math.abs(lastQ.dot(cam.quaternion)))) * half, (Math.abs(cam.zoom - lastZoom) / cam.zoom) * half);
     lastT.copy(controls.target); lastQ.copy(cam.quaternion); lastZoom = cam.zoom;
-    if (held || fly || px === 0 || px > 0.02) return;
+    if (held || fly || turn || px === 0 || px > 0.02) return;
     controls.enableDamping = false; // applies what's left and clears it
     controls.update();
     controls.enableDamping = true;
@@ -287,6 +309,8 @@ export function createView(renderer, L, meta, preset) {
 
   return {
     cam, controls, homeView, getView, setView, flyTo, footprint,
+    /** Turn to azimuth az (degrees) over ms, around the orbit target; keeps a follow. */
+    turnTo,
     /** Follow mode: get() -> { x, y, z, heading } (world) or null; onEnd(why):
      *  "pan" | "fly" | "view" | "gone" | "stop" | "replaced". -> started? */
     follow: startFollow,
@@ -297,7 +321,7 @@ export function createView(renderer, L, meta, preset) {
     /** Once per frame after the feature hooks; true if it moved the camera. */
     stepFollow,
     /** Flight and damping, once per frame (may emit "view"). */
-    step(t) { stepFly(t); controls.update(); settle(); },
+    step(t) { stepFly(t); stepTurn(t); touch.step(t); controls.update(); settle(); },
     get version() { return version; },
     /** Screen pixels per world unit (voxel). */
     pxPerUnit: () => (innerHeight * cam.zoom) / (2 * frustum),

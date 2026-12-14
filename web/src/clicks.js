@@ -16,6 +16,7 @@
 //   current() -> any           what it has open now (null: nothing)
 //   contains(node) -> bool     node is inside its popover (presses there are
 //                              the popover's own)
+import { emit } from "./core/events.js";
 import { signal } from "./core/frame.js";
 
 const CLICK_PX = { mouse: 5, pen: 8, touch: 12 }; // more movement than this is a drag
@@ -69,6 +70,7 @@ export function createClicks(canvas) {
     }
     for (const pk of pickers) if (pk !== win?.[0]) pk.close();
     win?.[0].open(win[1], [e.clientX, e.clientY]);
+    emit("maptap", { event: e, hit: Boolean(win) }); // touch.js: no double-tap zoom on a hit
   };
   addEventListener("pointerup", lift, opts);
   addEventListener("pointercancel", lift, opts);

@@ -1,6 +1,7 @@
 // Top-right minimap: the designer's pixel base map (day or night, following
 // the scene's "night" event), plus an overlay with the camera's view area,
-// the view centre and the buses. Click or drag moves the camera.
+// the view centre and the buses. Click or drag moves the camera. The
+// compass key in its corner points north and turns the view back to it.
 //
 // How the PNGs map onto the grid (fitted against the build's buildings and
 // streams): the 96×96 desktop map covers the whole N×N grid; the 100×116
@@ -15,6 +16,7 @@ import nightDesk from "../../assets/pixel/minimap/minimap-night-96.png";
 import dayMob from "../../assets/pixel/minimap/minimap-mobile-day-100x116.png";
 import nightMob from "../../assets/pixel/minimap/minimap-mobile-night-100x116.png";
 import { $, hudChanged, isMobile, onMobileChange } from "./dom.js";
+import { wire } from "./sound.js";
 
 // w×h source pixels shown at `scale` CSS px each; s = source px per grid
 // width; (ox, oy) = source px of the grid's north-west corner.
@@ -90,7 +92,68 @@ function clipToSquare(poly, lo, hi) {
   return poly;
 }
 
-export function setupMinimap({ lighting, nav, buses, settings, weather }) {
+// Compass needle, the designer's 7×14 pixel art: a red north half and an
+// ink south half (rows 1,1,3,3,5,5,7 | 7,5,5,3,3,1,1 wide) with a cream
+// hub, plus a 3×5 "N" one pixel beyond the red tip. 16 frames, 22.5° apart,
+// drawn once: each pixel centre is tested against the needle's diamond
+// (|x| <= 3.5 - |y| / 2, |y| < 7, in needle pixels from its middle), which
+// gives the art exactly at 0° and clean steps at the other angles; the N
+// stays upright and travels with the tip. Needle plus N (7×20) turn about
+// their middle, so every frame fits the 20×20 key face.
+const N_GLYPH = ["X.X", "XXX", "XXX", "XXX", "X.X"];
+const RED = [0xd4, 0x65, 0x4a, 255], INK_RGB = [0x2f, 0x34, 0x47, 255], CREAM_RGB = [0xf4, 0xef, 0xe3, 255];
+const FRAME = 20, FRAMES = 16;
+function compassSheet() {
+  const c = document.createElement("canvas");
+  c.width = FRAME * FRAMES; c.height = FRAME;
+  const g = c.getContext("2d"), img = g.createImageData(c.width, c.height);
+  const put = (k, x, y, rgb) => { if (x >= 0 && x < FRAME && y >= 0 && y < FRAME) img.data.set(rgb, (y * c.width + k * FRAME + x) * 4); };
+  for (let k = 0; k < FRAMES; k++) {
+    const a = (k * 2 * Math.PI) / FRAMES, sin = Math.sin(a), cos = Math.cos(a); // clockwise from up
+    // The middle (a pixel centre in x, a pixel edge in y); the needle's
+    // middle 3 px south of it, the N's 7.5 px north.
+    const mx = FRAME / 2 - 0.5, my = FRAME / 2;
+    const nx = mx - 3 * sin, ny = my + 3 * cos;
+    for (let y = 0; y < FRAME; y++) for (let x = 0; x < FRAME; x++) {
+      const dx = x + 0.5 - nx, dy = y + 0.5 - ny;
+      const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos; // needle frame, y towards the tail
+      if (Math.abs(ly) >= 7 || Math.abs(lx) > 3.5 - Math.abs(ly) / 2 + 1e-6) continue;
+      put(k, x, y, Math.abs(lx) < 0.5 + 1e-6 && Math.abs(ly) <= 1 ? CREAM_RGB : ly < 0 ? RED : INK_RGB);
+    }
+    const gx = Math.round(mx + 7.5 * sin - 1.5), gy = Math.round(my - 7.5 * cos - 2.5);
+    N_GLYPH.forEach((row, r) => [...row].forEach((ch, q) => { if (ch === "X") put(k, gx + q, gy + r, INK_RGB); }));
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+function setupCompass(nav, follow) {
+  const btn = $("mmCompass");
+  if (!btn) return;
+  const g = btn.querySelector("canvas").getContext("2d"), sheet = compassSheet();
+  let shown = -1;
+  const sync = () => {
+    const az = nav.getView().az, k = ((Math.round(az / (360 / FRAMES)) % FRAMES) + FRAMES) % FRAMES;
+    btn.classList.toggle("at-north", Math.abs(az - 360 * Math.round(az / 360)) < 1);
+    if (k === shown) return;
+    shown = k;
+    g.clearRect(0, 0, FRAME, FRAME);
+    g.drawImage(sheet, k * FRAME, 0, FRAME, FRAME, 0, 0, FRAME, FRAME);
+  };
+  // North up: a flight; while following (a flight would end it) a turn
+  // around the vehicle, with follow-rotate off.
+  btn.addEventListener("click", () => {
+    if (!nav.following) { nav.flyTo({ az: 0 }, 600); return; }
+    follow?.setRotate(false);
+    nav.turnTo(0, 600);
+  });
+  wire(btn, "hi75-soft");
+  on("view", sync);
+  sync();
+}
+
+export function setupMinimap({ lighting, nav, buses, settings, weather, follow }) {
+  setupCompass(nav, follow);
   const box = $("minimapBox"), img = $("minimapImg"), over = $("minimapOverlay");
   const octx = over.getContext("2d");
   let map = null, dpr = 1, dirty = true, lastBusDraw = 0, lastBusSig = "";
