@@ -33,7 +33,12 @@ export function busLabel(line, dest) {
     g.font = fontB; g.fillStyle = "#fff"; g.fillText(line, 6 + pad, bh / 2 + 1);
     g.font = font; g.fillStyle = "#1f232a"; g.fillText(text, 6 + lw + pad, bh / 2 + 1);
   });
-  return labelSprite(canvasTexture(c), w, h, "bus", 11);
+  // Depth-tested (labelSprite draws on top), so houses in front hide it;
+  // it floats 1.2 m above the roof, and the offset keeps the roof's own
+  // voxels from nibbling at its tail.
+  const s = labelSprite(canvasTexture(c), w, h, "bus", 11);
+  Object.assign(s.material, { depthTest: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
+  return s;
 }
 
 // Physical departure board: pole + housing + canvas display, facing the

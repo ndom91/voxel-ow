@@ -608,7 +608,7 @@ def add_overhangs(src: Sources, L: Layers, block: np.ndarray, style: BuildingSty
 
 
 def place_props(src: Sources, L: Layers, block: np.ndarray, col_top: np.ndarray, chimneys: list):
-    """Sparse voxels (i, j, z, colour): lamps, bus stops, floodlights,
+    """Sparse voxels (i, j, z, colour): lamps, floodlights,
     chimneys, headstones. Returns (props, bus stop labels, floodlight heads,
     home pitch)."""
     grid, pal, o = src.grid, src.pal, src.osm
@@ -630,8 +630,11 @@ def place_props(src: Sources, L: Layers, block: np.ndarray, col_top: np.ndarray,
     lamps = sum(pole(p[0], p[1], grid.cells(4, lo=3), pal["lamp"]) is not None for p in o.lamps)
     bus_labels = []
     for p, name in o.bus_stops:
-        z0 = pole(p[0], p[1], grid.cells(2.5, lo=2), pal["bus_sign"], (pal["bus_sign_green"],))
-        # Stops come in pairs (one per direction): pole for each, one label.
+        # No pole voxels: the viewer builds the stops (stele, shelter, kerb;
+        # web/src/features/buses/stops.js). Stops come in pairs (one per
+        # direction): one label per pair.
+        bi, bj = int(p[0]), int(p[1])
+        z0 = int(col_top[bj, bi]) if 0 <= bi < n and 0 <= bj < n else None
         near_same = any(l["text"] == (name or "Bus") and math.hypot(l["x"] - p[0], l["y"] - p[1]) < 120 / res for l in bus_labels)
         if z0 is not None and not near_same:
             bus_labels.append({"text": name or "Bus", "x": float(p[0]), "y": float(p[1]), "z": z0 + grid.cells(6), "kind": "bus", "cat": "bus-stop", "tier": 2})
@@ -704,7 +707,7 @@ def export(name: str, src: Sources, L: Layers, models: Models, **parts) -> None:
             }
             for m in models.items
         ],
-        "geo": geo_affine(grid), "landmarks": parts["landmarks"],
+        "geo": geo_affine(grid), "landmarks": parts["landmarks"], "ways": src.osm.ways,
         "buildings": len(src.buildings), "attribution": "Geodaten: © HVBG Hessen (dl-de/by-2-0) · Karte: © OpenStreetMap-Mitwirkende (ODbL)",
     }
     out_dir = ROOT / "data/build"

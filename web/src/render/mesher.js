@@ -1,361 +1,90 @@
-// Voxel meshing: the column grid in chunks, the sparse props, and the
-// hand-made models (meta.models), all greedy-merged into compact geometry
-// for the shared voxel material (material.js).
-import { BufferAttribute, BufferGeometry } from "three";
+// Scene geometry: the column grid in chunks at three levels of detail,
+// meshed in a pool of workers (mesh-worker.js, mesh-core.js), plus the sparse
+// props and the hand-made models (meta.models), meshed here. Everything is
+// greedy-merged into compact geometry for the shared voxel material
+// (material.js).
+//
+// LOD: level 0 is the full grid, levels 1 and 2 merge 2x2 and 4x4 cells
+// (mesh-core.js, downsample). The camera is orthographic, so one level
+// suits the whole screen: it follows the screen size of a cell, with
+// hysteresis. The shadow pass draws a coarser level whenever zoomed out
+// (lighting.js swaps the casters in for the pass).
+//
+// Loading: first the coarsest level everywhere (cheap; nothing is ever
+// missing) plus the level the start view needs for the chunks it shows; then
+// buildTerrain resolves and the rest streams in. A chunk shows the nearest
+// level that is ready. Hidden geometry is uploaded to the GPU while the
+// renderer idles (idle()), so the CPU copies can go.
+import { BufferAttribute, BufferGeometry, Box3, Mesh, MeshBasicMaterial, Scene, Sphere, Vector3, WebGLRenderTarget } from "three";
 import { gunzip, base64Bytes } from "../core/data.js";
-import { N, U, vox, wx, wz } from "../core/grid.js";
+import { N, U, wx, wz } from "../core/grid.js";
+import { Builder, LOD_FACTORS, bandFor, bandMesher, chunkSize, glowClasser, greedy, lodOk } from "./mesh-core.js";
+import MeshWorker from "./mesh-worker.js?worker&inline";
 
-// Face index, shared by the mesher, the vertex encoding and the shader:
-// 0 = east (+i, +X), 1 = west, 2 = north (+j, -Z), 3 = south, 4 = up, 5 = down.
-// Matches the door direction in the flags layer.
-const DI = [1, -1, 0, 0], DJ = [0, 0, 1, -1];
-const FLAG_WINDOWS = 1, FLAG_FACHWERK = 2, FLAG_DOOR = 4;
+export { GLOW_LAMP } from "./mesh-core.js";
 
-// Colour alpha byte = face index (low 3 bits) | glow class << 3. Glow classes
-// light up at night in the shader: 1..30 = a window, lit if its class is
-// below the hour's lit fraction (one random class per window quad), 31 = a
-// street lamp (always on at night).
-export const GLOW_LAMP = 31;
-function glowClasser(P) {
-  return (ci, x, y, z) => {
-    if (ci === P.lamp) return GLOW_LAMP;
-    if (ci !== P.window) return 0;
-    return 1 + ((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0) % 30;
-  };
+// Cell size on screen (px per 0.5 m cell) below which a coarser level shows:
+// level 0 above 1.5 px, level 1 down to 0.75 px, then level 2. ±20 %
+// hysteresis. The shadow pass goes one level coarser below 3 px.
+const LEVEL_PX = [1.5, 0.75], SHADOW_PX = 3, HYST = 0.2;
+const params = new URLSearchParams(location.search);
+const LOD_ON = params.get("lod") !== "0";
+
+// ---- worker pool, started before the build data arrives (startMeshWorkers)
+let pool = null;
+export function startMeshWorkers() {
+  if (pool) return;
+  pool = [];
+  const want = params.get("workers") === "0" ? 0 : Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+  try {
+    for (let w = 0; w < want; w++) pool.push(new MeshWorker());
+  } catch (e) {
+    console.warn("mesh workers unavailable, meshing on the main thread:", e);
+    for (const w of pool) w.terminate();
+    pool = [];
+  }
 }
 
-// Compact vertices: Int16x4 position (voxel corners are integers, |x| <= N/2)
-// and Uint8x4 colour whose 4th byte is the face index; the shader derives the
-// normal from it, so there is no normal attribute. 12 bytes per vertex, all
-// 4-byte aligned. Every geometry shares one index buffer (see shareIndex).
-class Builder {
-  constructor(palette, glow) {
-    this.palette = palette;
-    this.glow = glow;
-    this.cap = 1 << 14;
-    this.pos = new Int16Array(this.cap * 4);
-    this.col = new Uint8Array(this.cap * 4);
-    this.vn = 0;
-  }
-  grow() {
-    this.cap *= 2;
-    const p = new Int16Array(this.cap * 4); p.set(this.pos); this.pos = p;
-    const c = new Uint8Array(this.cap * 4); c.set(this.col); this.col = c;
-  }
-  // Corners a, b, c, d counter-clockwise seen from the front.
-  quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, face, ci) {
-    if (this.vn + 4 > this.cap) this.grow();
-    const rgb = this.palette[ci] || [255, 0, 255];
-    const pos = this.pos, col = this.col;
-    const a = face | (this.glow(ci, ax + cx, ay + cy, az + cz) << 3);
-    let o = this.vn * 4;
-    pos[o] = ax; pos[o + 1] = ay; pos[o + 2] = az;
-    pos[o + 4] = bx; pos[o + 5] = by; pos[o + 6] = bz;
-    pos[o + 8] = cx; pos[o + 9] = cy; pos[o + 10] = cz;
-    pos[o + 12] = dx; pos[o + 13] = dy; pos[o + 14] = dz;
-    for (let v = 0; v < 4; v++, o += 4) {
-      col[o] = rgb[0]; col[o + 1] = rgb[1]; col[o + 2] = rgb[2]; col[o + 3] = a;
-    }
-    this.vn += 4;
-  }
-  geometry() {
-    if (!this.vn) return null;
-    const g = new BufferGeometry();
-    const v = this.vn;
-    g.setAttribute("position", new BufferAttribute(this.pos.slice(0, v * 4), 4));
-    g.setAttribute("color", new BufferAttribute(this.col.slice(0, v * 4), 4, true));
-    g.computeBoundingSphere();
-    g.computeBoundingBox();
-    g.userData.quads = v / 4;
-    return g;
-  }
+// ---- geometry
+function toGeometry(r) {
+  const g = new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(r.pos, 4));
+  g.setAttribute("color", new BufferAttribute(r.col, 4, true));
+  const [x0, y0, z0, x1, y1, z1] = r.box, [cx, cy, cz, rad] = r.sphere;
+  g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
+  g.boundingSphere = new Sphere(new Vector3(cx, cy, cz), rad);
+  g.userData.quads = r.quads;
+  return g;
 }
 
 // All quads use the same index pattern, so one index buffer (sized for the
-// largest geometry) serves every mesh, each drawing only its own range. The
-// CPU copies of the vertex arrays are dropped once they're on the GPU.
-function shareIndex(geoms) {
-  const maxQ = Math.max(0, ...geoms.map((g) => g.userData.quads));
-  const idx = maxQ * 4 > 65535 ? new Uint32Array(maxQ * 6) : new Uint16Array(maxQ * 6);
-  for (let k = 0; k < maxQ; k++) {
-    const b = k * 4, o = k * 6;
-    idx[o] = b; idx[o + 1] = b + 1; idx[o + 2] = b + 2; idx[o + 3] = b; idx[o + 4] = b + 2; idx[o + 5] = b + 3;
-  }
-  const index = new BufferAttribute(idx, 1);
+// largest geometry, grown if one comes in bigger) serves every mesh, each
+// drawing only its own range. The CPU copies of the vertex arrays are
+// dropped once they're on the GPU.
+function sharedIndex() {
+  const geoms = [];
+  let cap = 0, index = null;
   function free() { this.array = null; }
-  for (const g of geoms) {
-    g.setIndex(index);
-    g.setDrawRange(0, g.userData.quads * 6);
-    g.attributes.position.onUpload(free);
-    g.attributes.color.onUpload(free);
+  function grow(q) {
+    cap = Math.max(q, 1 << 17);
+    const idx = cap * 4 > 65535 ? new Uint32Array(cap * 6) : new Uint16Array(cap * 6);
+    for (let k = 0; k < cap; k++) {
+      const b = k * 4, o = k * 6;
+      idx[o] = b; idx[o + 1] = b + 1; idx[o + 2] = b + 2; idx[o + 3] = b; idx[o + 4] = b + 2; idx[o + 5] = b + 3;
+    }
+    index = new BufferAttribute(idx, 1);
+    for (const g of geoms) g.setIndex(index);
   }
-  return idx.byteLength;
-}
-
-function greedy(keys, w, h, emit, used = new Uint8Array(w * h)) {
-  used.fill(0, 0, w * h);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const k0 = keys[y * w + x];
-      if (k0 < 0 || used[y * w + x]) continue;
-      let ww = 1;
-      while (x + ww < w && !used[y * w + x + ww] && keys[y * w + x + ww] === k0) ww++;
-      let hh = 1;
-      outer: while (y + hh < h) {
-        for (let q = x; q < x + ww; q++) if (used[(y + hh) * w + q] || keys[(y + hh) * w + q] !== k0) break outer;
-        hh++;
-      }
-      for (let yy = y; yy < y + hh; yy++) for (let q = x; q < x + ww; q++) used[yy * w + q] = 1;
-      emit(x, y, ww, hh, k0);
-    }
-  }
-}
-
-function makeMesher(L, P, newBuilder, CHUNK) {
-  const { terr, top, eave, roof, wall, ground, flags, cb, ct, cc } = L;
-
-  // Facade pattern sizes in metres, as whole voxels.
-  const STOREY = vox(3);
-  const SILL = vox(0.9);
-  const WIN_H = Math.max(1, Math.floor(1.5 * U + 1e-6));
-  const WIN_W = vox(1);
-  const PITCH = Math.max(WIN_W + 2, Math.round(2.5 * U));
-  const WIN_A = Math.ceil((PITCH - WIN_W) / 2); // window offset inside a bay
-  const DOOR_H = vox(2);
-  const BRACE = vox(2); // Fachwerk: braced panel at each end of a wall
-  // Below 0.5 m voxels a full frame is mostly timber; thin it out.
-  const FINE = U >= 2;
-  const POST_BAYS = FINE ? 1 : 2;
-  const ATTIC = vox(1); // attic window: this far above the eave, WIN_W square-ish
-  const ATTIC_H = Math.max(1, Math.round(WIN_H / 2));
-  const WALL_CAP = Math.round(60 * U); // longest wall we bother measuring
-
-  const h1 = (k) => (terr[k] > top[k] ? terr[k] : top[k]);
-  // Floating segment (tree canopy, eave overhang), clipped so it never
-  // overlaps the ground/building column; returns its bottom or 0 if none.
-  const canLo = (k) => {
-    if (!ct[k]) return 0;
-    const a = Math.max(cb[k], h1(k));
-    return ct[k] > a ? a : 0;
-  };
-  const isBuilding = (i, j) => i >= 0 && j >= 0 && i < N && j < N && top[j * N + i] > terr[j * N + i];
-  const isHouse = (i, j) => i >= 0 && j >= 0 && i < N && j < N && flags[j * N + i] !== 0 && top[j * N + i] > terr[j * N + i];
-
-  function topColor(k) {
-    return top[k] > terr[k] ? roof[k] : ground[k] || P.grass1;
-  }
-
-  // ---- facade context of one side face of a column, set by facade()
-  let fK, fT, fTop, fEv, fF, fWall, fRoof, fNb, fDoor, fNearDoor, fWin, fPost, fBrace, fBc, fBw, fAttic;
-  function facade(i, j, d) {
-    const k = j * N + i;
-    fK = k; fT = terr[k]; fTop = top[k]; fEv = eave[k]; fF = flags[k]; fWall = wall[k]; fRoof = roof[k];
-    fNb = isBuilding(i + DI[d], j + DJ[d]);
-    if (!fF) return;
-    fDoor = (fF & FLAG_DOOR) !== 0 && ((fF >> 3) & 3) === d;
-    // Where along the wall are we? Walk through the house in both directions
-    // (through its cells, not just this exposed face, so stepped diagonal
-    // walls still get a pattern).
-    const ai = d < 2 ? 0 : 1, aj = d < 2 ? 1 : 0;
-    let back = 0, fwd = 0;
-    while (back < WALL_CAP && isHouse(i - ai * (back + 1), j - aj * (back + 1))) back++;
-    while (fwd < WALL_CAP && isHouse(i + ai * (fwd + 1), j + aj * (fwd + 1))) fwd++;
-    const p = back, len = back + fwd + 1;
-    // No ground-floor window squeezed in right beside a door.
-    fNearDoor = fDoor;
-    for (let s = 1; s <= WIN_W && !fNearDoor; s++) {
-      for (const sg of [-1, 1]) {
-        const ii = i + sg * s * ai, jj = j + sg * s * aj;
-        if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
-        const g = flags[jj * N + ii];
-        if ((g & FLAG_DOOR) && ((g >> 3) & 3) === d) fNearDoor = true;
-      }
-    }
-    // Bays of PITCH voxels, centred on the wall, each with a window in the
-    // middle. Fachwerk walls keep a braced panel at each end.
-    const fw = (fF & FLAG_FACHWERK) !== 0;
-    let lo = 0, hi = len - 1;
-    if (fw && FINE && hi - lo - 2 * BRACE >= PITCH) { lo = BRACE; hi = len - 1 - BRACE; }
-    const nb = Math.floor((hi - lo) / PITCH);
-    const off = lo + ((hi - lo - nb * PITCH) >> 1);
-    const q = p - off, m = ((q % PITCH) + PITCH) % PITCH;
-    const inBays = q >= 0 && q < nb * PITCH;
-    fWin = inBays && m >= WIN_A && m < WIN_A + WIN_W;
-    fAttic = Math.abs(2 * p - (len - 1)) < WIN_W && len >= 3;
-    fPost = false; fBrace = false;
-    if (fw) {
-      fPost = p === 0 || p === len - 1 || (q >= 0 && q <= nb * PITCH && m === 0 && (q / PITCH) % POST_BAYS === 0) || (lo > 0 && (p === lo || p === hi));
-      if (lo > 1 && p >= 1 && p < lo) { fBrace = true; fBc = p - 1; fBw = lo - 1; }
-      else if (lo > 1 && p > hi && p <= len - 2) { fBrace = true; fBc = len - 2 - p; fBw = len - 2 - hi; }
-    }
-  }
-
-  // Colour of voxel z on the current facade.
-  function sideColor(z) {
-    const t = fT;
-    if (z < t) {
-      if (z === t - 1) return ground[fK] || P.grass1;
-      return z >= t - 3 ? P.dirt : P.slab;
-    }
-    if (z === fTop - 1) return fRoof;
-    if (z >= fEv) {
-      // Above the eave: roof steps where the face looks onto more building,
-      // gable wall where it looks outside.
-      if (fNb) return fRoof;
-      if (!fF) return fWall;
-      const zr = z - fEv;
-      if ((fF & FLAG_WINDOWS) && fAttic && zr >= ATTIC && zr < ATTIC + ATTIC_H && z < fTop - 2) return P.window;
-      if (fF & FLAG_FACHWERK) {
-        if (fPost || (z - t) % STOREY === 0) return P.timber;
-      }
-      return fWall;
-    }
-    if (!fF) return fWall;
-    const zr = z - t;
-    if (fDoor) {
-      if (zr < DOOR_H) return P.door;
-      if (zr === DOOR_H) return P.window_frame;
-    }
-    if (zr === 0) return fF & FLAG_WINDOWS ? P.plinth : fF & FLAG_FACHWERK && FINE ? P.timber : fWall;
-    const fl = Math.floor(zr / STOREY), zs = zr - fl * STOREY;
-    if ((fF & FLAG_WINDOWS) && fWin && !(fNearDoor && fl === 0)) {
-      const ws = t + fl * STOREY + SILL;
-      // Whole windows only, and never in the voxel row right below the eave.
-      if (ws + WIN_H <= fEv - 1) {
-        if (zs >= SILL && zs < SILL + WIN_H) return P.window;
-        if (FINE && zs === SILL - 1 && !(fF & FLAG_FACHWERK)) return P.window_frame;
-      }
-    }
-    if (fF & FLAG_FACHWERK) {
-      // Sill beam over the plinth, a beam at every storey line, wall plate
-      // under the eave, posts, and braces in the end panels.
-      if ((zs === 0 && fl > 0) || (FINE && (z === fEv - 1 || zr === 1))) return P.timber;
-      if (fPost) return P.timber;
-      if (fBrace) {
-        const zb = fl * STOREY + 1, ze = Math.min((fl + 1) * STOREY - 1, fEv - 2 - t);
-        const bh = ze - zb + 1, r = zr - zb;
-        if (bh >= 2 && r >= 0 && r < bh && r >= Math.floor((fBc * bh) / fBw) && r < Math.floor(((fBc + 1) * bh) / fBw)) return P.timber;
-      }
-    }
-    return fWall;
-  }
-
-  // Exposed part(s) of [a, b) not covered by the neighbour's column [0, hn)
-  // or its floating segment [n0, n1); at most two intervals, into EXP.
-  const EXP = new Int32Array(4);
-  function expose(a, b, hn, n0, n1) {
-    if (hn > a) a = hn;
-    if (a >= b) return 0;
-    if (n1 <= n0 || n1 <= a || n0 >= b) { EXP[0] = a; EXP[1] = b; return 1; }
-    let c = 0;
-    if (n0 > a) { EXP[0] = a; EXP[1] = n0; c = 1; }
-    if (n1 < b) { EXP[c * 2] = n1; EXP[c * 2 + 1] = b; c++; }
-    return c;
-  }
-
-  // Runs of equal colour on one side face of a cell, into RUN as (z0, z1, colour).
-  let RUN = new Int32Array(3 * 512);
-  const push = (n, z0, z1, col) => {
-    if (n * 3 + 3 > RUN.length) { const r = new Int32Array(RUN.length * 2); r.set(RUN); RUN = r; }
-    RUN[n * 3] = z0; RUN[n * 3 + 1] = z1; RUN[n * 3 + 2] = col;
-  };
-  function cellRuns(i, j, d) {
-    const k = j * N + i, ni = i + DI[d], nj = j + DJ[d];
-    let hn = 0, n0 = 0, n1 = 0;
-    if (ni >= 0 && nj >= 0 && ni < N && nj < N) {
-      const nk = nj * N + ni;
-      hn = h1(nk); n0 = canLo(nk); n1 = n0 ? ct[nk] : 0;
-    }
-    let n = 0;
-    const ne = expose(0, h1(k), hn, n0, n1);
-    if (ne) {
-      facade(i, j, d);
-      const e0 = EXP[0], e1 = EXP[1], e2 = EXP[2], e3 = EXP[3];
-      for (let s = 0; s < ne; s++) {
-        const z1 = s ? e3 : e1;
-        let z = s ? e2 : e0;
-        while (z < z1) {
-          const col = sideColor(z);
-          let e = z + 1;
-          while (e < z1 && sideColor(e) === col) e++;
-          push(n++, z, e, col);
-          z = e;
-        }
-      }
-    }
-    const c0 = canLo(k);
-    if (c0) {
-      const nc = expose(c0, ct[k], hn, n0, n1);
-      for (let s = 0; s < nc; s++) push(n++, EXP[s * 2], EXP[s * 2 + 1], cc[k]);
-    }
-    return n;
-  }
-
-  return function chunk(ci, cj) {
-    const B = newBuilder();
-    const i0 = ci * CHUNK, j0 = cj * CHUNK;
-    const w = Math.min(CHUNK, N - i0), h = Math.min(CHUNK, N - j0);
-    const keys = new Int32Array(w * h), used = new Uint8Array(w * h);
-
-    // Tops of the ground/building column.
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const k = (j0 + y) * N + i0 + x;
-      const hh = h1(k);
-      keys[y * w + x] = canLo(k) === hh ? -1 : hh * 256 + topColor(k);
-    }
-    greedy(keys, w, h, (x, y, ww, hh, key) => {
-      const Y = key >> 8, X0 = wx(i0 + x), X1 = wx(i0 + x + ww), Z0 = wz(j0 + y), Z1 = wz(j0 + y + hh);
-      B.quad(X0, Y, Z0, X1, Y, Z0, X1, Y, Z1, X0, Y, Z1, 4, key & 255);
-    }, used);
-    // Tops and bottoms of floating segments.
-    for (let bottom = 0; bottom < 2; bottom++) {
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const k = (j0 + y) * N + i0 + x;
-        const c0 = canLo(k);
-        keys[y * w + x] = !c0 || (bottom && c0 <= h1(k)) ? -1 : (bottom ? c0 : ct[k]) * 256 + cc[k];
-      }
-      greedy(keys, w, h, (x, y, ww, hh, key) => {
-        const Y = key >> 8, X0 = wx(i0 + x), X1 = wx(i0 + x + ww), Z0 = wz(j0 + y), Z1 = wz(j0 + y + hh);
-        if (bottom) B.quad(X0, Y, Z0, X0, Y, Z1, X1, Y, Z1, X1, Y, Z0, 5, key & 255);
-        else B.quad(X0, Y, Z0, X1, Y, Z0, X1, Y, Z1, X0, Y, Z1, 4, key & 255);
-      }, used);
-    }
-
-    // Side faces: per cell, runs of equal colour; identical runs on
-    // neighbouring cells of the same face plane merge into one quad.
-    let open = new Int32Array(4 * 512), next = new Int32Array(4 * 512), taken = new Uint8Array(512 * 4);
-    for (let d = 0; d < 4; d++) {
-      const alongI = d >= 2; // north/south faces line up along i
-      const lines = alongI ? h : w, lineLen = alongI ? w : h;
-      const emit = (line, s0, s1, z0, z1, col) => {
-        if (d === 0) { const X = wx(i0 + line + 1); B.quad(X, z0, wz(j0 + s0), X, z0, wz(j0 + s1), X, z1, wz(j0 + s1), X, z1, wz(j0 + s0), 0, col); }
-        else if (d === 1) { const X = wx(i0 + line); B.quad(X, z0, wz(j0 + s1), X, z0, wz(j0 + s0), X, z1, wz(j0 + s0), X, z1, wz(j0 + s1), 1, col); }
-        else if (d === 2) { const Z = wz(j0 + line + 1); B.quad(wx(i0 + s1), z0, Z, wx(i0 + s0), z0, Z, wx(i0 + s0), z1, Z, wx(i0 + s1), z1, Z, 2, col); }
-        else { const Z = wz(j0 + line); B.quad(wx(i0 + s0), z0, Z, wx(i0 + s1), z0, Z, wx(i0 + s1), z1, Z, wx(i0 + s0), z1, Z, 3, col); }
-      };
-      for (let line = 0; line < lines; line++) {
-        let no = 0;
-        for (let s = 0; s < lineLen; s++) {
-          const n = alongI ? cellRuns(i0 + s, j0 + line, d) : cellRuns(i0 + line, j0 + s, d);
-          if (n > next.length / 4) next = new Int32Array(n * 8);
-          if (no > taken.length) taken = new Uint8Array(no * 2);
-          taken.fill(0, 0, no);
-          for (let r = 0; r < n; r++) {
-            const z0 = RUN[r * 3], z1 = RUN[r * 3 + 1], col = RUN[r * 3 + 2];
-            let start = s;
-            for (let o = 0; o < no; o++) {
-              if (!taken[o] && open[o * 4] === z0 && open[o * 4 + 1] === z1 && open[o * 4 + 2] === col) { taken[o] = 1; start = open[o * 4 + 3]; break; }
-            }
-            next[r * 4] = z0; next[r * 4 + 1] = z1; next[r * 4 + 2] = col; next[r * 4 + 3] = start;
-          }
-          for (let o = 0; o < no; o++) if (!taken[o]) emit(line, open[o * 4 + 3], s, open[o * 4], open[o * 4 + 1], open[o * 4 + 2]);
-          const t = open; open = next; next = t; no = n;
-          if (open.length < next.length) next = new Int32Array(open.length);
-        }
-        for (let o = 0; o < no; o++) emit(line, open[o * 4 + 3], lineLen, open[o * 4], open[o * 4 + 1], open[o * 4 + 2]);
-      }
-    }
-    return B.geometry();
+  return {
+    add(g) {
+      if (g.userData.quads > cap) grow(Math.ceil(g.userData.quads * 1.25));
+      geoms.push(g);
+      g.setIndex(index);
+      g.setDrawRange(0, g.userData.quads * 6);
+      g.attributes.position.onUpload(free);
+      g.attributes.color.onUpload(free);
+    },
+    get bytes() { return index ? index.array.byteLength : 0; },
   };
 }
 
@@ -384,7 +113,7 @@ function propsGeometry(props, L, B) {
     if (!solid(i, j + 1, z)) B.quad(X1, z, Z1, X0, z, Z1, X0, z1, Z1, X1, z1, Z1, 2, c);
     if (!solid(i, j - 1, z)) B.quad(X0, z, Z0, X1, z, Z0, X1, z1, Z0, X0, z1, Z0, 3, c);
   }
-  return B.geometry();
+  return B.finish();
 }
 
 // Hand-made voxel model (meta.models entry): a Uint8 palette-index volume,
@@ -436,28 +165,272 @@ function modelGeometry(model, L, B) {
       }
     }
   }
-  return B.geometry();
+  return B.finish();
 }
 
-/** All scene geometry: grid chunks, props and models. Decodes each model's
- *  volume into model.vol (landmarks picking reuses it). */
-export async function buildGeometry(meta, L) {
-  const newBuilder = () => new Builder(meta.palette, glowClasser(meta.pal));
-  const CHUNK = Math.max(64, Math.round(128 * U));
-  const chunk = makeMesher(L, meta.pal, newBuilder, CHUNK);
-  const nc = Math.ceil(N / CHUNK);
-  const geoms = [];
-  for (let cj = 0; cj < nc; cj++) for (let ci = 0; ci < nc; ci++) geoms.push(chunk(ci, cj));
-  geoms.push(propsGeometry(meta.props, L, newBuilder()));
+// Level for a cell size of ppu screen px, from level cur with hysteresis
+// (cur < 0: none).
+function levelFor(ppu, cur, levels) {
+  if (cur < 0) { let l = 0; while (l < levels - 1 && ppu < LEVEL_PX[l]) l++; return l; }
+  let l = cur;
+  while (l < levels - 1 && ppu < LEVEL_PX[l] * (1 - HYST)) l++;
+  while (l > 0 && ppu > LEVEL_PX[l - 1] * (1 + HYST)) l--;
+  return l;
+}
+
+/**
+ * Meshes the scene into `scene`: grid chunks (workers), props and models
+ * (here; decodes each model's volume into model.vol, which landmarks
+ * picking reuses). Resolves once the start view can be drawn; the other
+ * levels keep arriving (terrain.done). view = { ppu, footprint, cam } of the
+ * start view; onProgress(0..1) as its chunks come in.
+ */
+export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () => {} }) {
+  const t0 = performance.now();
+  startMeshWorkers();
+  const opts = { n: N, U, palette: meta.palette, pal: meta.pal };
+  const CHUNK = chunkSize(U), nc = Math.ceil(N / CHUNK);
+  const levels = LOD_ON && lodOk(N, U) ? LOD_FACTORS.length : 1;
+  let layers = { ...L }; // main.js drops the layers it no longer needs from L; ours go once all is meshed
+  const index = sharedIndex();
+  const meshes = Array.from({ length: levels }, () => new Array(nc * nc)); // undefined: not built yet, null: empty
+  const stats = { quads: [0, 0, 0], bytes: 0 };
+  let dirty = true, mainLevel = -1, shadowLevel = -1, shadowCoarse = false;
+  const show = new Array(nc * nc).fill(null), cast = new Array(nc * nc).fill(null);
+  // Nearest ready level to l (finer first on a tie); null if none or empty.
+  const ready = (q, l) => {
+    for (let d = 0; d < levels; d++) {
+      for (const k of [l - d, l + d]) {
+        if (k < 0 || k >= levels) continue;
+        const m = meshes[k][q];
+        if (m !== undefined) return m;
+      }
+    }
+    return null;
+  };
+
+  function add(cj, ci, level, r) {
+    let m = null;
+    if (r) {
+      const g = toGeometry(r);
+      index.add(g);
+      m = new Mesh(g, mat);
+      m.castShadow = m.receiveShadow = true;
+      m.visible = false;
+      m.matrixAutoUpdate = false;
+      m.userData.lod = level;
+      scene.add(m);
+      stats.quads[level] += r.quads;
+      stats.bytes += r.quads * 48;
+    }
+    const q = cj * nc + ci;
+    meshes[level][q] = m;
+    // Redraw only if this changes what the chunk shows or casts.
+    if (mainLevel < 0 || ready(q, mainLevel) !== show[q] || ready(q, shadowLevel) !== cast[q]) dirty = true;
+  }
+
+  // Props and models: always shown, at every level.
+  const glow = glowClasser(meta.pal);
+  const extra = [];
+  const addExtra = (r) => {
+    if (!r) return;
+    const g = toGeometry(r);
+    index.add(g);
+    const m = new Mesh(g, mat);
+    m.castShadow = m.receiveShadow = true;
+    scene.add(m);
+    extra.push(r.quads);
+  };
+
+  // ---- jobs: (chunk row, level, chunk columns). First the coarsest level
+  // everywhere and the start view's level on the chunks it shows (with a
+  // chunk of margin), then everything else.
+  const want = levelFor(view.ppu, -1, levels);
+  let ci0 = 0, ci1 = nc - 1, cj0 = 0, cj1 = nc - 1;
+  if (view.footprint) {
+    const is = view.footprint.map((p) => p[0]), js = view.footprint.map((p) => p[1]);
+    const clampC = (v) => Math.max(0, Math.min(nc - 1, Math.floor(v / CHUNK)));
+    ci0 = clampC(Math.min(...is)) - 1; ci1 = clampC(Math.max(...is)) + 1;
+    cj0 = clampC(Math.min(...js)) - 1; cj1 = clampC(Math.max(...js)) + 1;
+  }
+  const all = Array.from({ length: nc }, (_, ci) => ci);
+  const shown = all.filter((ci) => ci >= ci0 && ci <= ci1);
+  const first = [], later = [];
+  const top = levels - 1;
+  for (let cj = 0; cj < nc; cj++) {
+    first.push({ cj, level: top, cis: all });
+    const inView = cj >= cj0 && cj <= cj1;
+    if (want !== top && inView) first.push({ cj, level: want, cis: shown });
+    for (let l = 0; l < top; l++) {
+      const cis = l === want && inView ? all.filter((ci) => !shown.includes(ci)) : all;
+      if (cis.length) later.push({ cj, level: l, cis });
+    }
+  }
+  // Nearest the start view's level first.
+  later.sort((a, b) => Math.abs(a.level - want) - Math.abs(b.level - want));
+  const firstChunks = first.reduce((s, j) => s + j.cis.length, 0);
+  let firstGot = 0;
+  const got = (job, cj, ci, level, r) => {
+    add(cj, ci, level, r);
+    if (job.first) onProgress(++firstGot / firstChunks);
+  };
+  for (const j of first) j.first = true;
+
+  let resolveFirst, resolveDone;
+  const firstP = new Promise((r) => (resolveFirst = r));
+  const done = new Promise((r) => (resolveDone = r));
+  const timing = { first: 0, done: 0 };
+
+  // Main-thread meshing: the fallback, and recovery if a worker fails.
+  // Chunk by chunk, yielding every ~12 ms so the page stays responsive.
+  async function onMain(jobs) {
+    const band = { J0: 0, J1: N, layers }, meshers = new Map(); // all rows are here
+    let slice = performance.now();
+    for (const job of jobs) {
+      const key = job.level;
+      if (!meshers.has(key)) meshers.set(key, bandMesher(band, job.level, opts));
+      for (const ci of job.cis) {
+        if (meshes[job.level][job.cj * nc + ci] !== undefined) continue;
+        got(job, job.cj, ci, job.level, meshers.get(key)(ci, job.cj));
+        if (performance.now() - slice > 12) {
+          await new Promise((r) => setTimeout(r));
+          slice = performance.now();
+        }
+      }
+      if (job.first && firstGot >= firstChunks) resolveFirst();
+    }
+  }
+
+  function onWorkers() {
+    const P = pool.length, jobs = [...first, ...later];
+    let open = jobs.length, failed = false;
+    jobs.forEach((j, id) => (j.id = id));
+    const firstOpen = new Set(first.map((j) => j.id));
+    const finish = () => {
+      for (const w of pool) w.terminate();
+      pool = null;
+      timing.done = performance.now() - t0;
+      resolveDone();
+    };
+    const fail = async (e) => {
+      if (failed) return;
+      failed = true;
+      console.error("mesh worker failed, meshing the rest on the main thread:", e);
+      for (const w of pool) w.terminate();
+      pool = null;
+      await onMain(jobs);
+      resolveFirst();
+      timing.done = performance.now() - t0;
+      resolveDone();
+    };
+    pool.forEach((w) => {
+      w.onerror = (e) => { e.preventDefault?.(); fail(e.message || e); };
+      w.onmessageerror = fail;
+      w.onmessage = ({ data }) => {
+        if (failed) return;
+        const job = jobs[data.job];
+        if (!data.done) { got(job, data.cj, data.ci, data.level, data.g); return; }
+        if (firstOpen.delete(job.id) && !firstOpen.size) { timing.first = performance.now() - t0; resolveFirst(); }
+        if (!--open) finish();
+      };
+      w.postMessage({ init: opts });
+    });
+    // Rows round-robin over the workers; each gets its rows' layer bands
+    // once (transferred) and then its jobs, the first ones first.
+    const owner = (cj) => pool[cj % P];
+    for (let cj = 0; cj < nc; cj++) {
+      const band = bandFor(layers, N, U, cj * CHUNK, Math.min(N, (cj + 1) * CHUNK));
+      band.cj = cj;
+      owner(cj).postMessage({ band }, Object.values(band.layers).map((a) => a.buffer));
+      for (const j of first) if (j.cj === cj) owner(cj).postMessage({ job: j.id, cj, level: j.level, cis: j.cis });
+    }
+    for (const j of later) owner(j.cj).postMessage({ job: j.id, cj: j.cj, level: j.level, cis: j.cis });
+  }
+
+  if (pool && pool.length) onWorkers();
+  else {
+    onMain(first).then(() => {
+      timing.first = performance.now() - t0;
+      return onMain(later);
+    }).then(() => { timing.done = performance.now() - t0; resolveDone(); });
+  }
+
+  // Meanwhile, here: props and models.
+  addExtra(propsGeometry(meta.props, L, new Builder(meta.palette, glow)));
   for (const model of meta.models || []) {
     try {
       model.vol = await gunzip(base64Bytes(model.data));
       delete model.data;
-      geoms.push(modelGeometry(model, L, newBuilder()));
+      addExtra(modelGeometry(model, L, new Builder(meta.palette, glow)));
     } catch (e) { console.error(e); }
   }
-  const live = geoms.filter(Boolean);
-  const quads = live.reduce((n, g) => n + g.userData.quads, 0);
-  const indexBytes = shareIndex(live);
-  return { geoms: live, quads, bytes: quads * 4 * 12 + indexBytes };
+  await firstP;
+  done.then(() => { layers = null; });
+
+  // ---- level selection
+  function update(ppu) {
+    const ml = levelFor(ppu, mainLevel, levels);
+    const sc = shadowCoarse ? ppu < SHADOW_PX * (1 + HYST) : ppu < SHADOW_PX * (1 - HYST);
+    if (ml === mainLevel && sc === shadowCoarse && !dirty) return false;
+    mainLevel = ml; shadowCoarse = sc; dirty = false;
+    const sl = (shadowLevel = sc ? Math.min(levels - 1, ml + 1) : ml);
+    for (let q = 0; q < nc * nc; q++) {
+      const a = ready(q, ml), b = ready(q, sl);
+      if (show[q] && show[q] !== a) show[q].visible = false;
+      show[q] = a; cast[q] = b;
+      if (a) a.visible = true;
+    }
+    return true;
+  }
+  // Shadow pass: the casters' level in, the main pass's out (and back).
+  function shadowSwap(on) {
+    for (let q = 0; q < show.length; q++) {
+      if (show[q] === cast[q]) continue;
+      if (show[q]) show[q].visible = !on;
+      if (cast[q]) cast[q].visible = on;
+    }
+  }
+
+  // Upload hidden geometry while idle, nearest the current level first, so
+  // a level switch doesn't stall on uploads and the CPU copies can go.
+  let upScene = null, upTarget = null, upCam = null;
+  function idle(renderer, budget = 8e6) {
+    if (mainLevel < 0) return;
+    const todo = [];
+    for (let l = 0; l < levels; l++) for (const m of meshes[l]) if (m && !m.userData.up && m.geometry.attributes.position.array) todo.push(m);
+    if (!todo.length) return;
+    todo.sort((a, b) => Math.abs(a.userData.lod - mainLevel) - Math.abs(b.userData.lod - mainLevel));
+    if (!upScene) {
+      upScene = new Scene();
+      upScene.overrideMaterial = new MeshBasicMaterial();
+      upTarget = new WebGLRenderTarget(1, 1);
+      upCam = view.cam;
+    }
+    let bytes = 0;
+    const proxies = [];
+    for (const m of todo) {
+      if (bytes > budget) break;
+      const p = new Mesh(m.geometry, upScene.overrideMaterial);
+      p.frustumCulled = false;
+      upScene.add(p);
+      proxies.push(p);
+      m.userData.up = true;
+      bytes += m.geometry.userData.quads * 48;
+    }
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(upTarget);
+    renderer.render(upScene, upCam);
+    renderer.setRenderTarget(prev);
+    for (const p of proxies) upScene.remove(p);
+  }
+
+  return {
+    update, shadowSwap, idle, done, timing,
+    get level() { return mainLevel; },
+    get levels() { return levels; },
+    /** Quads of the full-detail scene (grid level 0, props, models). */
+    get quads() { return stats.quads[0] + extra.reduce((a, b) => a + b, 0); },
+    get levelQuads() { return stats.quads.slice(0, levels); },
+    get bytes() { return stats.bytes + extra.reduce((a, b) => a + b, 0) * 48 + index.bytes; },
+  };
 }

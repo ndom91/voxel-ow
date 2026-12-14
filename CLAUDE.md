@@ -63,7 +63,7 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
 - **Terrain** comes from DGM1. **Trees** come from DOM1−DGM1 (nDSM) where it's green in DOP20 and away from buildings. Cells up to 4 m are solid bushes; taller ones are canopies, with trunks at the local nDSM maxima.
 - **Roof colour** is the sunlit half of the DOP20 pixels, classified by redness and brightness (`build.roof_color`). Plain nearest-RGB matching fails because the DOP is hazy. Solar panels are detected per cell.
 - **Walls:** colour comes from the OSM building type, the LoD2 function code and location. Facade windows, doors, the base course and half-timbering (Fachwerk, with braces at 0.5 m) are drawn in the viewer from per-cell flags.
-  - The `flags` bits and door directions are in `docs/data-contract.md`; they're duplicated by hand in `web/src/render/mesher.js`.
+  - The `flags` bits and door directions are in `docs/data-contract.md`; they're duplicated by hand in `web/src/render/mesh-core.js`.
   - Each residential house gets a 1 m door on the outer wall nearest a road.
 - **Roof detail:** darker `roof_*_ridge` caps along ridges. Pitched roofs also get 0.5 m eave and gable overhangs, stored as 1-voxel floating slabs in the `cb/ct/cc` layers, the same layers tree canopies use. Dormers are not done yet: the column format can't give them a wall face.
 - **Models** (`meta.models`, format in `docs/data-contract.md`): dense voxel volumes for hand-detailed landmarks. The build clears the column buildings under a model's replace mask. So far there is one, **St. Stephanus** (`pipeline/church.py`):
@@ -72,7 +72,8 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
   - The church sits about 27° off the grid. Its walls are a 2:1 voxel staircase, which shows faint vertical stripes.
 - Half-timbering is a **stylised guess**: about 40% of pitched houses along the old-core streets (`OLD_CORE_STREETS`). Swap in real data (Denkmal list / DenkXweb) later.
 - **Ground** comes from OSM: roads with widths and centre lines, sidewalks inside the village, fields coloured from DOP with stripes along each field's long axis, water carved one voxel deep, pitches with markings, hedges, cemetery headstones. Unmapped ground (gardens, yards) is classified from DOP.
-- **Props** (sparse voxels) are OSM street lamps, bus stops, pitch floodlights (from `lit=yes`) and chimneys. Floodlight positions are exported in `meta.floodlights` for the match-day overlay.
+- **Props** (sparse voxels) are OSM street lamps, pitch floodlights (from `lit=yes`) and chimneys. Floodlight positions are exported in `meta.floodlights` for the match-day overlay. Bus stops get only a label from the build; the viewer builds the stops themselves.
+- **Ways** (`meta.ways`, format in `docs/data-contract.md`): the OSM road and footway graphs for the ambient traffic, in grid cells, simplified to 0.35 m (about 21 KB). `roads` edges carry class, speed limit, oneway and width; `walks` edges a sidewalk offset.
 - **Labels:** street names lie flat on the roads. They use the Monocraft pixel font (OFL 1.1; a ~3 KB Latin subset in `web/fonts/` with its licence), which the Vite build inlines as a base64 `@font-face` (`web/src/styles.css`). Each font pixel is one texel and 0.5 m on the ground; a shader keeps the texel edges crisp. A label flips 180° instantly when its text would point more than 100° away from left-to-right on screen. Street labels have a day and a night texture, swapped when the lighting crosses into night.
 - **POI labels** (`web/src/labels.js` + `labels.css`) are a flat DOM overlay, not 3D. Each one is a 2px-bordered box with a category tile (`web/assets/pixel/icons/category-tiles/`) and the name. A pixel pointer sits underneath, and its tip is on the place.
   - **Data:** each label carries `cat` and `tier` from the pipeline (`osm.py`). Tier 0 is the village name (Wappen tile), tier 2 a normal place, tier 3 minor (small shops, landmark pins).
@@ -89,6 +90,12 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
   - Each line has its own roof and skirt colour: FB-71 red, FB-70 blue, FB-40 green.
   - Each stop gets a departure board (2.4 m display, enlarged up to 5× when zoomed out, drawn on top of houses, 3 m along the road from the stop) showing the next 3 departures.
   - `meta.geo` is an affine lon/lat → cell fit, accurate to about 6 cm.
+  - **Stops** (`stops.js`): each of the six platforms (both directions of Hanauer Straße, Rathaus, Gießener Straße) gets a 3D RMV stop: a stele (blue pole, green roundel with a yellow H, timetable panel), a glass shelter and a raised kerb, oriented to the road. Positions are the OSM platform nodes in `STOPS` (`buses/index.js`); Transitous's coordinates are 40–60 m off at Rathaus and Hanauer Straße.
+  - **Stop popover** (`stop-popover.js` + `stops.css`): a click on the stop's label or on the stele/shelter opens the next 5 departures across both directions, in a pixel RMV style: a green header, an amber LED strip for the next bus, line badges, "in N min" under 15 min, and a Transitous / no-realtime footer. On mobile it's a bottom sheet. It shares the popover shell with the landmark popover (`landmarks/popover.js`), which places it clear of `[data-hud]` boxes. Only trusted pointer events open it (`e.isTrusted`), so a synthetic click from test tooling does nothing; use `owViewer.buses.openStop(name)` or focus the label and press Enter.
+- **Traffic** (`web/src/features/traffic/`: `index`, `graph`, `models`, `density`): InstancedMesh voxel cars on `meta.ways.roads` (drive on the right, keep a gap, slow at junctions, lights at night) and 0.25 m pedestrians on `walks`. `density.js` sets the counts from the village clock: hourly curves for weekday, Saturday and Sunday (peak 40 cars / 35 people), plus walkers to and from the pitch around home games. Live weather scales them (rain: people × 0.3, cars × 1.15; snow: people × 0.4, cars × 0.7), and fast clocks thin the traffic out instead of speeding it up. Population turns over out of sight.
+  - Traffic redraws every frame while it's on screen (about 10 fps of work at the home view), and costs nothing when it's off screen or disabled. `?debug` exposes `window.owTraffic` (`stats`).
+  - Known gaps: cars don't yield at junctions, people don't avoid each other, and both U-turn at dead ends.
+  - Settings → **Verkehr / Traffic** toggles buses, cars and people together. The stored key is still `buses`.
 - **Viewer UI** (`web/src/ui/`, markup in `web/index.html`, CSS in `web/src/styles.css` + design tokens in `web/src/tokens.css`) is the designer's pixel "Keycaps" HUD.
   - **Design spec:** `web/assets/pixel/IMPLEMENTATION_PROMPT.md`, with the assets beside it. Every slab extrudes straight down only: `box-shadow: 0 Npx 0 -2px <side>, 0 Npx 0 0 #2f3447` with a 2px border, never a positive spread.
   - **Fonts:** Pixelify Sans (all UI text) and Jersey 10 (big numbers and key legends), self-hosted OFL woff2 files in `web/fonts/`. Never load them from Google, which is a GDPR problem in Germany.
@@ -113,12 +120,19 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
 - **Layout** (`web/src/`, ES modules with explicit imports; no globals):
   - `main.js`: the bootstrap. Load, mesh, set up the features and UI, then the render-on-demand loop.
   - `core/`: `grid.js` (`N`, `RES`, `U`, `vox()`, grid↔world `wx/wz/gridI/gridJ/toWorld`, `heightAt`), `data.js` (inlined or fetched build, gunzip, contract check against `meta.version`), `clock.js` (village time, `createClock`), `events.js` (the bus), `frame.js` (`invalidate`, `onFrame`, `onResize`, `every`, the `life` AbortController), `util.js`.
-  - `render/`: `mesher.js` (chunks, props, models), `material.js` (the voxel shader), `lighting.js` (sun/moon, shadow fit), `sprites.js` (pill labels, glow texture).
+  - `splash.js`: the reveal at the end of the load (see Splash below).
+  - `render/`: `mesher.js` (worker pool, LOD switching, props, models), `mesh-core.js` (the chunk mesher shared by the workers and the fallback; flags bits and face codes), `mesh-worker.js`, `material.js` (the voxel shader), `lighting.js` (sun/moon, shadow fit), `sprites.js` (pill labels, glow texture).
   - `labels.js` (street and POI labels, declutter), `view.js` (camera, controls, home view, flights).
-  - `features/`: `weather.js`, `precip.js`, `lamps.js`, `matchday.js` + `flapboard.js`, `buses/` (`index`, `route`, `model`, `board`), `landmarks/` (`index`, `pick`, `popover`).
+  - `features/`: `weather.js`, `precip.js`, `lamps.js`, `matchday.js` + `flapboard.js`, `buses/` (`index`, `route`, `model`, `board`, `stops`, `stop-popover`), `traffic/`, `landmarks/` (`index`, `pick`, `popover`).
   - `ui/`: `index.js` (wiring, help, language button, shortcuts), `icons.js`, `sound.js`, `clock.js`, `search.js`, `minimap.js`, `share.js`, `settings.js` (store + panel), `popovers.js`, `keys.js` (the one key map; Escape handlers by priority), `dom.js`, `i18n.js`.
 - **Communication:** modules get a small context (`meta`, `L`, `scene`, `renderer`, `nav`, `clock`, `lighting`, `settings`, ...) and talk through `core/events.js`: `"view"`, `"clock"` (`"jump"`/`"speed"`), `"settings"`, `"night"` (lighting crossed night > 0.5), `"lang"` and `"weather"`. Anything that changes the scene outside the loop calls `invalidate()`; per-frame work goes in `onFrame`.
-- **Load watchdog:** a classic inline script in `web/index.html`, right after `#loading`. It shows the loading text, turns uncaught errors and rejections during load into a message in that box, and gives up after 20 s if the module never started. The module marks `#loading` with `data-started`.
+- **Meshing:** chunks are meshed in a pool of module workers (`?worker&inline`, so the single-file build keeps working): min(6, cores − 1) workers, each sent only its band of chunk rows plus a halo. If workers fail it meshes on the main thread. First frame is about 0.45 s.
+  - **LOD:** every chunk has three levels: full, 2×2 and 4×4. The level is picked by screen pixels per 0.5 m cell (full above 1.5 px, 2×2 down to 0.75 px, then 4×4), with ±20% hysteresis. The shadow pass uses the next coarser level below 3 px/cell (`lighting.shadowCasters`; face code 6 in `material.js`). The default view draws about 1.25M triangles, down from 6.6M.
+  - Debug: `?lod=0` (full detail only), `?workers=0` (main thread). `performance` marks `ow:data`, `ow:mesh`, `ow:first-frame` and `ow:scene`.
+- **Splash and load watchdog:** a classic inline script plus inline CSS in `web/index.html` shows the splash before any module runs: a stepped pixel sky with pixel clouds, the Wappen, "Ober-Wöllstadt wird geladen" / "Loading Ober-Wöllstadt" and a progress bar.
+  - `main.js` sends `ow:progress` (`{p, stage: data|mesh|scene}`). Once the first frame is up, `revealSplash(nav, view)` (`splash.js`) sends `ow:ready` (`{mode}`): `dive` parts the clouds and flies the camera down to the home view, `fast` (a `#v=` link) skips the dive, and `reduce` (`prefers-reduced-motion`) just fades.
+  - Uncaught errors and rejections during load become a message in the splash; it gives up after 20 s if the module never started. The module marks `#loading` with `data-started`.
+  - A reload takes the `fast` path, because Share keeps `#v=` in the URL.
 - **Debug handle:** `?debug` exposes `window.owViewer` (`frames`, `invalidate`, `renderer`, `cam`, `controls`, `setView`/`getView`/`flyTo`, `clock`, `lighting`, `settings`, `applySettings` (not persisted), `capture`, `zoomFor`, `onFrame`, `dispose`, ...). Screenshot and test tooling should add `?debug`.
 
 ### Local OSM corrections
@@ -144,7 +158,5 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
 - RMV HAFAS key (pending) for realtime delays on the buses; a fussball.de scraper for fixtures.
 - A hosted web app: the dev page already fetches `data/build/*`; a deployable build would do the same instead of inlining (`core/data.js` handles both).
 - Ideas from the user (2026-12-13), for later:
-  - **Bus stops.** Make them unmistakable: shelter, H sign, kerb. Clicking one opens the next 5 departures and arrivals from Transitous.
-  - **Street labels, another pass:**
-    - Auto-orient them to the camera direction, so text never reads upside down or mirrored when you rotate.
-    - Use a blocky pixel font in the voxel spirit. It should be an open-licence (OFL) one such as Silkscreen, Pixelify Sans or Press Start 2P, not Minecraft's own font. Inline it as base64 so the preview stays self-contained.
+  - Traffic: junction yielding, pedestrian avoidance, and proper turnarounds at dead ends.
+  - The full → 2×2 LOD switch shows a mild step on some roofs.

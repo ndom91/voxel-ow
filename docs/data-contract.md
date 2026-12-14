@@ -91,6 +91,7 @@ direction.
 | `models` | [model] | See [Models](#models) |
 | `geo` | [a, b, c, d, e, f] | lon/lat → cell affine, see [geo](#geo) |
 | `landmarks` | [landmark] | See [Landmarks](#landmarks) |
+| `ways` | object | Road and footpath graphs for the ambient traffic, see [Ways](#ways) |
 | `buildings` | int | LoD2 building count (shown in the stats) |
 | `attribution` | str | Credits, `" · "`-separated, in German. The viewer's credits read it. |
 
@@ -192,6 +193,64 @@ j = d*lon + e*lat + f
 
 The fit is checked to stay under 0.5 m of error over the grid plus a quarter of
 its size on every side. `preview.py` uses it too, for `--at`.
+
+### Ways
+
+`ways` holds two graphs, `roads` (where cars drive) and `walks` (where people
+walk), built by `osm.ways` in `pipeline/osm.py`. It was added in version 1 without
+a bump: viewers that don't know it ignore it, and the viewer treats a missing
+`ways` as "no traffic".
+
+Each graph is:
+
+```
+{ classes: [str], nodes: [[x, y]], border: [node], edges: [edge] }
+```
+
+- `nodes`: junctions and dead ends in fractional cells (same frame as `labels`),
+  rounded to 0.1 cell. Ways are split wherever they share an OSM node, so edges
+  meet at exactly these nodes and the graph is connected.
+- `border`: nodes where a way leaves the crop. Ways are clipped to `[0, n]`; the
+  cut point becomes a border node. Traffic enters and leaves the scene there.
+- `edges`: a polyline from node `a` to node `b`. The last element is the
+  interior points, flattened `[x1, y1, x2, y2, ...]`, excluding both end nodes
+  and simplified with Douglas-Peucker at 0.35 m. `cls` is an index into
+  `classes`.
+- Components shorter than 200 m (roads) or 60 m (walks) in total are dropped.
+- Terrain heights are not included: the viewer reads them from `terr`.
+
+`roads` edges are `[a, b, cls, kmh, oneway, width, points]`:
+
+- `classes`: `primary`, `primary_link`, `secondary`, `tertiary`, `unclassified`,
+  `residential`, `living_street`, `service`.
+- Excluded: `access`/`motor_vehicle` = `no`, `private`, `agricultural`,
+  `forestry`, `delivery`; `service` = `parking_aisle`, `driveway`,
+  `emergency_access`; `area=yes`; tracks and paths.
+- `kmh`: `maxspeed` when it's a number (`walk`/`DE:living_street` 7,
+  `DE:urban` 50, `DE:rural` 100), else a class default (primary 70, tertiary
+  50, residential 30, service 20, living street 7, ...), capped at 50 for ways
+  mostly inside the village.
+- `oneway`: `1` only from `a` to `b`, `-1` only from `b` to `a`, `0` both ways
+  (`oneway=yes|1|true` and roundabouts are `1`, `oneway=-1` is `-1`).
+- `width`: carriageway width in metres (`width` tag, else the class default
+  the ground painting uses).
+
+`walks` edges are `[a, b, cls, off, points]`:
+
+- `classes`: `sidewalk`, `street`, `footway`, `path`, `pedestrian`,
+  `bridleway`, `steps`.
+- `footway`, `path`, `pedestrian`, `bridleway` and `steps` are the OSM ways
+  themselves, with `off = 0`.
+- `sidewalk` and `street` follow drivable roads, only inside the village (the
+  same mask that paints sidewalks), cut where a road leaves it. OSM rarely maps
+  sidewalks as separate ways here, so they share the road's centre line, and
+  `off` (metres) says how far to the side people walk:
+  - `sidewalk`: roads that get painted sidewalks (primary, secondary,
+    tertiary, residential); `off` is the middle of the painted 1.6 m band,
+    `width / 2 + 0.8`. Both sides exist; the viewer walks people on their
+    right.
+  - `street`: other roads (living streets, service, unclassified); `off` is
+    just inside the carriageway edge, `width / 2 - 0.6` (at least 0).
 
 ### Dropped keys (version 1)
 

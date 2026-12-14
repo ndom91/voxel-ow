@@ -23,7 +23,9 @@ async function fetchBuild() {
   const name = new URLSearchParams(location.search).get("build") || "ow_0.5m";
   const get = async (ext) => {
     const r = await fetch(`/data/build/${name}${ext}`);
-    if (!r.ok) throw new Error(`data/build/${name}${ext}: HTTP ${r.status} (run the pipeline first)`);
+    // Vite's dev server answers a missing file with index.html and a 200.
+    const html = (r.headers.get("content-type") || "").includes("text/html");
+    if (!r.ok || html) throw new Error(`data/build/${name}${ext}: ${html ? "not found" : `HTTP ${r.status}`} (run the pipeline first)`);
     return r;
   };
   const [meta, gz] = await Promise.all([get(".json").then((r) => r.json()), get(".bin.gz").then((r) => r.arrayBuffer())]);

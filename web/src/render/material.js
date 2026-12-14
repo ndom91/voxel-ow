@@ -16,9 +16,12 @@ export function voxelMaterial() {
       .replace("#include <beginnormal_vertex>", `int fa = int(color.a * 255.0 + 0.5);
 int fi = fa & 7;
 vGlow = float(fa >> 3);
-vec3 objectNormal = fi == 0 ? vec3(1.0, 0.0, 0.0) : fi == 1 ? vec3(-1.0, 0.0, 0.0) : fi == 2 ? vec3(0.0, 0.0, -1.0)
+// Face 6: a side face (real index in the glow bits) lit like a top face.
+bool upLit = fi == 6;
+if (upLit) { fi = fa >> 3; vGlow = 0.0; }
+vNrm = fi == 0 ? vec3(1.0, 0.0, 0.0) : fi == 1 ? vec3(-1.0, 0.0, 0.0) : fi == 2 ? vec3(0.0, 0.0, -1.0)
   : fi == 3 ? vec3(0.0, 0.0, 1.0) : fi == 4 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
-vNrm = objectNormal;`)
+vec3 objectNormal = upLit ? vec3(0.0, 1.0, 0.0) : vNrm;`)
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWorld = position;");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>

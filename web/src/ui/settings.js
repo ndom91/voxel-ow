@@ -35,7 +35,9 @@ export function createSettings() {
 const KEYS = [
   { id: "labels", key: "L", icon: "settings/labels", name: "settings.labels" },
   { id: "floodlights", key: "F", icon: "settings/floodlights", name: "settings.flood" },
-  { id: "buses", icon: "settings/buses", name: "settings.buses" },
+  // "buses" stays the stored setting name (older saved settings); it now
+  // switches all traffic: buses, cars and pedestrians.
+  { id: "buses", icon: "settings/buses", name: "settings.traffic" },
   { id: "minimap", key: "M", icon: "settings/minimap", name: "settings.minimap" },
   { id: "daynight", key: "N", icon: "settings/day-night", name: "settings.daynight" },
   { id: "weather", icon: "settings/live-weather", name: "settings.weather" },
@@ -43,7 +45,7 @@ const KEYS = [
 export const soundFor = (id) => (id === "floodlights" ? "hi75-knob" : "hi75-medium");
 
 /** Build the keypad and the sound toggles. -> { sync(), act(id), press(id) } */
-export function setupSettingsPanel(settings, busesAvailable) {
+export function setupSettingsPanel(settings, trafficAvailable) {
   const pad = $("setKeys");
   const keys = {};
   for (const k of KEYS) {
@@ -74,7 +76,7 @@ export function setupSettingsPanel(settings, busesAvailable) {
   function act(id) {
     const s = settings.values;
     if (id === "floodlights") settings.set({ floodlights: FLOOD_MODES[(FLOOD_MODES.indexOf(s.floodlights) + 1) % FLOOD_MODES.length] });
-    else if (id !== "buses" || busesAvailable) settings.set({ [id]: !s[id] });
+    else if (id !== "buses" || trafficAvailable) settings.set({ [id]: !s[id] });
   }
   // Keyboard shortcut: the key shows the press (when visible) and clicks.
   function press(id) {
@@ -99,12 +101,12 @@ export function setupSettingsPanel(settings, busesAvailable) {
         const on = Boolean(s[k.id]);
         k.b.setAttribute("aria-pressed", String(on));
         k.state.textContent = t(on ? "settings.on" : "settings.off");
-        k.b.setAttribute("aria-label", name);
+        k.b.setAttribute("aria-label", k.id === "buses" ? t("settings.trafficAria") : name);
       }
     }
-    const bus = keys.buses.b;
-    bus.disabled = !busesAvailable;
-    bus.title = busesAvailable ? "" : t("settings.busesMissing");
+    const traffic = keys.buses.b;
+    traffic.disabled = !trafficAvailable;
+    traffic.title = trafficAvailable ? t("settings.trafficAria") : t("settings.trafficMissing");
     for (const b of soundKeys) {
       b.setAttribute("aria-pressed", String(s.sound));
       const ico = b.querySelector(".snd");

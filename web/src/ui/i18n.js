@@ -97,7 +97,7 @@ const I18N = {
       flood: "Flutlicht", floodAuto: "Auto", floodOn: "An", floodOff: "Aus",
       floodAria: "Flutlicht: {mode}. Wechselt zwischen Auto (an bei Heimspielen), An und Aus.",
       floodToast: "Flutlicht: {mode}",
-      buses: "Busse", busesMissing: "Das Bus-Modul ist in diesem Build nicht enthalten",
+      traffic: "Verkehr", trafficAria: "Verkehr: Busse, Autos und Fußgänger", trafficMissing: "Verkehr ist in diesem Build nicht enthalten",
       minimap: "Minikarte",
       daynight: "Tag und Nacht", daynightToast: "Tag und Nacht", alwaysDay: "Immer Tag",
       weather: "Live-Wetter",
@@ -106,7 +106,7 @@ const I18N = {
     },
     help: {
       button: "Hilfe", title: "Hilfe (?)",
-      intro: "Ein Voxel-Modell des Dorfs aus offenen Geodaten. Uhr, Busse und Heimspiele laufen live mit.",
+      intro: "Ein Voxel-Modell des Dorfs aus offenen Geodaten. Uhr, Busse, Verkehr und Heimspiele laufen live mit.",
       controls: "Steuerung",
       drag: "Ziehen", dragDo: "drehen",
       rdrag: "Rechts ziehen", rdragDo: "verschieben",
@@ -121,7 +121,7 @@ const I18N = {
     },
     credits: {
       // meta.attribution (from the build) comes first; it's German already.
-      terms: {},
+      terms: { "©": "(c)" }, // the pixel UI writes (c)
       transit: "Fahrplan: Transitous, DELFI",
       weather: "Wetter: Open-Meteo",
       fixtures: "Spielplan: fussball.de",
@@ -132,6 +132,17 @@ const I18N = {
     reset: { aria: "Ansicht zurücksetzen", title: "Ansicht zurücksetzen (R)", short: "Zurücksetzen" },
     lang: { group: "Sprache", de: "Deutsch", en: "English" },
     ui: { close: "Schließen", closeTitle: "Schließen (Esc)" },
+    stop: {
+      kicker: "Haltestelle",
+      loading: "Fahrplan wird geladen…",
+      offline: "Keine Fahrplandaten: Transitous ist nicht erreichbar.",
+      none: "In den nächsten Stunden keine Abfahrten.",
+      noneToday: "Heute keine Abfahrten mehr.",
+      stale: "Offline: zuletzt geladener Fahrplan.",
+      via: "über {stop}", tomorrow: "morgen",
+      in: "in {n} min", now: "jetzt", ledNow: "jetzt", cancelled: "fällt aus",
+      source: "Fahrplandaten", noRealtime: "ohne Echtzeit",
+    },
     lm: {
       close: "Schließen", closeTitle: "Schließen (Esc)",
       photo: "Foto: {title}", imageTitle: "Bild auf Wikimedia Commons",
@@ -213,7 +224,7 @@ const I18N = {
       flood: "Floodlights", floodAuto: "Auto", floodOn: "On", floodOff: "Off",
       floodAria: "Floodlights: {mode}. Cycles auto (on for home games), on and off.",
       floodToast: "Floodlights: {mode}",
-      buses: "Buses", busesMissing: "The bus module isn't in this build",
+      traffic: "Traffic", trafficAria: "Traffic: buses, cars and pedestrians", trafficMissing: "Traffic isn't in this build",
       minimap: "Minimap",
       daynight: "Day and night", daynightToast: "Day and night lighting", alwaysDay: "Always day",
       weather: "Live weather",
@@ -222,7 +233,7 @@ const I18N = {
     },
     help: {
       button: "Help", title: "Help (?)",
-      intro: "A voxel model of the village, built from open geodata, with the clock, buses and home games running live.",
+      intro: "A voxel model of the village, built from open geodata, with the clock, buses, traffic and home games running live.",
       controls: "Controls",
       drag: "Drag", dragDo: "rotate",
       rdrag: "Right-drag", rdragDo: "pan",
@@ -237,7 +248,7 @@ const I18N = {
     },
     credits: {
       // Applied to meta.attribution, which the build writes in German.
-      terms: { "Geodaten": "Geodata", "Karte": "Map data", "OpenStreetMap-Mitwirkende": "OpenStreetMap contributors" },
+      terms: { "Geodaten": "Geodata", "Karte": "Map data", "OpenStreetMap-Mitwirkende": "OpenStreetMap contributors", "©": "(c)" },
       transit: "Timetable: Transitous, DELFI",
       weather: "Weather: Open-Meteo",
       fixtures: "Fixtures: fussball.de",
@@ -248,6 +259,17 @@ const I18N = {
     reset: { aria: "Reset view", title: "Reset view (R)", short: "Reset" },
     lang: { group: "Language", de: "Deutsch", en: "English" },
     ui: { close: "Close", closeTitle: "Close (Esc)" },
+    stop: {
+      kicker: "Bus stop",
+      loading: "Loading timetable…",
+      offline: "No timetable: Transitous is unreachable.",
+      none: "No departures in the next few hours.",
+      noneToday: "No more departures today.",
+      stale: "Offline: showing the last timetable loaded.",
+      via: "via {stop}", tomorrow: "tomorrow",
+      in: "in {n} min", now: "now", ledNow: "now", cancelled: "cancelled",
+      source: "Timetable data", noRealtime: "no realtime",
+    },
     lm: {
       close: "Close", closeTitle: "Close (Esc)",
       photo: "Photo: {title}", imageTitle: "Image on Wikimedia Commons",

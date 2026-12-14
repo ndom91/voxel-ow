@@ -1,0 +1,51 @@
+/* Bus stop departures popover (stop-popover.js): the landmark popover's
+   shell (slab, close key, arrow) in the pixel RMV look. Green band from the
+   stele panels (#007f3b: cream text on it is 4.8:1), an amber dot-matrix
+   strip for the next bus, then rows. Mobile: a bottom sheet. */
+.stop-pop { position: fixed; left: 0; top: 0; z-index: 6; width: 360px; max-width: calc(100vw - 28px); max-height: min(72vh, 560px); display: flex; flex-direction: column;
+  box-sizing: border-box; padding: 0; pointer-events: auto; }
+.stop-pop[hidden] { display: none; }
+.stop-pop:focus, .stop-pop:focus-visible { outline: none; }
+.stop-pop .lm-close { position: absolute; right: 8px; top: 8px; z-index: 1; }
+.stop-pop .sheet-handle { display: none; }
+
+.stop-pop .lm-head { flex: none; border-bottom: 2px solid var(--px-ink); }
+.sp-band { display: flex; align-items: center; gap: 10px; min-height: 60px; box-sizing: border-box; padding: 8px 62px 8px 10px; background: #007f3b; color: var(--px-icon-on-tile); }
+.sp-roundel { flex: none; line-height: 0; }
+.sp-roundel svg { display: block; shape-rendering: crispEdges; }
+.sp-titles { min-width: 0; }
+.sp-kicker { font: 400 18.6667px/14px var(--px-font-num); letter-spacing: 1px; text-transform: uppercase; }
+.stop-pop h2 { margin: 2px 0 0; font: 700 18px/1.15 var(--px-font-ui); }
+
+.stop-pop .lm-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--px-muted) transparent; }
+
+/* The next bus: an amber LED strip in a dark housing. */
+.sp-led canvas { display: block; box-sizing: content-box; padding: 4px; border: 2px solid var(--px-ink); background: #16110a; image-rendering: pixelated; }
+
+.sp-line { flex: none; box-sizing: border-box; min-width: 58px; padding: 2px 5px 0; border: 2px solid var(--px-ink); color: var(--px-icon-on-tile); text-align: center;
+  font: 400 18.6667px/16px var(--px-font-num); letter-spacing: 1px; }
+.sp-rows { margin: 10px 0 0; padding: 0; list-style: none; }
+.sp-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 7px 0; border-top: 2px solid var(--px-cream-side); }
+.sp-dest { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sp-dest b { font-weight: 600; font-size: 15px; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-dest small { font-size: 12px; color: var(--px-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-time { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; min-width: 4ch; }
+.sp-time .num { font-size: 26px; line-height: 22px; }
+.sp-time small { font-size: 12px; color: var(--px-muted); white-space: nowrap; }
+.sp-time small.soon { font-weight: 700; color: #8a3a28; }
+.sp-row.cancelled .sp-time .num, .sp-row.cancelled .sp-dest b { text-decoration: line-through; color: var(--px-muted); }
+
+.sp-msg { margin: 4px 0 6px; padding: 10px 12px; border: 2px dashed var(--px-cream-side); font-size: 14px; }
+.sp-note { margin: 8px 0 0; font-size: 12px; color: var(--px-muted); }
+.sp-foot { margin: 10px 0 0; padding-top: 8px; border-top: 2px solid var(--px-cream-side); font-size: 12px; line-height: 1.4; color: var(--px-muted); }
+
+/* Mobile: a bottom sheet like the HUD's (no scrim: the map stays usable). */
+.stop-pop.as-sheet { left: 0; right: 0; bottom: 0; top: auto; z-index: 20; width: auto; max-width: none; max-height: calc(100dvh - 72px);
+  border: 0; border-top: 2px solid var(--px-ink); box-shadow: 0 -6px 0 0 var(--px-cream-side), 0 -8px 0 0 var(--px-ink), 0 -10px 20px rgba(0,0,0,.25);
+  animation: sheet-in 160ms steps(5); touch-action: pan-y; }
+.stop-pop.as-sheet .sheet-handle { display: block; width: 44px; height: 6px; margin: 10px auto 8px; background: var(--px-ink); }
+.stop-pop.as-sheet .lm-head { border-top: 2px solid var(--px-ink); }
+.stop-pop.as-sheet .lm-close { top: 34px; }
+.stop-pop.as-sheet .sp-band { min-height: 62px; }
+.stop-pop.as-sheet .lm-body { padding-bottom: 22px; }
+@media (prefers-reduced-motion: reduce) { .stop-pop.as-sheet { animation: none; } }

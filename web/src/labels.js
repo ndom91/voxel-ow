@@ -212,6 +212,11 @@ export function createLabels(meta, scene) {
   on("view", () => { flipDue = layoutDue = true; });
   on("hud", relayout);
   onResize(relayout);
+  // A HUD box that slides in (mobile bottom sheets) is measured mid-slide
+  // by "hud"; lay out again once its animation or transition has ended.
+  const settled = (e) => { if (e.target instanceof Element && e.target.matches("[data-hud], .sheet")) relayout(); };
+  addEventListener("animationend", settled, { capture: true, signal });
+  addEventListener("transitionend", settled, { capture: true, signal });
   on("settings", (s) => {
     visible = group.visible = s.labels;
     root.hidden = !s.labels;

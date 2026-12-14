@@ -1,7 +1,7 @@
 // Viewer bootstrap: load the build, mesh the scene, wire the features and
 // the UI, then draw on demand (a frame only when something visible changed).
 import "./styles.css";
-import { Mesh, PCFSoftShadowMap, Scene, WebGLRenderer } from "three";
+import { PCFSoftShadowMap, Scene, WebGLRenderer } from "three";
 import { createClock, initialTime } from "./core/clock.js";
 import { loadBuild } from "./core/data.js";
 import { on } from "./core/events.js";
@@ -9,6 +9,7 @@ import { frameCount, invalidate, life, onFrame, renderRequested, rendered, runFr
 import { N, heightAt, heightRange, initGrid } from "./core/grid.js";
 import { createLabels, labelFontReady } from "./labels.js";
 import { setupBuses } from "./features/buses/index.js";
+import { setupTraffic } from "./features/traffic/index.js";
 import { setupLamps } from "./features/lamps.js";
 import { setupLandmarks } from "./features/landmarks/index.js";
 import { setupMatchday } from "./features/matchday.js";
@@ -16,11 +17,15 @@ import { makePrecip } from "./features/precip.js";
 import { setupWeather } from "./features/weather.js";
 import { setupLighting } from "./render/lighting.js";
 import { voxelMaterial } from "./render/material.js";
-import { buildGeometry } from "./render/mesher.js";
+import { buildTerrain, startMeshWorkers } from "./render/mesher.js";
 import { i18nApply } from "./ui/i18n.js";
 import { setupUI } from "./ui/index.js";
 import { createSettings } from "./ui/settings.js";
 import { createView } from "./view.js";
+import { revealSplash } from "./splash.js";
+
+// Load progress for the splash: p 0..1, stage "data" | "mesh" | "scene".
+const progress = (p, stage) => dispatchEvent(new CustomEvent("ow:progress", { detail: { p, stage } }));
 
 // Optional features may fail on their own; the scene still renders.
 function optional(name, setup) {
@@ -32,8 +37,11 @@ async function main() {
   loading.dataset.started = ""; // tells the boot watchdog (index.html) the module runs
   i18nApply();
   const t0 = performance.now();
+  startMeshWorkers(); // they boot while the data loads
   const { meta, view, L } = await loadBuild();
   initGrid(meta, L);
+  performance.mark("ow:data");
+  progress(0.15, "data");
 
   // No preserveDrawingBuffer: "Save image" renders a frame and grabs it in
   // the same task (capture below).
@@ -46,15 +54,15 @@ async function main() {
   document.body.prepend(renderer.domElement);
   const scene = new Scene();
 
+  // Meshing runs in workers (render/mesher.js) while the rest is set up
+  // here; it needs the start view to know which detail level to do first.
   const tLoad = performance.now();
   const mat = voxelMaterial();
-  const { geoms, quads, bytes } = await buildGeometry(meta, L);
-  for (const g of geoms) {
-    const m = new Mesh(g, mat);
-    m.castShadow = m.receiveShadow = true;
-    scene.add(m);
-  }
-  const tMesh = performance.now();
+  const nav = createView(renderer, L, meta, view);
+  const terrainReady = buildTerrain({
+    meta, L, scene, mat, view: { ppu: nav.pxPerUnit(), footprint: nav.footprint(), cam: nav.cam },
+    onProgress: (f) => progress(0.15 + 0.7 * f, "mesh"),
+  });
 
   await labelFontReady();
   const labels = createLabels(meta, scene);
@@ -62,7 +70,10 @@ async function main() {
   const lamps = setupLamps(scene, meta, L);
   const precip = makePrecip();
   scene.add(precip.obj);
-  const nav = createView(renderer, L, meta, view);
+  const terrain = await terrainReady;
+  lighting.shadowCasters = terrain.shadowSwap;
+  const tMesh = performance.now();
+  performance.mark("ow:mesh");
   const clock = createClock(initialTime(view));
   const settings = createSettings();
   const weather = setupWeather(clock, settings);
@@ -78,6 +89,7 @@ async function main() {
   function renderNow() {
     if (lighting.takeShadowDirty()) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, nav.cam);
+    if (!frameCount()) performance.mark("ow:first-frame");
     rendered();
   }
   function frame(t) {
@@ -92,6 +104,7 @@ async function main() {
       if (lighting.update(clock.ms())) draw = true;
     }
     const ppu = nav.pxPerUnit();
+    if (terrain.update(ppu)) { lighting.markShadowDirty(); draw = true; } // LOD level or new chunks
     lighting.fit(nav.cam);
     labels.update(nav.cam, ppu);
     lamps?.update(lighting.night, ppu);
@@ -100,6 +113,7 @@ async function main() {
     precipShown = precip.obj.visible;
     runFrameHooks(t);
     if (draw || renderRequested()) renderNow();
+    else terrain.idle(renderer); // uploads geometry of other LOD levels
   }
   // Start drawing before the optional features, so a failure in one of them
   // can never leave a blank page.
@@ -114,12 +128,21 @@ async function main() {
   ctx.capture = () => { renderNow(); return renderer.domElement; }; // canvas readable until this task ends
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
   ctx.buses = optional("buses", () => setupBuses(ctx));
+  ctx.traffic = optional("traffic", () => setupTraffic(ctx)); // cars and pedestrians (meta.ways)
   ctx.landmarks = optional("landmarks", () => setupLandmarks(ctx)); // before the UI: search uses it
 
-  const mb = bytes / 1e6, total = (performance.now() - t0) / 1000, mesh = (tMesh - tLoad) / 1000;
-  ctx.stats = { name: meta.name, n: N, res: meta.res, buildings: meta.buildings, quads, mb: Math.round(mb), total, mesh };
-  const statsLine = `${meta.name}: ${N}×${N} @ ${meta.res} m · ${meta.buildings} buildings · ${quads.toLocaleString()} quads (${mb.toFixed(0)} MB) · built in ${total.toFixed(1)} s (mesh ${mesh.toFixed(1)} s)`;
-  console.info(statsLine);
+  // Stats: quads of the full-detail scene, MB of all LOD levels, load and
+  // mesh time to the first frame's geometry; final once every level is in.
+  const total = (performance.now() - t0) / 1000, mesh = (tMesh - tLoad) / 1000;
+  ctx.stats = { name: meta.name, n: N, res: meta.res, buildings: meta.buildings, quads: 0, mb: 0, total, mesh };
+  let statsLine = "";
+  const setStats = () => {
+    const mb = terrain.bytes / 1e6;
+    Object.assign(ctx.stats, { quads: terrain.quads, mb: Math.round(mb) });
+    statsLine = `${meta.name}: ${N}×${N} @ ${meta.res} m · ${meta.buildings} buildings · ${terrain.quads.toLocaleString()} quads (${mb.toFixed(0)} MB, ${terrain.levels} LODs) · built in ${total.toFixed(1)} s (mesh ${mesh.toFixed(1)} s, all LODs ${(terrain.timing.done / 1000).toFixed(1)} s)`;
+  };
+  setStats();
+  terrain.done.then(() => { setStats(); console.info(statsLine); });
 
   optional("ui", () => setupUI(ctx));
   settings.announce();
@@ -137,7 +160,8 @@ async function main() {
   if (new URLSearchParams(location.search).has("debug")) {
     window.owViewer = {
       meta, N, L, clock, renderer, scene, cam: nav.cam, controls: nav.controls, lighting, weather,
-      matchday: ctx.matchday, buses: ctx.buses, landmarks: ctx.landmarks, stats: statsLine, statsData: ctx.stats,
+      matchday: ctx.matchday, buses: ctx.buses, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
+      get stats() { return statsLine; },
       homeView: nav.homeView, getView: nav.getView, setView: nav.setView, flyTo: nav.flyTo, footprint: nav.footprint, zoomFor: nav.zoomFor, heightAt,
       get settings() { return settings.values; },
       get viewVersion() { return nav.version; },
@@ -148,8 +172,10 @@ async function main() {
     };
   }
 
-  loading.remove();
+  performance.mark("ow:scene");
+  progress(0.95, "scene");
   invalidate();
+  revealSplash(nav, view); // parts the splash clouds (index.html) after the next drawn frame
 }
 
 main(); // a rejection reaches the boot watchdog (index.html), which shows it

@@ -7,29 +7,80 @@
 <link rel="icon" type="image/png" sizes="36x36" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAB10lEQVR42u2YsW7CMBCG/0SZOkQdKqaKoVPFwFgxIcSUh8gTIFR1zCN0RAjlCXiIThViqiqmDCgTQ8RUMTEwsLQDdXAcx7k4xGLgpuCcfR+X33eygSszi//Rfnz6Zc/JdmM1GbgoliM6fjzcAQA8nCc0YWmc3SEz7pRNMG32tWnoBnQDqmuOdh1ZLpTvk/7ADFAZiOhXFczRheEDyYKzsfZyUQnKrgqT9AekALwfNatkIN3083OoULnmKrYMFYzYh1Rtp2gdb3dQN1eqebsDpuEMAOBGPgBg352f3o3G2r3QpoqYf2YwQTyBG/noDVvoDVtwIx9BPME0nGWyV7RO7cLYXi5SGDfyER5XOZ/wuIIb+SlUFUGTP5koTJYVAPj6/Mn4nsd9APeVhe3o7BgRgEExmDoV26FU4sxY5wX77vw/A3kIBncS+Ji0Xu3mGsSTDAwTNT/GfIx0+/fnt1xWRC2JPrVPHWXGdprM9t05Xkdjuja5wmipjicUKP7zsKzowtQGuoSJQNJtv15/G4HpCDtMKupku7Fkjk3AyE7HdlEam4Qqgimt1CYyRa5DTV42qNa2dSc2ASPd9qqrE93dxz495Q9aunc6ZXC8/qpk2rrEhZNpDRq1P8Cy5UCxVHIqAAAAAElFTkSuQmCC">
 <link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADYklEQVR42u3dsWoUQRzH8YmIhYVYiKW1LMRKxMqIlQ/hExwhWPoIlhLkniAPkSoYKxErA4e16UQISLCwsjLOyQ7O3t3e7ux8vtVx3M3ubb7855f/zN7tXF6cB6CNay4ByAFygBwgB8gBcoAcIAfIAXIA5AA5QA6QA+QAOUAOkAPkADmAP1zvb+hmd++/r1mcnfobjPYaqhwgB8iBMjJHzPGdmyvPqTWTum7Pv/9UOWBaATkgc2xgToXKAXKAHCAHyAFyuAQgB8gBcoAcIAfIAXKAHCAHyAGQA+QAOUAOkAPkADkQ3LcyYu69f9fr+F+fPFU5YFoByIGKMkff2aLrcaeRRVQOkAPkgMyRmzNy5v51ckPqvfHz5eYPlQPkADlQb+YYW18hddz4PMvNHyoHyAFyoK7MUeL6RXxu5eYPlQPkADkw/czRR85I/kZJ8yj0+X3t5eYPlQPkADlgP8cqOeNw/rb1Nbc+v2h9/seDo/YxZ/uV/F6MygFygByYZubI2ROa0xtI5YxXX95cPZ7/+nT1+PGzu63jfDj5m0VmNx62jpmTPzb1uVQOmFZADsgcw2eUJlofiTNB3MOYr3GsOKOEaMzD+VFr/lgsPqocMK2AHEBhmSPn3pCQWCtJ9zC+dTqHnF5ICLc3cv4qB0wrIAdkjjKySNcMkcofqZxRz/eTqhwgB8iB8jLHOv/TZ703WluJ934u9yFWzxOpXLK8z3R/kM+rcsC0AnJA5hiGpb2iGTkjJ3+k+iLxsVQOmFYAcqCuzPH6/svQtt8zdOxh5GSR+FgHUZ9D5YBpBeQA/mHn8uK8p6Gb3b3BP17qHpZ1iNdTDmbD54zF2anKAdMKyIGqM8eY80dIrMWEVL8kYto5Q+UAOUAOyByQOWBaATkQ7OfoMl9O4vuytk+zlXtVVA6QA+RAKLrPkep5yB/5OWM7vQ2VA+QAOTCdzCF/jDlnqBwgB8iBMPl7Zbe/dgCVA+QAORAq6XPYZxoG2h+qcoAcIAfqzRw154/x5AyVA+QAOVBX5sjJH6Xs/0itGY0zZ6gcIAfIgXozxzq9kL5zSc4elPFnC5UD5AA5IHOMfY2m3DyhcoAcIAdkDqgcIAfIAXKAHAA5QA6QA+QAOUAOkAPkADlADpADIAfIAXKAHCAHRsdvrm36vQbI4BAAAAAASUVORK5CYII=">
 <script type="module" src="/src/main.js"></script>
+<style>
+/* Splash (see the boot script below). Inline so it shows before the module
+   and styles.css load; the colours are the tokens.css values. */
+@font-face { font-family: "Pixelify Sans"; src: url("/fonts/PixelifySans-latin.woff2") format("woff2"); font-weight: 400 700; font-display: block; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
+#splash { position: fixed; inset: 0; z-index: 60; overflow: hidden; background: #c3dcee; color: #2f3447; font: 600 17px/1.3 "Pixelify Sans", monospace; -webkit-user-select: none; user-select: none; }
+#splash canvas { position: absolute; top: 0; display: block; image-rendering: pixelated; }
+#splash .sky { left: 0; transition: opacity .9s .15s; }
+#splash .cl { transition: transform 1.6s cubic-bezier(.55, 0, .3, 1); will-change: transform; }
+#splash .l { left: 0; }
+#splash .r { right: 0; }
+#splash .c2 { transition-duration: 1.35s; }
+#splash .c3 { transition-duration: 1.1s; }
+#splash .mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; padding: 0 24px 4vh; transition: opacity .3s steps(3); }
+#splash .wappen { width: 128px; height: 144px; image-rendering: pixelated; filter: drop-shadow(0 6px 0 rgba(31, 38, 56, .35)); }
+#splash #loading { position: relative; left: auto; top: auto; transform: none; box-sizing: border-box; width: 300px; max-width: 100%; padding: 12px 16px 16px; background: #f4efe3; border: 2px solid #2f3447;
+  box-shadow: 0 10px 0 -2px #cfc4a8, 0 10px 0 0 #2f3447, 0 18px 14px rgba(0, 0, 0, .3); font: 600 17px/1.3 "Pixelify Sans", monospace; color: #2f3447; text-align: center; white-space: normal; }
+#splash .title { margin: 0 0 10px; }
+#splash .bar { display: flex; gap: 2px; padding: 2px; background: #fffaf0; border: 2px solid #2f3447; box-shadow: inset 0 2px 0 #e2dac6; }
+#splash .bar i { flex: 1; height: 12px; }
+#splash .bar i.on { background: #2f3447; box-shadow: inset 0 2px 0 #4a5470; }
+#splash.failed #loading { width: 440px; text-align: left; }
+#splash.failed .bar { display: none; }
+#splash.failed .title { margin: 0; }
+#splash #loading .err { display: block; margin-top: 8px; font: 400 12px/1.4 ui-monospace, Menlo, monospace; color: #5e5c56; white-space: pre-line; word-break: break-word; }
+#splash.parting { pointer-events: none; background-color: transparent; transition: background-color .9s .15s; }
+#splash.parting .sky, #splash.parting .mid { opacity: 0; }
+#splash.parting .l { transform: translateX(-101%); }
+#splash.parting .r { transform: translateX(101%); }
+#splash.parting.fast .cl { transition-duration: .9s; }
+#splash.parting.fast .c3 { transition-duration: .7s; }
+#splash.parting.fast, #splash.parting.fast .sky { transition: opacity .5s, background-color .5s; }
+#splash.parting.reduce { opacity: 0; background-color: #c3dcee; transition: opacity .25s; }
+#splash.parting.reduce * { opacity: 1; transition: none; transform: none; }
+/* The HUD stays hidden until the clouds part. */
+#splash ~ #ui { opacity: 0; }
+#splash.parting ~ #ui { opacity: 1; transition: opacity .5s steps(5) .7s; }
+#splash.parting.fast ~ #ui { transition-delay: .35s; }
+#splash.parting.reduce ~ #ui { transition: opacity .25s; }
+</style>
 </head>
 <body>
-<div id="loading" role="status"></div>
+<div id="splash" aria-busy="true">
+  <canvas class="sky" aria-hidden="true"></canvas>
+  <canvas class="cl c1 l" aria-hidden="true"></canvas><canvas class="cl c1 r" aria-hidden="true"></canvas>
+  <canvas class="cl c2 l" aria-hidden="true"></canvas><canvas class="cl c2 r" aria-hidden="true"></canvas>
+  <canvas class="cl c3 l" aria-hidden="true"></canvas><canvas class="cl c3 r" aria-hidden="true"></canvas>
+  <div class="mid">
+    <img class="wappen" src="/assets/pixel/brand/wappen-32x36.png" alt="" width="32" height="36">
+    <div id="loading" role="status"><p class="title"></p><div class="bar" aria-hidden="true"></div></div>
+  </div>
+</div>
 <script>
-// Boot: the loading message and a load watchdog. A classic script, so it
-// runs even when the viewer module never does: a failure while loading
-// replaces the message with an error instead of hanging. Once the viewer is
-// up (#loading removed), errors only go to the console. The module marks
-// #loading with data-started when it begins; a failure after that is one of
-// building the village. These strings live here, not in src/ui/i18n.js,
-// because they must work without the module; the language choice is the
-// same (saved choice, else the browser language).
+// Boot: the splash (sky, clouds, Wappen, progress) and a load watchdog. A
+// classic script, so it runs even when the viewer module never does: a
+// failure while loading shows an error in the splash instead of hanging.
+// The module marks #loading with data-started when it begins; a failure
+// after that is one of building the village. Progress comes from
+// "ow:progress" ({ p: 0..1, stage }); "ow:ready" ({ mode: "dive" | "fast" |
+// "reduce" }, src/splash.js) parts the clouds and removes the splash, after
+// which errors only go to the console. These strings live here, not in
+// src/ui/i18n.js, because they must work without the module; the language
+// choice is the same (saved choice, else the browser language).
 (function () {
   var S = {
     de: {
-      loading: "Das Dorf wird geladen…",
+      loading: "Ober-Wöllstadt wird geladen",
       noViewer: "Der Viewer konnte nicht geladen werden.",
       error: "Beim Laden des Dorfs ist etwas schiefgegangen.",
       build: "Das Dorf konnte nicht aufgebaut werden.",
       timeout: "Der Viewer ist nach 20 s nicht gestartet.",
     },
     en: {
-      loading: "Loading the village…",
+      loading: "Loading Ober-Wöllstadt",
       noViewer: "Couldn't load the viewer.",
       error: "Something went wrong while loading the village.",
       build: "Couldn't build the village.",
@@ -40,18 +91,151 @@
   try { lang = localStorage.getItem("ow-viewer-lang"); } catch (e) { /* private mode */ }
   if (!S[lang]) lang = /^de\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || "") ? "de" : "en";
   var T = S[lang];
-  document.getElementById("loading").textContent = T.loading;
+  var splash = document.getElementById("splash");
+  var box = document.getElementById("loading");
+  var title = box.querySelector(".title");
+  title.textContent = T.loading;
+
+  // ---- sky and clouds: drawn at 1/s resolution and scaled up by a whole s.
+  // Sky = stepped bands with ordered-dither seams; each cloud layer is a
+  // left and a right bank (the right one mirrored, its own seed) of pixel
+  // puffs: outline, shadow rim, body, highlight. Layer 1 is the back.
+  var SKY = ["#3d6fb3", "#4a7ec0", "#5a8eca", "#6e9fd4", "#86b2dd", "#a2c6e6", "#c3dcee"];
+  var BAYER = [0, 2, 3, 1];
+  function ss(a, b, y) { y = Math.min(1, Math.max(0, (y - a) / (b - a))); return y * y * (3 - 2 * y); }
+  var LAYERS = [
+    // pal: outline (or null), shadow, body, highlight; r: puff radius / min(w, h);
+    // edge(y 0..1): where the bank ends, / w. They leave a sky window around the Wappen.
+    { pal: [null, "#9fb5d1", "#bccfe4", "#d0dfee"], r: 0.09, edge: function (y) { return 0.3 + 0.25 * ss(0.3, 0.95, y) + 0.015 * Math.sin(y * 11); } },
+    { pal: [null, "#b3c6de", "#d5e2ef", "#e9f0f8"], r: 0.11, edge: function (y) { return 0.2 + 0.24 * ss(0.5, 1, y) + 0.03 * Math.sin(y * 7 + 1); } },
+    { pal: ["#7388a9", "#c6d3e5", "#f2f6fa", "#ffffff"], r: 0.14, edge: function (y) { return 0.1 + 0.03 * Math.sin(y * 6 + 2) + 0.2 * ss(0.62, 1, y) + 0.12 * Math.pow(1 - y, 4); } },
+  ];
+  function rng(a) {
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function disc(c, x, y, r, col) {
+    c.fillStyle = col;
+    x = Math.round(x); y = Math.round(y); r = Math.max(1, Math.round(r));
+    for (var dy = -r; dy <= r; dy++) {
+      var hw = Math.floor(Math.sqrt(r * r - dy * dy) + 0.5);
+      c.fillRect(x - hw, y + dy, 2 * hw + 1, 1);
+    }
+  }
+  function bank(cv, L, seed, w, h, s, mirror) {
+    var R = L.r * Math.min(w, h), rnd = rng(seed), puffs = [], rows = [], y, x, cw = 0;
+    for (y = -R; y < h + R; y += R * 0.8) {
+      var e = L.edge(Math.min(1, Math.max(0, y / h))) * w + (rnd() - 0.5) * R * 0.7;
+      rows.push([y, e]);
+      cw = Math.max(cw, e + R * 1.3 + 2);
+    }
+    cw = Math.ceil(cw);
+    rows.forEach(function (q) {
+      // a few puffs inside, then the lumpy edge (two deep)
+      if (rnd() < 0.5) puffs.push([q[1] - R * (1.8 + 2 * rnd()), q[0] + R * 0.4, R * (0.6 + 0.3 * rnd())]);
+      puffs.push([q[1] - R * (0.8 + 0.3 * rnd()), q[0] + R * 0.35, R * (0.75 + 0.3 * rnd())]);
+      puffs.push([q[1], q[0], R * (0.7 + 0.45 * rnd())]);
+    });
+    puffs.sort(function (a, b) { return a[1] - b[1]; });
+    cv.width = cw; cv.height = h;
+    cv.style.width = cw * s + "px"; cv.style.height = h * s + "px";
+    var c = cv.getContext("2d"), p = L.pal;
+    if (mirror) c.setTransform(-1, 0, 0, 1, cw, 0);
+    function body(grow, col) {
+      c.fillStyle = col;
+      rows.forEach(function (q) { c.fillRect(0, Math.round(q[0] - R * 0.4) - grow, Math.max(0, Math.round(q[1] - R * 0.5)) + grow, Math.ceil(R * 0.8) + 2 * grow); });
+    }
+    if (p[0]) { body(1, p[0]); puffs.forEach(function (q) { disc(c, q[0], q[1], q[2] + 1, p[0]); }); }
+    body(0, p[2]);
+    puffs.forEach(function (q) {
+      disc(c, q[0], q[1], q[2], p[1]);
+      disc(c, q[0] - q[2] * 0.12, q[1] - q[2] * 0.2, q[2] * 0.86, p[2]);
+      disc(c, q[0] - q[2] * 0.3, q[1] - q[2] * 0.42, q[2] * 0.4, p[3]);
+    });
+  }
+  function draw() {
+    var W = innerWidth, H = innerHeight;
+    var s = Math.max(3, Math.min(6, Math.round(Math.min(W, H) / 200)));
+    var w = Math.ceil(W / s), h = Math.ceil(H / s);
+    var sky = splash.querySelector(".sky"), c = sky.getContext("2d");
+    sky.width = w; sky.height = h;
+    sky.style.width = w * s + "px"; sky.style.height = h * s + "px";
+    var band = h / SKY.length;
+    for (var b = 0; b < SKY.length; b++) {
+      c.fillStyle = SKY[b];
+      c.fillRect(0, Math.round(b * band), w, Math.ceil(band) + 1);
+      if (!b) continue;
+      // 3 dither rows across each seam: 25/50/75% of the band above
+      c.fillStyle = SKY[b - 1];
+      for (var k = 0; k < 3; k++) {
+        var y = Math.round(b * band) + k;
+        for (var x = 0; x < w; x++) if (BAYER[(y & 1) * 2 + (x & 1)] < 3 - k) c.fillRect(x, y, 1, 1);
+      }
+    }
+    var cl = splash.querySelectorAll(".cl");
+    for (var q = 0; q < cl.length; q++) bank(cl[q], LAYERS[q >> 1], 11 + q * 7, w, h, s, q & 1);
+  }
+  draw();
+  var resizeT = 0;
+  addEventListener("resize", function () {
+    if (!splash.isConnected || splash.classList.contains("parting")) return;
+    clearTimeout(resizeT);
+    resizeT = setTimeout(draw, 100);
+  });
+
+  // ---- progress: monotonic, eased; creeps towards 14% on its own (fast to
+  // 10%, then slower) until the first "ow:progress" lands.
+  var SEG = 14, bar = box.querySelector(".bar"), segs = [], target = 0, shown = 0, lit = -1, t0 = performance.now(), ticking = true;
+  for (var i = 0; i < SEG; i++) segs.push(bar.appendChild(document.createElement("i")));
+  function paint(p) {
+    var n = Math.round(p * SEG);
+    if (n === lit) return;
+    lit = n;
+    for (var i = 0; i < SEG; i++) segs[i].className = i < n ? "on" : "";
+  }
+  function tick() {
+    if (!ticking) return;
+    var goal = Math.max(target, 0.14 * (1 - Math.exp((t0 - performance.now()) / 1500)));
+    if (goal > shown) shown += Math.max(0.004, (goal - shown) * 0.15);
+    paint((shown = Math.min(shown, goal)));
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  addEventListener("ow:progress", function (e) {
+    var p = +(e.detail && e.detail.p);
+    if (p > target) target = Math.min(1, p);
+  });
+
+  addEventListener("ow:ready", function (e) {
+    if (!splash.isConnected || splash.classList.contains("parting")) return;
+    var mode = e.detail && e.detail.mode;
+    if (mode !== "fast" && mode !== "reduce") mode = "dive";
+    ticking = false;
+    paint(1);
+    // Reaching the first frame wins over an earlier error: show the village.
+    splash.classList.remove("failed");
+    splash.removeAttribute("aria-busy");
+    splash.classList.add("parting", mode);
+    setTimeout(function () { splash.remove(); }, { dive: 1700, fast: 1000, reduce: 300 }[mode]);
+  });
+
+  // ---- watchdog
   var started = function () { var el = document.getElementById("loading"); return el && "started" in el.dataset; };
   function fail(what, err) {
-    var el = document.getElementById("loading");
-    if (!el || el.classList.contains("failed")) return;
-    el.classList.add("failed");
-    el.textContent = what;
+    if (!splash.isConnected || splash.classList.contains("failed") || splash.classList.contains("parting")) return;
+    ticking = false;
+    splash.classList.add("failed");
+    splash.removeAttribute("aria-busy");
+    title.textContent = what;
     if (err) {
       var d = document.createElement("span");
       d.className = "err";
       d.textContent = String((err && (err.stack || err.message)) || err).split("\n").slice(0, 3).join("\n");
-      el.append(d);
+      box.append(d);
     }
   }
   addEventListener("error", function (e) {

@@ -198,6 +198,7 @@ class OsmResult:
     bus_stops: list
     lamps: list
     cemetery: np.ndarray  # bool
+    ways: dict  # meta.ways: road and footpath graphs
 
 
 def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.ndarray, dop: np.ndarray) -> OsmResult:
@@ -391,6 +392,7 @@ def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.nda
         bus_stops=[(f.lines[0][0], f.tags.get("name", "")) for f in features if f.kind == "node" and f.tags.get("highway") == "bus_stop"],
         lamps=[f.lines[0][0] for f in features if f.kind == "node" and f.tags.get("highway") == "street_lamp"],
         cemetery=cemetery,
+        ways=ways(features, grid, village),
     )
 
 
@@ -556,3 +558,213 @@ def building_tags(features: list[Feature], grid: Grid, bid: np.ndarray) -> dict[
         if b not in best or c > best[b][1]:
             best[b] = (o, c)
     return {b: tagged[o - 1] for b, (o, _) in best.items()}
+
+
+# --------------------------------------------------------------------------
+# meta.ways: road and footpath graphs for the viewer's ambient traffic.
+
+# Drivable highway classes -> default speed (km/h) when maxspeed is missing.
+DRIVE_KMH = {
+    "primary": 70, "primary_link": 50, "secondary": 70, "tertiary": 50,
+    "unclassified": 50, "residential": 30, "living_street": 7, "service": 20,
+}
+WALK_ONLY = ("footway", "path", "pedestrian", "bridleway", "steps")
+NO_CARS = {"no", "private", "agricultural", "forestry", "delivery", "destination_no"}
+SIDEWALK_GAP_M = 0.8  # sidewalk centre beyond the carriageway edge (the painted band is 1.6 m)
+SIMPLIFY_M = 0.35  # Douglas-Peucker tolerance for edge polylines
+MIN_COMPONENT_M = {"roads": 200.0, "walks": 60.0}  # drop smaller disconnected pieces
+
+
+def _maxspeed(t: dict, hw: str, in_village: bool) -> int:
+    v = t.get("maxspeed", "")
+    if v.isdigit():
+        return int(v)
+    if v in ("walk", "DE:living_street"):
+        return 7
+    if v == "DE:urban":
+        return 50
+    if v == "DE:rural":
+        return 100
+    kmh = DRIVE_KMH[hw]
+    return min(kmh, 50) if in_village else kmh
+
+
+def _road_width(t: dict, hw: str) -> float:
+    try:
+        return float(t.get("width", ROADS[hw][0]))
+    except ValueError:
+        return ROADS[hw][0]
+
+
+def _rdp(pts: np.ndarray, eps: float) -> np.ndarray:
+    """Douglas-Peucker simplification, keeping both ends."""
+    if len(pts) < 3:
+        return pts
+    keep = np.zeros(len(pts), bool)
+    keep[[0, -1]] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop()
+        if b - a < 2:
+            continue
+        d = pts[b] - pts[a]
+        L = np.hypot(*d)
+        rel = pts[a + 1:b] - pts[a]
+        dist = np.abs(rel[:, 0] * d[1] - rel[:, 1] * d[0]) / L if L > 1e-9 else np.hypot(rel[:, 0], rel[:, 1])
+        k = int(np.argmax(dist))
+        if dist[k] > eps:
+            keep[a + 1 + k] = True
+            stack += [(a, a + 1 + k), (a + 1 + k, b)]
+    return pts[keep]
+
+
+def _clip(line: np.ndarray, n: int) -> list[tuple[np.ndarray, bool, bool]]:
+    """Clip a polyline to the grid square [0, n]. -> [(piece, starts at the
+    edge, ends at the edge)]; edge points are where the line crosses out."""
+    inside = lambda p: 0 <= p[0] <= n and 0 <= p[1] <= n
+    out, cur, cur_border = [], [], False
+
+    def cross(p, q):  # the point where segment p->q crosses the square's border
+        lo, hi = 0.0, 1.0
+        for _ in range(40):
+            m = (lo + hi) / 2
+            if inside(p + (q - p) * m) == inside(p):
+                lo = m
+            else:
+                hi = m
+        return p + (q - p) * (lo if inside(p) else hi)
+
+    for k, p in enumerate(line):
+        if inside(p):
+            if not cur and k > 0:
+                cur, cur_border = [cross(line[k - 1], p)], True
+            cur.append(p)
+        elif cur:
+            cur.append(cross(line[k - 1], p))
+            out.append((np.array(cur), cur_border, True))
+            cur = []
+    if len(cur) >= 2:
+        out.append((np.array(cur), cur_border, False))
+    return [o for o in out if len(o[0]) >= 2]
+
+
+def _graph(lines: list[tuple[np.ndarray, tuple]], grid: Grid, min_len_m: float) -> dict:
+    """Polylines with attributes -> a graph split at shared vertices (OSM
+    junction nodes have identical coordinates), clipped to the grid, small
+    disconnected components dropped. Edge = [a, b, *attrs, flat points]."""
+    key = lambda p: (round(float(p[0]), 4), round(float(p[1]), 4))
+    pieces = []
+    for ln, attrs in lines:
+        for pc, b0, b1 in _clip(ln, grid.n):
+            pieces.append((pc, attrs, b0, b1))
+    uses = defaultdict(int)
+    for pc, *_ in pieces:
+        for p in pc:
+            uses[key(p)] += 1
+    node_of, nodes, border = {}, [], set()
+
+    def node(p, is_border):
+        k = key(p)
+        if k not in node_of:
+            node_of[k] = len(nodes)
+            nodes.append((float(p[0]), float(p[1])))
+        if is_border:
+            border.add(node_of[k])
+        return node_of[k]
+
+    edges = []
+    for pc, attrs, b0, b1 in pieces:
+        start = 0
+        for k in range(1, len(pc)):
+            if k == len(pc) - 1 or uses[key(pc[k])] > 1:
+                seg = pc[start:k + 1]
+                if np.hypot(*(seg[-1] - seg[0])) > 1e-6 or len(seg) > 2:
+                    a = node(seg[0], b0 and start == 0)
+                    b = node(seg[-1], b1 and k == len(pc) - 1)
+                    if a != b or len(seg) > 2:
+                        edges.append([a, b, attrs, _rdp(seg, SIMPLIFY_M / grid.res)])
+                start = k
+
+    # Connected components by total length; keep the big ones.
+    parent = list(range(len(nodes)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b, *_ in edges:
+        parent[find(a)] = find(b)
+    length = defaultdict(float)
+    for a, _, _, pts in edges:
+        length[find(a)] += float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()) * grid.res
+    edges = [e for e in edges if length[find(e[0])] >= min_len_m]
+
+    used = sorted({x for e in edges for x in e[:2]})
+    remap = {old: k for k, old in enumerate(used)}
+    r1 = lambda v: round(v, 1)
+    return {
+        "nodes": [[r1(nodes[k][0]), r1(nodes[k][1])] for k in used],
+        "border": sorted(remap[k] for k in border if k in remap),
+        "edges": [[remap[a], remap[b], *attrs, [r1(float(v)) for v in pts[1:-1].ravel()]] for a, b, attrs, pts in edges],
+    }
+
+
+def _in_village(village: np.ndarray, ln: np.ndarray, n: int) -> np.ndarray:
+    ii = np.clip(ln[:, 0].astype(int), 0, n - 1)
+    jj = np.clip(ln[:, 1].astype(int), 0, n - 1)
+    return village[jj, ii]
+
+
+def _densify(ln: np.ndarray, step: float) -> np.ndarray:
+    """Insert points so no segment is longer than step (original vertices kept exactly)."""
+    out = [ln[:1]]
+    for p, q in zip(ln[:-1], ln[1:]):
+        k = int(np.ceil(np.hypot(*(q - p)) / step))
+        if k > 1:
+            out.append(p + (q - p) * (np.arange(1, k)[:, None] / k))
+        out.append(q[None])
+    return np.concatenate(out)
+
+
+def ways(features: list[Feature], grid: Grid, village: np.ndarray) -> dict:
+    """meta.ways: {roads, walks}, see docs/data-contract.md."""
+    n = grid.n
+    road_cls = list(DRIVE_KMH)
+    walk_cls = ["sidewalk", "street", *WALK_ONLY]
+    roads, walks = [], []
+    for f in features:
+        t = f.tags
+        hw = t.get("highway")
+        if f.kind != "way" or hw not in ROADS or t.get("area") == "yes":
+            continue
+        for ln in f.lines:
+            vil = _in_village(village, ln, n)
+            if hw in DRIVE_KMH and t.get("access") not in NO_CARS and t.get("motor_vehicle") not in NO_CARS \
+                    and t.get("service") not in ("parking_aisle", "driveway", "emergency_access"):
+                ow = t.get("oneway", "")
+                oneway = 1 if ow in ("yes", "1", "true") or t.get("junction") == "roundabout" else -1 if ow == "-1" else 0
+                kmh = _maxspeed(t, hw, vil.mean() > 0.5)
+                roads.append((ln, (road_cls.index(hw), kmh, oneway, round(_road_width(t, hw), 1))))
+            if hw in WALK_ONLY:
+                walks.append((ln, (walk_cls.index(hw), 0)))
+            elif hw in DRIVE_KMH and t.get("foot") not in ("no",):
+                # People walk along streets only inside the village: on the
+                # painted sidewalks, or at the edge of streets without them.
+                w = _road_width(t, hw)
+                side = ROADS[hw][3]
+                off = round(w / 2 + SIDEWALK_GAP_M, 1) if side else round(max(0.0, w / 2 - 0.6), 1)
+                dense = _densify(ln, 4.0 / grid.res)
+                inv = _in_village(village, dense, n)
+                start = None
+                for k in range(len(dense) + 1):
+                    if k < len(dense) and inv[k]:
+                        start = k if start is None else start
+                    elif start is not None:
+                        if k - start >= 2:
+                            walks.append((dense[start:k], (walk_cls.index("sidewalk" if side else "street"), off)))
+                        start = None
+    r = _graph(roads, grid, MIN_COMPONENT_M["roads"])
+    w = _graph(walks, grid, MIN_COMPONENT_M["walks"])
+    return {"roads": {"classes": road_cls, **r}, "walks": {"classes": walk_cls, **w}}

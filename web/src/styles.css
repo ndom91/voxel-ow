@@ -19,15 +19,13 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--px-active); outline-offset: 2px; }
 .num { font-family: var(--px-font-num); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* Small capitals (section heads, panel titles, state words, badges): Jersey
+   10 at its 1x pixel size, one font pixel per CSS pixel (75 of 1400 units),
+   so the caps are 10 px tall and crisp; Pixelify's C reads as O this small. */
+:root { --px-caps: 400 18.6667px/14px var(--px-font-num); }
 .ico { display: inline-flex; flex: none; line-height: 0; }
 .ico svg { shape-rendering: crispEdges; }
 a { color: #8a3a28; }
-
-/* ---- loading box (index.html boot script) */
-#loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 18px; background: var(--px-cream); border: 2px solid var(--px-ink);
-  box-shadow: 0 10px 0 -2px var(--px-cream-side), 0 10px 0 0 var(--px-ink), 0 18px 14px rgba(0,0,0,.35); font: 600 15px/1.3 var(--px-font-ui); color: var(--px-ink); }
-#loading.failed { width: max-content; max-width: min(440px, calc(100vw - 48px)); white-space: pre-line; }
-#loading.failed .err { display: block; margin-top: 6px; font: 12px/1.4 ui-monospace, Menlo, monospace; font-weight: 400; color: var(--px-muted); word-break: break-word; }
 
 /* ---- layout */
 #ui { position: fixed; inset: 0; pointer-events: none; }
@@ -66,7 +64,7 @@ a { color: #8a3a28; }
 .sq44 { width: 44px; height: 44px; display: grid; place-items: center; flex: none; }
 .mini-key { box-sizing: border-box; display: inline-grid; place-items: center; border: 2px solid var(--px-ink); background: var(--px-cream); color: var(--px-ink);
   box-shadow: 0 3px 0 -2px var(--px-cream-side), 0 3px 0 0 var(--px-ink); }
-kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18px; line-height: 1; }
+kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667px; line-height: 1; }
 
 /* ---- clock slab */
 .clock-slab { display: flex; align-items: center; gap: 14px; height: 96px; padding: 0 14px 0 10px; text-align: left; cursor: pointer; }
@@ -74,7 +72,7 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18px; l
 .clock-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .clock-top { display: flex; align-items: center; gap: 12px; }
 #clockTime { font-size: 60px; line-height: 44px; height: 44px; min-width: 2.6ch; letter-spacing: .5px; }
-.badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; box-sizing: border-box; padding: 0 6px; border: 2px solid var(--px-ink); font: 16px/1 var(--px-font-num); letter-spacing: .06em; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; box-sizing: border-box; padding: 0 6px; border: 2px solid var(--px-ink); font: 18.6667px/1 var(--px-font-num); letter-spacing: 1px; white-space: nowrap; }
 .badge.live { background: var(--px-on); }
 .badge.live .ico svg { width: 6px; height: 6px; }
 .badge.sim { background: var(--px-active); }
@@ -88,10 +86,10 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18px; l
 /* ---- panels (cream slabs) */
 .panel { box-sizing: border-box; padding: 12px 14px 16px; }
 .panel-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; min-height: 22px; }
-.panel-head h2 { flex: 1; margin: 0; font: 700 15px/1.2 var(--px-font-ui); letter-spacing: .12em; text-transform: uppercase; }
+.panel-head h2 { flex: 1; margin: 0; font: var(--px-caps); line-height: 18px; letter-spacing: 1px; text-transform: uppercase; }
 .panel-head .hint { font-size: 12px; color: var(--px-muted); white-space: nowrap; }
 .panel-head .close { margin: -4px -4px 4px 0; }
-.sec-label { display: block; margin: 12px 0 7px; font: 600 11px/1.2 var(--px-font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--px-muted); }
+.sec-label { display: block; margin: 12px 0 7px; font: var(--px-caps); letter-spacing: 1px; text-transform: uppercase; color: var(--px-muted); }
 .panel p { margin: 6px 0; }
 .sheet-handle { display: none; }
 
@@ -124,16 +122,18 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18px; l
 .jump > .ico:first-child { width: 24px; justify-content: center; }
 
 /* ---- bus and match slabs */
-.bus-slab { --d: 7px; --face: var(--px-bus); --side: var(--px-bus-side); display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px 6px 12px; color: var(--px-icon-on-tile); }
+/* The bus slab's red, darkened (same hue) so its cream text reaches 4.5:1
+   (#d4654a was 3.4:1); the side face darkened in proportion. */
+.bus-slab { --d: 7px; --face: #c24b2e; --side: #833628; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px 6px 12px; color: var(--px-icon-on-tile); }
 .bus-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
-.bus-label { font: 700 11px/1 var(--px-font-ui); letter-spacing: .12em; white-space: nowrap; }
+.bus-label { font: var(--px-caps); letter-spacing: 1px; white-space: nowrap; }
 .bus-label .long { display: none; }
 .bus-route { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bus-route .ico { vertical-align: 1px; margin: 0 4px; }
 .bus-time { font-size: 26px; line-height: 1; min-width: 2.7ch; text-align: right; }
 .bus-time:empty { display: none; }
 .match-slab { --d: 7px; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; text-align: left; font-weight: 600; font-size: 14px; }
-.match-slab .lbl { font: 700 11px/1 var(--px-font-ui); letter-spacing: .12em; color: var(--px-muted); white-space: nowrap; }
+.match-slab .lbl { font: var(--px-caps); letter-spacing: 1px; color: var(--px-muted); white-space: nowrap; }
 .match-slab .txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .match-slab .badge { background: var(--px-active); }
 
@@ -143,7 +143,7 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18px; l
 #minimapImg { display: block; width: 100%; height: 100%; image-rendering: pixelated; user-select: none; }
 #minimapOverlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 #minimapOverlay:focus-visible { outline: 3px solid var(--px-active); outline-offset: -3px; }
-.mm-north { position: absolute; left: 6px; top: 6px; width: 24px; height: 24px; font-size: 18px; line-height: 1; padding-top: 1px; pointer-events: none; }
+.mm-north { position: absolute; left: 6px; top: 6px; width: 24px; height: 24px; font-size: 18.6667px; line-height: 1; padding-top: 1px; pointer-events: none; }
 
 /* ---- search */
 .search-row { display: flex; gap: 8px; align-items: flex-start; }
@@ -197,13 +197,16 @@ dl.keys dd { margin: 0; }
 .tray { --d: var(--px-depth-panel); width: 324px; box-sizing: border-box; padding: 12px 12px 18px; background: var(--px-panel-dark); color: var(--px-cream); border: 2px solid var(--px-ink);
   box-shadow: 0 10px 0 -2px var(--px-panel-dark-side), 0 10px 0 0 var(--px-ink), 0 18px 14px rgba(0,0,0,.45); }
 .tray .panel-head .hint { color: #c9cfdd; }
+/* "EINSTELLUNGEN" + the hint + the sound key don't fit in one line: the hint wraps. */
+.tray .panel-head h2 { flex: none; }
+.tray .panel-head .hint { flex: 1 1 auto; min-width: 0; white-space: normal; text-align: right; line-height: 1.2; }
 .tray .snd-key { width: 40px; height: 40px; }
 .keypad { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 12px; padding-bottom: 8px; }
 .setkey { display: flex; flex-direction: column; justify-content: space-between; height: 82px; padding: 8px 10px 10px; text-align: left; }
 .setkey .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.setkey .cap { box-sizing: border-box; display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid var(--px-ink); font-size: 18px; line-height: 1; padding-top: 1px; }
+.setkey .cap { box-sizing: border-box; display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid var(--px-ink); font-size: 18.6667px; line-height: 1; padding-top: 1px; }
 .setkey .cap.none { visibility: hidden; }
-.setkey .state { display: flex; align-items: center; gap: 6px; font: 700 11px/24px var(--px-font-ui); letter-spacing: .08em; text-transform: uppercase; }
+.setkey .state { display: flex; align-items: center; gap: 6px; font: var(--px-caps); line-height: 24px; letter-spacing: 1px; text-transform: uppercase; }
 .setkey .pips { display: inline-flex; gap: 2px; }
 .setkey .pips i { width: 8px; height: 8px; box-sizing: border-box; border: 2px solid var(--px-ink); }
 .setkey .pips i.on { background: var(--px-ink); }
@@ -216,7 +219,7 @@ dl.keys dd { margin: 0; }
 .lm-pop[hidden] { display: none; }
 .lm-pop:focus, .lm-pop:focus-visible { outline: none; } /* the dialog itself; its controls keep their rings */
 .lm-pop .lm-head { flex: none; padding: 12px 64px 10px 14px; border-bottom: 2px solid var(--px-cream-side); }
-.lm-pop .lm-kind { font: 600 11px/1.2 var(--px-font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--px-muted); margin: 0 0 5px; }
+.lm-pop .lm-kind { font: var(--px-caps); letter-spacing: 1px; text-transform: uppercase; color: var(--px-muted); margin: 0 0 5px; }
 .lm-pop h2 { font: 700 18px/1.15 var(--px-font-ui); margin: 0; }
 /* Only the body scrolls; the title and the close key stay put. */
 .lm-pop .lm-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--px-muted) transparent; }
@@ -252,7 +255,7 @@ dl.keys dd { margin: 0; }
   .clock-main { gap: 3px; }
   .clock-top { gap: 8px; }
   #clockTime { font-size: 40px; line-height: 30px; height: 30px; }
-  .badge { height: 20px; font-size: 15px; padding: 0 4px; }
+  .badge { height: 20px; padding: 0 4px; }
   .clock-sub { font-size: 13px; line-height: 16px; }
   .clock-sub:not(.has-weather) #clockDateLong { display: none; }
   .clock-sub:not(.has-weather) #clockDate { display: inline; }
@@ -269,7 +272,7 @@ dl.keys dd { margin: 0; }
 
   .mm-frame { padding: 6px 4px; }
   .mm-window { width: 100px; height: 116px; }
-  .mm-north { left: 4px; top: 4px; width: 22px; height: 22px; font-size: 16px; }
+  .mm-north { left: 4px; top: 4px; width: 22px; height: 22px; }
 
   .bl { left: 12px; right: 72px; }
   .search-row { width: 100%; }
@@ -291,7 +294,7 @@ dl.keys dd { margin: 0; }
     animation: sheet-in 160ms steps(5); touch-action: pan-y; }
   .sheet-handle { display: block; width: 44px; height: 6px; margin: 10px auto 6px; background: var(--px-ink); }
   .sheet .panel-head { margin: 0 0 14px; min-height: 44px; }
-  .sheet .panel-head h2 { font-size: 18px; }
+  .sheet .panel-head h2 { font-size: 18.6667px; }
   .sheet .panel-head .close { margin: 0; }
   .tray.sheet .panel-head .hint { display: none; }
   .tray.sheet .keypad .setkey { height: 76px; }

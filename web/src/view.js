@@ -2,7 +2,7 @@
 // az 0 = looking from the south, el = angle above the ground; ty is the
 // orbit target's height (defaults to the terrain there). Every camera
 // change emits "view".
-import { OrthographicCamera, Vector3 } from "three";
+import { OrthographicCamera, Quaternion, Vector3 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { emit } from "./core/events.js";
 import { onResize } from "./core/frame.js";
@@ -89,7 +89,11 @@ export function createView(renderer, L, meta, preset) {
   const aspect = innerWidth / innerHeight;
   const cam = new OrthographicCamera(-frustum * aspect, frustum * aspect, frustum, -frustum, -N * 4, N * 4);
   const controls = new OrbitControls(cam, renderer.domElement);
+  // Damping: a glide after a drag that eases out in about a second. Each
+  // frame keeps 90% of the motion; once it's below 0.02 px a frame the rest
+  // (at most 0.2 px) is applied at once instead of a long invisible tail.
   controls.enableDamping = true;
+  controls.dampingFactor = 0.1;
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.zoomToCursor = true;
   controls.minZoom = 0.5;
@@ -146,8 +150,24 @@ export function createView(renderer, L, meta, preset) {
     setView({ cx: mix(a.cx, b.cx), cy: mix(a.cy, b.cy), ty: mix(a.ty, b.ty), az: mix(a.az, b.az), el: mix(a.el, b.el), zoom });
     if (u >= 1) fly = null;
   }
-  controls.addEventListener("start", () => { fly = null; });
+  let held = false;
+  controls.addEventListener("start", () => { fly = null; held = true; });
+  controls.addEventListener("end", () => { held = false; });
   controls.addEventListener("change", changed);
+
+  // Damping tail: screen px the camera moved this frame (pan at the target,
+  // rotation and zoom at the screen edge).
+  const lastT = new Vector3(), lastQ = new Quaternion();
+  let lastZoom = 0;
+  function settle() {
+    const half = innerWidth / 2, ppu = (innerHeight * cam.zoom) / (2 * frustum);
+    const px = Math.max(lastT.distanceTo(controls.target) * ppu, 2 * Math.acos(Math.min(1, Math.abs(lastQ.dot(cam.quaternion)))) * half, (Math.abs(cam.zoom - lastZoom) / cam.zoom) * half);
+    lastT.copy(controls.target); lastQ.copy(cam.quaternion); lastZoom = cam.zoom;
+    if (held || fly || px === 0 || px > 0.02) return;
+    controls.enableDamping = false; // applies what's left and clears it
+    controls.update();
+    controls.enableDamping = true;
+  }
 
   // Ground quadrilateral under the screen corners, in grid cells (minimap).
   const fwd = new Vector3(), ray = new Vector3();
@@ -176,7 +196,7 @@ export function createView(renderer, L, meta, preset) {
   return {
     cam, controls, homeView, getView, setView, flyTo, footprint,
     /** Flight and damping, once per frame (may emit "view"). */
-    step(t) { stepFly(t); controls.update(); },
+    step(t) { stepFly(t); controls.update(); settle(); },
     get version() { return version; },
     /** Screen pixels per world unit (voxel). */
     pxPerUnit: () => (innerHeight * cam.zoom) / (2 * frustum),

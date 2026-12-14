@@ -45,7 +45,7 @@ export function setupUI(ctx) {
   const { meta, settings, nav, stats } = ctx;
   const root = $("ui");
   fillIcons(root);
-  const keypad = setupSettingsPanel(settings, Boolean(ctx.buses));
+  const keypad = setupSettingsPanel(settings, Boolean(ctx.buses || ctx.traffic));
   const clockUI = setupClockUI(root, ctx);
   const share = setupShare(ctx);
   const search = setupSearch(ctx);

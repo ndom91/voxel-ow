@@ -4,7 +4,9 @@
 // Rendering is on demand: update() reports whether the lighting moved by more
 // than a small step, and the (manually updated) shadow map gets a new pass
 // only when its fitted bounds or the sun direction change. The moon casts no
-// shadows. Crossing into or out of night emits "night".
+// shadows. Crossing into or out of night emits "night". The shadow pass may
+// draw other casters than the main pass (coarser LOD chunks when zoomed
+// out): set lighting.shadowCasters = (on) => swap them in / out.
 import { Color, DirectionalLight, HemisphereLight, Matrix4, Vector3 } from "three";
 import { villageHour } from "../core/clock.js";
 import { emit } from "../core/events.js";
@@ -54,6 +56,15 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   scene.add(hemi, sun, sun.target);
   scene.background = new Color(0xcfe3ec);
 
+  // The shadow pass runs inside renderer.render, after the main pass's
+  // render list is built and before it's drawn: the window to swap casters.
+  const shadowMap = renderer.shadowMap, shadowRender = shadowMap.render;
+  shadowMap.render = function (lights, ...rest) {
+    const swap = st.casters && lights.length && (shadowMap.needsUpdate || shadowMap.autoUpdate);
+    if (swap) st.casters(true);
+    try { shadowRender.call(this, lights, ...rest); } finally { if (swap) st.casters(false); }
+  };
+
   const C = (h) => new Color(h);
   const K = {
     sky: C(0xcfe3ec), skyDusk: C(0xf1c6a4), skyNight: C(0x0e1729), skyCloud: C(0xbac3ca),
@@ -67,7 +78,7 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   const MOON_DIR = skyDir(200, 42);
   const dir = DAY_DIR.clone();
   const u = mat.userData.uniforms;
-  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, shadowOn: false, shadowDirty: true };
+  const st = { night: 0, isNight: false, sunEl: 45, dayNight: true, cloud: 0, shadowOn: false, shadowDirty: true, casters: null };
   // Lighting values as of the last reported change.
   const seen = new Float32Array(20).fill(NaN);
   const now = new Float32Array(20);
@@ -185,5 +196,7 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     get sunEl() { return st.sunEl; },
     set dayNight(b) { st.dayNight = b; },
     set cloud(c) { st.cloud = c; },
+    /** (on) => swap the shadow pass's casters in (true) or back out (false). */
+    set shadowCasters(f) { st.casters = f; },
   };
 }
