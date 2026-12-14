@@ -1,15 +1,13 @@
 /* Follow mode (follow.js): the "Folgen?" bubble over a vehicle (the landmark
    popover's shell, .lm-pop) and the chip while following. */
-.fl-pop { width: auto; min-width: 0; max-width: min(400px, calc(100vw - 28px)); }
+.fl-pop { width: auto; min-width: 0; }
 .fl-pop .lm-close, .fl-pop .lm-body { display: none; }
-.fl-pop .lm-head { display: flex; align-items: center; gap: 12px; padding: 8px 8px 12px 12px; border-bottom: 0; }
-.fl-pop .fl-text { flex: 1; min-width: 0; }
+.fl-pop .lm-head { display: flex; align-items: center; gap: 14px; padding: 8px 8px 12px 14px; border-bottom: 0; }
+.fl-pop .fl-title { flex: 1; }
 .fl-title { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font: 700 16px/1.15 var(--px-font-ui); }
 .fl-title .sp-line { min-width: 0; }
 .fl-dest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-arrow { color: var(--px-ink); }
-.fl-next { margin: 4px 0 0; font-size: 13px; line-height: 16px; color: var(--px-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fl-ask { font-weight: 700; color: var(--px-ink); }
 .fl-keys { display: flex; flex: none; gap: 8px; }
 .fl-key { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; }
 .fl-yes { --face: var(--px-on); --side: var(--px-on-side); }
@@ -19,7 +17,10 @@
    the minimap where that gap is too narrow; above the bottom row on phones. */
 .follow-chip { --d: 7px; position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
   max-width: calc(100vw - 840px); padding: 6px 8px 14px 12px; pointer-events: auto; }
-.follow-chip .fl-eye { color: var(--px-ink); }
+/* The pin: HUD red body, ink outline, cream dot. */
+.follow-chip .fl-pin { color: var(--px-ink); }
+.fl-pin .pin-body { fill: var(--px-bus); }
+.fl-pin .pin-dot { fill: var(--px-cream); }
 .follow-chip .fl-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .follow-chip .fl-title { font-size: 15px; white-space: nowrap; overflow: hidden; }
 .follow-chip .fl-sub { font-size: 13px; line-height: 16px; color: var(--px-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

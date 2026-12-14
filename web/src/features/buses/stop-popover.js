@@ -15,27 +15,12 @@ import { lang, t } from "../../ui/i18n.js";
 import { iconEl } from "../../ui/icons.js";
 import { wire } from "../../ui/sound.js";
 import { createPopover } from "../landmarks/popover.js";
-import { lineColor } from "./board.js";
+import { badgeColor } from "./board.js";
 
 const SOON_MIN = 15; // "in 4 min" below this
 const LED_PITCH = 2; // CSS px per LED dot
 const LED_ROWS = 15; // dot rows: 2 for umlauts, 10 cap height, 3 descent
 const LED_FONT = `${1400 / 75}px "Jersey 10"`; // one font pixel = one dot (75 of 1400 units)
-
-// Line badge colour: the line's colour, darkened until cream text on it
-// reaches 4.5:1.
-const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-const CREAM_L = lum([255, 247, 238]);
-const badgeCache = new Map();
-export function badgeColor(line) {
-  if (!badgeCache.has(line)) {
-    let c = lineColor(line);
-    while ((CREAM_L + 0.05) / (lum(c) + 0.05) < 4.5) c = c.map((v) => v * 0.94);
-    badgeCache.set(line, `rgb(${c.map(Math.round).join(",")})`);
-  }
-  return badgeCache.get(line);
-}
 
 // The H roundel as pixel art: cream outline, green ring, yellow field, green H (11x11).
 function roundel() {

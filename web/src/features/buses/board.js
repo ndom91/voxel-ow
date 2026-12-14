@@ -4,7 +4,7 @@ import { BoxGeometry, CanvasTexture, Group, Mesh, MeshBasicMaterial, MeshLambert
 import { fmtHM } from "../../core/clock.js";
 import { U } from "../../core/grid.js";
 import { RAD, rgbCss } from "../../core/util.js";
-import { canvasTexture, drawCanvas, drawPill, labelSprite, textWidth } from "../../render/sprites.js";
+import { canvasTexture, drawCanvas, labelSprite, textWidth } from "../../render/sprites.js";
 import { HOME } from "../../view.js";
 
 // The one table of line colours: the 3D bus (skirt and roof edges), the
@@ -24,24 +24,71 @@ function when(dep, now) {
   return fmtHM(dep);
 }
 
-/** "FB-40 → Friedberg" pill above a bus. */
-export function busLabel(line, dest) {
-  const fs = 28, pad = 10;
-  const fontB = `800 ${fs}px system-ui, sans-serif`, font = `600 ${fs}px system-ui, sans-serif`;
-  const text = `→ ${dest}`;
-  const lw = Math.ceil(textWidth(fontB, line)) + pad * 2, tw = Math.ceil(textWidth(font, text));
-  const bh = fs + pad * 2, w = lw + tw + pad * 3 + 4, h = bh + 12;
-  const c = drawCanvas(w, h, (g) => {
-    drawPill(g, w, h, bh, { fill: "rgba(255,255,255,0.92)", tail: 7 });
-    g.fillStyle = rgbCss(lineColor(line));
-    g.beginPath(); g.roundRect(6, 6, lw, bh - 12, (bh - 12) / 2); g.fill();
-    g.textBaseline = "middle";
-    g.font = fontB; g.fillStyle = "#fff"; g.fillText(line, 6 + pad, bh / 2 + 1);
-    g.font = font; g.fillStyle = "#1f232a"; g.fillText(text, 6 + lw + pad, bh / 2 + 1);
+// Line badge colour: the line's colour, darkened until cream text on it
+// reaches 4.5:1 (the popover badges, the chip and the plates above buses).
+const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+const CREAM_L = lum([255, 247, 238]);
+const badgeCache = new Map();
+export function badgeColor(line) {
+  if (!badgeCache.has(line)) {
+    let c = lineColor(line);
+    while ((CREAM_L + 0.05) / (lum(c) + 0.05) < 4.5) c = c.map((v) => v * 0.94);
+    badgeCache.set(line, `rgb(${c.map(Math.round).join(",")})`);
+  }
+  return badgeCache.get(line);
+}
+
+// The plate above a bus, in the map labels' style (labels.css .poi-box):
+// a square box with a 2 px border, the line badge, a pixel arrow (the
+// pixel fonts have no U+2192) and the destination, with the pixel pointer
+// under its middle. Light by day, dark at night, like the map labels.
+const PLATE_THEME = {
+  day: { bg: "#f4efe3", fg: "#2f3447", border: "#2f3447", shadow: "rgba(0,0,0,0.22)" },
+  night: { bg: "#232838", fg: "#ece6d6", border: "#0e1119", shadow: "rgba(0,0,0,0.55)" },
+};
+const ARROW = [[4, 0, 1], [4, 1, 2], [0, 2, 7], [4, 3, 2], [4, 4, 1]]; // x/arrow rows: [x, y, w]
+const POINTER = [[0, 0, 10], [2, 2, 6], [4, 4, 2]]; // label/pointer.svg: [x, y, w], each 2 rows
+function drawPlate(line, dest, th) {
+  const S = 2; // canvas px per CSS px (crisp on 2x screens)
+  // Layout in CSS px; the context is scaled by S, so fonts are too.
+  const fontB = '400 18px "Jersey 10", monospace', font = '600 15px "Pixelify Sans", monospace';
+  const bw = 2, padL = 3, padR = 8, padY = 2, gap = 6, badgeH = 18, ptrH = 6, shadow = 2;
+  const lineW = Math.ceil(textWidth(fontB, line)) + 10, destW = Math.ceil(textWidth(font, dest));
+  const boxW = bw + padL + lineW + gap + 7 + gap + destW + padR + bw, boxH = bw + padY + badgeH + padY + bw;
+  const w = boxW, h = boxH + ptrH + shadow;
+  return drawCanvas(w * S, h * S, (g) => {
+    g.scale(S, S);
+    const box = (dy, col) => { g.fillStyle = col; g.fillRect(0, dy, boxW, boxH); for (const [x, y, rw] of POINTER) g.fillRect((boxW - 10) / 2 + x, boxH + dy + y, rw, 2); };
+    box(shadow, th.shadow);
+    box(0, th.border);
+    g.fillStyle = th.bg; g.fillRect(bw, bw, boxW - 2 * bw, boxH - 2 * bw);
+    let x = bw + padL;
+    const y = bw + padY;
+    g.fillStyle = badgeColor(line); g.fillRect(x, y, lineW, badgeH);
+    g.textBaseline = "middle"; g.textAlign = "center";
+    g.font = fontB; g.fillStyle = "#fff7ee"; g.fillText(line, x + lineW / 2, y + badgeH / 2 + 1);
+    x += lineW + gap;
+    g.fillStyle = th.fg;
+    for (const [ax, ay, aw] of ARROW) g.fillRect(x + ax, y + (badgeH - 5) / 2 + ay, aw, 1);
+    x += 7 + gap;
+    g.textAlign = "left"; g.font = font; g.fillText(dest, x, y + badgeH / 2 + 1);
   });
+}
+
+/** "[FB-40] → Friedberg" plate above a bus; userData.setNight(on) swaps its
+ *  texture (clones share the material, so one call covers every bus). */
+export function busLabel(line, dest) {
+  const day = drawPlate(line, dest, PLATE_THEME.day);
+  const tex = { day: canvasTexture(day), night: canvasTexture(drawPlate(line, dest, PLATE_THEME.night)) };
   // Drawn on top (labelSprite); buses/index.js hides it when a house is in
   // the way, so it never gets cut by roofs.
-  return labelSprite(canvasTexture(c), w, h, "bus", 11);
+  const s = labelSprite(tex.day, day.width, day.height, "bus", 11);
+  s.userData.setNight = (on) => {
+    const map = on ? tex.night : tex.day;
+    if (s.material.map !== map) { s.material.map = map; s.material.needsUpdate = true; }
+  };
+  return s;
 }
 
 // Physical departure board: pole + housing + canvas display, facing the

@@ -28,7 +28,7 @@ import { t } from "../ui/i18n.js";
 import { iconEl } from "../ui/icons.js";
 import { onEscape } from "../ui/keys.js";
 import { wire } from "../ui/sound.js";
-import { badgeColor } from "./buses/stop-popover.js";
+import { badgeColor } from "./buses/board.js";
 import { createPicker } from "./landmarks/pick.js";
 import { createPopover } from "./landmarks/popover.js";
 
@@ -73,7 +73,9 @@ export function setupFollow(ctx) {
   // World units per metre of marker: true size, or larger when zoomed far out.
   const markScale = () => Math.max(U, MARK_MIN_PX / MARK_W_M / nav.pxPerUnit());
   // Height of the marker's top over the vehicle's base, for the prompt's anchor.
-  const markTop = (p) => p.h + MARK_GAP_M * U + MARK_H_M * markScale();
+  // Over the roof, or over a bus's plate.
+  const markBase = (p) => p.h + (p.plate || 0) + MARK_GAP_M * U;
+  const markTop = (p) => markBase(p) + MARK_H_M * markScale();
   function placeMarker(tm) {
     const v = prompt || following;
     const p = v && poseOf(v);
@@ -84,7 +86,7 @@ export function setupFollow(ctx) {
     const s = markScale(), bob = Math.sin(tm / 400) * 0.12 * U;
     marker.visible = halo.visible = true;
     marker.scale.set(MARK_W_M * s, MARK_H_M * s, MARK_W_M * s);
-    marker.position.set(wx(p.i), p.y + p.h + MARK_GAP_M * U + MARK_H_M * s / 2 + bob, wz(p.j));
+    marker.position.set(wx(p.i), p.y + markBase(p) + MARK_H_M * s / 2 + bob, wz(p.j));
     marker.rotation.y = tm / 900;
     halo.scale.setScalar(HALO_M * s);
     halo.position.copy(marker.position);
@@ -106,6 +108,9 @@ export function setupFollow(ctx) {
     ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     nav.cam.updateMatrixWorld();
     rc.setFromCamera(ndc, nav.cam);
+    // A bus's plate draws on top of everything, so a click on it wins outright.
+    const plate = buses?.visible ? buses.pickPlate(rc) : null;
+    if (plate) return { kind: "bus", id: plate };
     const slop = SLOP_PX / nav.pxPerUnit();
     let hit = null;
     const b = buses?.visible ? buses.pickBus(rc, slop) : null;
@@ -128,9 +133,8 @@ export function setupFollow(ctx) {
   function nameInto(parent, p) {
     parent.append(el("span", { className: "sp-line num", textContent: p.line, style: `background:${badgeColor(p.line)}` }), arrow(), el("span", { className: "fl-dest", textContent: p.dest }));
   }
-  // One compact block: the text on the left, tick and cross on the right.
-  // A car: "Follow this car?"; a bus: its line and destination, then
-  // "Follow? · Next stop: …". The body stays empty.
+  // One row: "Follow?", then tick and cross (the bus's plate right above
+  // already says which line and where to). The body stays empty.
   function key(cls, icon, label, sound, onClick) {
     const b = el("button", { type: "button", className: `key key-sm fl-key ${cls}`, title: label });
     b.setAttribute("aria-label", label);
@@ -139,21 +143,12 @@ export function setupFollow(ctx) {
     wire(b, sound);
     return b;
   }
-  function render(head, body, v) {
-    const p = poseOf(v) || v.last;
-    const title = el("h2", { id: "flTitle", className: "fl-title" });
-    const text = el("div", { className: "fl-text" }, title);
-    if (v.kind === "car") title.append(t("follow.askCar"));
-    else {
-      if (p) nameInto(title, p);
-      const sub = el("p", { className: "fl-next" }, el("b", { className: "fl-ask", textContent: t("follow.ask") }));
-      if (p?.next) sub.append(` · ${t("follow.next", { stop: p.next.name })}`);
-      text.append(sub);
-    }
+  function render(head, body) {
+    const title = el("h2", { id: "flTitle", className: "fl-title", textContent: t("follow.ask") });
     const keys = el("div", { className: "fl-keys" },
       key("fl-yes", "x/check", t("follow.yes"), "hi75-medium", accept),
       key("fl-no", "ui/close", t("follow.no"), "hi75-soft", () => closePrompt(true)));
-    head.replaceChildren(text, keys);
+    head.replaceChildren(title, keys);
     body.replaceChildren();
   }
   // Over the vehicle's roof; where it was last seen once it's gone.
@@ -243,7 +238,7 @@ export function setupFollow(ctx) {
   });
 
   // ---- the chip
-  const eye = iconEl("x/eye", "fl-eye");
+  const pin = iconEl("x/pin", "fl-pin");
   const chipTitle = el("div", { className: "fl-title" }), chipSub = el("div", { className: "fl-sub" });
   const rotKey = el("button", { type: "button", className: "key key-sm fl-rot" });
   rotKey.setAttribute("aria-pressed", "false");
@@ -253,7 +248,7 @@ export function setupFollow(ctx) {
   stopKey.append(iconEl("ui/close"));
   stopKey.addEventListener("click", () => nav.unfollow());
   wire(stopKey, "hi75-soft");
-  const chip = el("div", { id: "followChip", className: "slab follow-chip", hidden: true }, eye, el("div", { className: "fl-text" }, chipTitle, chipSub), rotKey, stopKey);
+  const chip = el("div", { id: "followChip", className: "slab follow-chip", hidden: true }, pin, el("div", { className: "fl-text" }, chipTitle, chipSub), rotKey, stopKey);
   chip.dataset.hud = "";
   chip.setAttribute("role", "status");
   ($("ui") || document.body).append(chip);

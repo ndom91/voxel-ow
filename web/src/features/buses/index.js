@@ -309,6 +309,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     night = n;
     glowMat.opacity = 0.7 * night;
     for (const b of buses.values()) b.glow.visible = night > 0.02;
+    for (const l of labelCache.values()) l.userData.setNight(night > 0.5);
   }
 
   // ---- state
@@ -444,7 +445,11 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     for (const m of [mesh, glow]) m.position.set(-model.sx / 2, 0, -model.sy / 2); // centre the volume on the pivot
     pivot.add(mesh, glow);
     const lk = `${tr.line}|${tr.dest}`;
-    if (!labelCache.has(lk)) labelCache.set(lk, busLabel(tr.line, tr.dest));
+    if (!labelCache.has(lk)) {
+      const l = busLabel(tr.line, tr.dest);
+      l.userData.setNight(night > 0.5);
+      labelCache.set(lk, l);
+    }
     const label = labelCache.get(lk).clone(); // shares material and texture
     group.add(pivot, label);
     const b = { pivot, glow, label, appear: 0, heading: null, y: 0, pitch: 0, i: 0, j: 0, line: tr.line, dest: tr.dest };
@@ -789,7 +794,11 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     pose(id) {
       const b = buses.get(id), route = trips.get(id)?.route;
       if (!b || !route || !group.visible || b.heading == null) return null;
-      return { i: b.i, j: b.j, y: b.y, heading: b.heading, h: model.sz, line: b.line, dest: b.dest, next: nextStop(route, clock.ms()) };
+      // plate: how far the plate reaches above the roof while zoomed in
+      // enough to show it (follow's diamond floats over it).
+      const ppu = nav.pxPerUnit();
+      const plate = ppu * U > 2.2 ? 1.2 * U + b.label.userData.px[1] / ppu : 0;
+      return { i: b.i, j: b.j, y: b.y, heading: b.heading, h: model.sz, plate, line: b.line, dest: b.dest, next: nextStop(route, clock.ms()) };
     },
     /** The bus a ray (three Raycaster) hits, nearest first: its mesh, or
      *  within slop world units of its middle (small on screen) -> { id, t }. */
@@ -807,6 +816,17 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
         if (t != null && (!best || t < best.t)) best = { id, t };
       }
       return best;
+    },
+    /** The bus whose plate (drawn on top of everything) is under the ray -> id or null. */
+    pickPlate(rc) {
+      if (!group.visible) return null;
+      let best = null;
+      for (const [id, b] of buses) {
+        if (!b.label.visible) continue;
+        const t = rc.intersectObject(b.label, false)[0]?.distance;
+        if (t != null && (!best || t < best.t)) best = { id, t };
+      }
+      return best?.id ?? null;
     },
     /** fn(id) when a bus leaves the scene (its trip ended, or it drove out of the crop). */
     onEnded(fn) { endedFns.push(fn); },

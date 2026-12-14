@@ -1,5 +1,5 @@
-// Canvas-drawn textures: the pill labels (bus destinations) and the radial
-// glow used for halos and light pools.
+// Canvas-drawn textures: helpers for the label sprites (the plates above
+// buses) and the radial glow used for halos and light pools.
 import { CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial } from "three";
 
 export function canvasTexture(c) {
@@ -22,15 +22,6 @@ export function drawCanvas(w, h, draw) {
   c.width = w; c.height = h;
   draw(c.getContext("2d"));
   return c;
-}
-
-/** Speech-bubble pill: a rounded body bh tall, inset from the canvas edge,
- *  with a tail down to the bottom-centre point (h) of a w x h canvas. */
-export function drawPill(ctx, w, h, bh, { fill, stroke = null, inset = 1, tail = 8, tailTop = bh - 2 }) {
-  ctx.fillStyle = fill;
-  ctx.beginPath(); ctx.roundRect(inset, inset, w - 2 * inset, bh - 2 * inset, (bh - 2 * inset) / 2); ctx.fill();
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
-  ctx.beginPath(); ctx.moveTo(w / 2 - tail, tailTop); ctx.lineTo(w / 2, h); ctx.lineTo(w / 2 + tail, tailTop); ctx.fill();
 }
 
 /** Billboard anchored at its bottom centre, drawn on top of the scene. Sized
