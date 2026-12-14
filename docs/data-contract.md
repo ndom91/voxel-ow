@@ -6,8 +6,10 @@
 - `<name>.json`: the meta
 
 `write_preview` inlines both into the self-contained viewer. This document is the
-contract between the pipeline and the viewer. Some constants are written out by
-hand on both sides (flag bits, door directions, face order), so keep them in step.
+contract between the pipeline and the viewer. Some constants are written out on
+both sides (flag bits, door directions, face order): in `pipeline/build.py` and
+in `web/src/core/contract.js`. `pnpm test` checks that they agree, on a small build
+`pipeline/contract_fixture.py` writes through the real export code.
 
 **Version:** `meta.version` is `FORMAT_VERSION` in `pipeline/build.py`, currently `1`.
 Bump it when a change here would break an existing viewer.

@@ -1784,13 +1784,16 @@ def place_labels(src: Sources, L: Layers, model_top: dict, col_top: np.ndarray, 
     return labels + bus_labels
 
 
-def export(name: str, src: Sources, L: Layers, models: Models, tiles: Tiles | None = None, **parts) -> None:
-    """Write data/build/<name>.{bin.gz,json} and the preview. `parts` are the
-    remaining meta entries (props, labels, floodlights, pitch, landmarks)."""
+def encode(name: str, src: Sources, L: Layers, models: Models, tiles: Tiles | None = None, **parts) -> tuple[dict, bytes]:
+    """The build in the viewer's format (docs/data-contract.md): (meta, gzipped
+    layers). `parts` are the remaining meta entries (props, labels,
+    floodlights, pitch, landmarks). contract_fixture.py encodes its tiny
+    test build through here too."""
     grid, pal = src.grid, src.pal
     over = max([int(a.max()) for a in (L.terr, L.top, L.ct)] + [v[4] for v in models.top.values()])
     if over > 255:
         raise SystemExit(f"height {over} exceeds 255 voxels; raise --res")
+    log(f"max height {over} voxels")
     world = [(k, getattr(L, k)) for k in LAYERS]
     if tiles:
         world += [("tile_lo", tiles.marker & 0xFF), ("tile_hi", tiles.marker >> 8)]
@@ -1817,12 +1820,18 @@ def export(name: str, src: Sources, L: Layers, models: Models, tiles: Tiles | No
         tile_blob = gzip.compress(b"".join(u8(f"tile {t} {k}", getattr(T, k)).tobytes() for t, T in enumerate(tiles.layers) for k in TILE_LAYERS), 6)
         meta |= {"tiles": tiles.meta, "tile_layers": TILE_LAYERS, "tile_data": base64.b64encode(tile_blob).decode()}
         log(f"house tiles: {len(tile_blob) / 1e6:.2f} MB gz")
+    return meta, blob
+
+
+def export(name: str, src: Sources, L: Layers, models: Models, tiles: Tiles | None = None, **parts) -> None:
+    """Write data/build/<name>.{bin.gz,json} and the preview (see encode)."""
+    meta, blob = encode(name, src, L, models, tiles, **parts)
     out_dir = ROOT / "data/build"
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"{name}.bin.gz").write_bytes(blob)
     (out_dir / f"{name}.json").write_text(json.dumps(meta))
     write_preview(name, meta, blob)
-    log(f"wrote {name}: {len(blob) / 1e6:.2f} MB gz, max height {over} voxels, palette {len(pal.colors)}, {len(meta['labels'])} labels")
+    log(f"wrote {name}: {len(blob) / 1e6:.2f} MB gz, palette {len(meta['palette'])}, {len(meta['labels'])} labels")
 
 
 def model_rot(m) -> dict:

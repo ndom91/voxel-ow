@@ -3,9 +3,7 @@
 // tags (pipeline/build.py, write_preview); the dev page fetches
 // data/build/<name>.json and .bin.gz instead (?build=<name>, default ow_0.5m).
 // The format is described in docs/data-contract.md.
-
-const CONTRACT_VERSION = 1;
-const REQUIRED_LAYERS = ["terr", "top", "eave", "roof", "wall", "ground", "flags", "cb", "ct", "cc"];
+import { CONTRACT_VERSION, REQUIRED_LAYERS, tileSize } from "./contract.js";
 
 export async function gunzip(bytes) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -64,7 +62,7 @@ async function loadTiles(meta) {
   if (!b64 || !meta.tiles?.length || !meta.tile_layers) return;
   try {
     const bytes = await gunzip(base64Bytes(b64));
-    const want = meta.tile_layers.length * meta.tiles.reduce((s, t) => s + t.w * t.h, 0);
+    const want = meta.tiles.reduce((s, t) => s + tileSize(t, meta.tile_layers), 0);
     if (bytes.length !== want) throw new Error(`${bytes.length} bytes, expected ${want}`);
     meta.tileBytes = bytes;
   } catch (e) {
@@ -77,6 +75,12 @@ async function loadTiles(meta) {
  *  buffer; with house tiles, meta.tileBytes holds their layers. */
 export async function loadBuild() {
   const { meta, view, gz } = document.getElementById("meta") ? inlinedBuild() : await fetchBuild();
+  return { meta, view, L: await decodeBuild(meta, gz) };
+}
+
+/** The layers of a build (meta, .bin.gz bytes) -> L, as loadBuild; fills
+ *  meta.tileBytes. No DOM: tests/contract.test.mjs runs it in Node. */
+export async function decodeBuild(meta, gz) {
   const tilesP = loadTiles(meta);
   // A host that sends the .bin.gz with Content-Encoding: gzip makes the
   // browser unzip it already; only gzip bytes start with 1f 8b.
@@ -88,5 +92,5 @@ export async function loadBuild() {
   checkContract(meta, buf);
   const nn = meta.n * meta.n, L = {};
   meta.layers.forEach((k, idx) => (L[k] = buf.subarray(idx * nn, (idx + 1) * nn)));
-  return { meta, view, L };
+  return L;
 }

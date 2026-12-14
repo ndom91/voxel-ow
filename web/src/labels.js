@@ -12,6 +12,7 @@ import pointerSvg from "../assets/pixel/label/pointer.svg?raw";
 import { on } from "./core/events.js";
 import { invalidate, onResize, signal } from "./core/frame.js";
 import { RES, U, gridI, gridJ, heightAt, toWorld } from "./core/grid.js";
+import { pixelMap } from "./render/patch.js";
 
 // Old kind colours, still used by the search list.
 const PRIORITY = { street: 0, place: 1, church: 2, school: 3, civic: 4, bus: 5, food: 6, shop: 7, farm: 8, water: 9, landmark: 10 };
@@ -28,18 +29,11 @@ export const CATEGORIES = ["sight", "church", "water", "school", "food", "civic"
 // one canvas pixel. The alpha is thresholded into a hard mask and a 1-pixel
 // square halo is grown around it. The texture is tiny (one texel per font
 // pixel, 0.5 m on the ground). pixelMap() keeps texel edges sharp but
-// antialiased when magnified, and mipmaps stop shimmer when zoomed out.
+// antialiased when magnified, and mipmaps stop shimmer when zoomed out
+// (render/patch.js).
 const LABEL_FONT = '9px "Monocraft"';
 const STREET_PX_M = 0.5;
 export const labelFontReady = () => document.fonts.load(LABEL_FONT, "Straße").catch((e) => console.warn("label font:", e));
-
-function pixelMap(shader) {
-  shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
-    vec2 texSize = vec2(textureSize(map, 0)), texel = vMapUv * texSize;
-    vec2 box = clamp(fwidth(texel), 1e-4, 1.0), t = texel - 0.5 * box;
-    vec2 uvPix = (floor(t) + 0.5 + smoothstep(1.0 - box, vec2(1.0), fract(t))) / texSize;
-    diffuseColor *= textureGrad(map, uvPix, dFdx(vMapUv), dFdy(vMapUv));`);
-}
 
 function streetLabel(lab) {
   // Canvas rows: 1 clear + 1 halo + 10 ascent | baseline | 2 descent + 1 halo + 1 clear.
