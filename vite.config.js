@@ -24,10 +24,23 @@ const serveBuildData = {
   },
 };
 
+// Build only: Rybbit analytics (self-hosted, cookieless). Kept out of dev so
+// local reloads don't count as visits.
+const RYBBIT_SITE_ID = "2a245f86337d";
+const analytics = {
+  name: "ow-analytics",
+  apply: "build",
+  transformIndexHtml: () => [{
+    tag: "script",
+    attrs: { src: "https://stats.ndo.dev/api/script.js", "data-site-id": RYBBIT_SITE_ID, defer: true },
+    injectTo: "head",
+  }],
+};
+
 export default defineConfig({
   root: "web",
   build: { outDir: "dist", emptyOutDir: true, target: "es2022", modulePreload: { polyfill: false }, reportCompressedSize: false },
-  plugins: [viteSingleFile(), serveBuildData],
+  plugins: [viteSingleFile(), serveBuildData, analytics],
   // button-sounds does `import("howler").then(({ Howl }) => ...)`. Pre-bundled
   // together, esbuild gives that dynamic import only a default export (howler
   // is CommonJS), Howl is undefined and the library swallows the error: no
