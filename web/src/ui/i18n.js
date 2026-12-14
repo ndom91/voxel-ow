@@ -74,7 +74,7 @@ const I18N = {
       open: ". Ein Klick zeigt die Abfahrten dort.",
     },
     follow: {
-      car: "Auto", ask: "Folgen?", yes: "Folgen", no: "Nicht folgen",
+      askCar: "Diesem Auto folgen?", ask: "Folgen?", yes: "Folgen", no: "Nicht folgen",
       next: "Nächster Halt: {stop}", nextIn: "{stop} in {n} min", nextNow: "{stop}, gleich", atStop: "Hält an: {stop}",
       chip: "Folge {name}", chipCar: "Folge Auto",
       rotate: "Mitdrehen", rotateTitle: "Ansicht dreht mit dem Fahrzeug",
@@ -229,7 +229,7 @@ const I18N = {
       open: ". Click to see the departures there.",
     },
     follow: {
-      car: "Car", ask: "Follow?", yes: "Follow", no: "Don't follow",
+      askCar: "Follow this car?", ask: "Follow?", yes: "Follow", no: "Don't follow",
       next: "Next stop: {stop}", nextIn: "{stop} in {n} min", nextNow: "{stop}, now", atStop: "At {stop}",
       chip: "Following {name}", chipCar: "Following car",
       rotate: "Rotate with", rotateTitle: "Turn the view with the vehicle",

@@ -18,10 +18,11 @@
 // - Clicks come through the ordered map pickers (clicks.js): vehicles come
 //   before the bus stops and landmarks. Only trusted presses count.
 import "./follow.css";
-import { Mesh, MeshLambertMaterial, OctahedronGeometry, Raycaster, Vector2, Vector3 } from "three";
+import { AdditiveBlending, Mesh, MeshLambertMaterial, OctahedronGeometry, Raycaster, Sprite, SpriteMaterial, Vector2, Vector3 } from "three";
 import { on } from "../core/events.js";
 import { invalidate, onFrame } from "../core/frame.js";
 import { U, gridI, gridJ, wx, wz } from "../core/grid.js";
+import { glowTexture } from "../render/sprites.js";
 import { $, el, hudChanged, toast } from "../ui/dom.js";
 import { t } from "../ui/i18n.js";
 import { iconEl } from "../ui/icons.js";
@@ -37,11 +38,12 @@ const LABEL_GAP_MS = 250; // map label layout while following: 4 Hz
 const CHIP_MS = 250; // chip text refresh
 
 // The marker: a faceted green diamond (a stretched octahedron, flat-shaded
-// so each face catches the light as it spins), a little emissive so it
-// still reads at night.
+// so each face catches the light as it spins). It glows, emissive plus a
+// soft additive halo, day and night; the dark just makes it stand out more.
 const MARK_W_M = 1.1, MARK_H_M = 2.0; // width and height, metres
 const MARK_GAP_M = 1.0; // between the roof and the diamond's lower tip
 const MARK_MIN_PX = 18; // never narrower than this on screen
+const HALO_M = 3.2; // halo diameter
 
 /** -> { picker, start, prompt, stop, state, setRotate } or null without vehicles. */
 export function setupFollow(ctx) {
@@ -61,9 +63,13 @@ export function setupFollow(ctx) {
   }
 
   // ---- the marker over the prompted (else followed) vehicle
-  const marker = new Mesh(new OctahedronGeometry(0.5), new MeshLambertMaterial({ color: 0x3fc457, emissive: 0x1d7a34 }));
-  marker.visible = false;
-  scene.add(marker);
+  const marker = new Mesh(new OctahedronGeometry(0.5), new MeshLambertMaterial({ color: 0x3fc457, emissive: 0x2fa64a, emissiveIntensity: 1.2 }));
+  const halo = new Sprite(new SpriteMaterial({
+    map: glowTexture([[0, "rgba(140,255,150,0.9)"], [0.3, "rgba(80,220,100,0.35)"], [1, "rgba(60,200,80,0)"]]),
+    transparent: true, opacity: 0.55, depthWrite: false, blending: AdditiveBlending, fog: false,
+  }));
+  marker.visible = halo.visible = false;
+  scene.add(marker, halo);
   // World units per metre of marker: true size, or larger when zoomed far out.
   const markScale = () => Math.max(U, MARK_MIN_PX / MARK_W_M / nav.pxPerUnit());
   // Height of the marker's top over the vehicle's base, for the prompt's anchor.
@@ -72,14 +78,16 @@ export function setupFollow(ctx) {
     const v = prompt || following;
     const p = v && poseOf(v);
     if (!p) {
-      if (marker.visible) { marker.visible = false; invalidate(); }
+      if (marker.visible) { marker.visible = halo.visible = false; invalidate(); }
       return;
     }
-    marker.visible = true;
     const s = markScale(), bob = Math.sin(tm / 400) * 0.12 * U;
+    marker.visible = halo.visible = true;
     marker.scale.set(MARK_W_M * s, MARK_H_M * s, MARK_W_M * s);
     marker.position.set(wx(p.i), p.y + p.h + MARK_GAP_M * U + MARK_H_M * s / 2 + bob, wz(p.j));
     marker.rotation.y = tm / 900;
+    halo.scale.setScalar(HALO_M * s);
+    halo.position.copy(marker.position);
     invalidate(); // it spins: keep drawing while it's shown
   }
 
@@ -116,28 +124,37 @@ export function setupFollow(ctx) {
 
   // ---- the prompt
   const arrow = () => iconEl("x/arrow", "fl-arrow");
-  // "[FB-71] -> Friedberg" or "Auto", into parent.
-  function nameInto(parent, p, v) {
-    if (v.kind === "car") { parent.append(t("follow.car")); return; }
+  // "[FB-71] -> Friedberg", into parent.
+  function nameInto(parent, p) {
     parent.append(el("span", { className: "sp-line num", textContent: p.line, style: `background:${badgeColor(p.line)}` }), arrow(), el("span", { className: "fl-dest", textContent: p.dest }));
+  }
+  // One compact block: the text on the left, tick and cross on the right.
+  // A car: "Follow this car?"; a bus: its line and destination, then
+  // "Follow? · Next stop: …". The body stays empty.
+  function key(cls, icon, label, sound, onClick) {
+    const b = el("button", { type: "button", className: `key key-sm fl-key ${cls}`, title: label });
+    b.setAttribute("aria-label", label);
+    b.append(iconEl(icon));
+    b.addEventListener("click", onClick);
+    wire(b, sound);
+    return b;
   }
   function render(head, body, v) {
     const p = poseOf(v) || v.last;
     const title = el("h2", { id: "flTitle", className: "fl-title" });
-    if (p) nameInto(title, p, v);
-    head.replaceChildren(title);
-    if (p?.next) head.append(el("p", { className: "fl-next", textContent: t("follow.next", { stop: p.next.name }) }));
-    const yes = el("button", { type: "button", className: "key sq44 fl-yes", title: t("follow.yes") });
-    yes.setAttribute("aria-label", t("follow.yes"));
-    yes.append(iconEl("x/check"));
-    yes.addEventListener("click", accept);
-    wire(yes, "hi75-medium");
-    const no = el("button", { type: "button", className: "key sq44 fl-no", title: t("follow.no") });
-    no.setAttribute("aria-label", t("follow.no"));
-    no.append(iconEl("ui/close"));
-    no.addEventListener("click", () => closePrompt(true));
-    wire(no, "hi75-soft");
-    body.replaceChildren(el("span", { className: "fl-ask", textContent: t("follow.ask") }), el("div", { className: "fl-keys" }, yes, no));
+    const text = el("div", { className: "fl-text" }, title);
+    if (v.kind === "car") title.append(t("follow.askCar"));
+    else {
+      if (p) nameInto(title, p);
+      const sub = el("p", { className: "fl-next" }, el("b", { className: "fl-ask", textContent: t("follow.ask") }));
+      if (p?.next) sub.append(` · ${t("follow.next", { stop: p.next.name })}`);
+      text.append(sub);
+    }
+    const keys = el("div", { className: "fl-keys" },
+      key("fl-yes", "x/check", t("follow.yes"), "hi75-medium", accept),
+      key("fl-no", "ui/close", t("follow.no"), "hi75-soft", () => closePrompt(true)));
+    head.replaceChildren(text, keys);
+    body.replaceChildren();
   }
   // Over the vehicle's roof; where it was last seen once it's gone.
   function anchorOf(v) {
@@ -250,7 +267,7 @@ export function setupFollow(ctx) {
       chipKey = key;
       const [pre, post = ""] = t(v.kind === "bus" ? "follow.chip" : "follow.chipCar").split("{name}");
       chipTitle.replaceChildren(pre);
-      if (v.kind === "bus") nameInto(chipTitle, p, v);
+      if (v.kind === "bus") nameInto(chipTitle, p);
       chipTitle.append(post);
     }
     let sub = "";
