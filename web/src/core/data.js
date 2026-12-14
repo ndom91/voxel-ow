@@ -76,7 +76,12 @@ async function loadTiles(meta) {
 export async function loadBuild() {
   const { meta, view, gz } = document.getElementById("meta") ? inlinedBuild() : await fetchBuild();
   const tilesP = loadTiles(meta);
-  const buf = await gunzip(gz).catch((e) => { throw new Error(`build data: voxel layers don't unzip (${e.message})`); });
+  // A host that sends the .bin.gz with Content-Encoding: gzip makes the
+  // browser unzip it already; only gzip bytes start with 1f 8b.
+  let buf = gz;
+  if (gz[0] === 0x1f && gz[1] === 0x8b) {
+    buf = await gunzip(gz).catch((e) => { throw new Error(`build data: voxel layers don't unzip (${e.message})`); });
+  }
   await tilesP;
   checkContract(meta, buf);
   const nn = meta.n * meta.n, L = {};

@@ -5,7 +5,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cf:build": "vite build && mkdir -p web/dist/data/build && cp data/build/ow_0.5m.json data/build/ow_0.5m.bin.gz web/dist/data/build/",
+    "cf:dev": "pnpm cf:build && wrangler dev",
+    "cf:deploy": "pnpm cf:build && wrangler deploy"
   },
   "dependencies": {
     "button-sounds": "^1.0.2",
@@ -13,6 +16,7 @@
   },
   "devDependencies": {
     "vite": "^7.3.8",
-    "vite-plugin-singlefile": "^2.3.4"
+    "vite-plugin-singlefile": "^2.3.4",
+    "wrangler": "^4.171.1"
   }
 }

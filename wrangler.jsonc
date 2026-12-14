@@ -1,0 +1,10 @@
+// Cloudflare Worker that only serves static files: the viewer bundle plus the
+// build data (see "cf:build" in package.json). No Worker code runs, so every
+// request is a free static-asset request.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "voxel-ow",
+  "compatibility_date": "2026-12-03",
+  "assets": { "directory": "./web/dist" },
+  "routes": [{ "pattern": "voxel-woellstadt.de", "custom_domain": true }]
+}

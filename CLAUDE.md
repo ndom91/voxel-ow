@@ -157,6 +157,7 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
   - `npm run dev`: Vite dev server on `web/index.html`. It fetches `data/build/<name>.json` and `.bin.gz` from disk (`?build=ow_1m` picks another build; default `ow_0.5m`), so run the pipeline once first. CSS hot-reloads; a JS change reloads the page.
   - `npm run build`: bundles everything (three.js 0.170.0, CSS, fonts, pixel assets) into one file, `web/dist/index.html` (about 790 KB, gitignored; the sounds are not inlined).
   - **Analytics:** production builds (and so the preview HTML) load the self-hosted, cookieless Rybbit script from `stats.ndo.dev` (site id in `RYBBIT_SITE_ID`, `vite.config.js`, injected by the build-only `ow-analytics` plugin). The dev server leaves it out.
+  - **Deploy (Cloudflare):** an assets-only Worker (`wrangler.jsonc`, no Worker code, so every request is a free static-asset request). `pnpm cf:build` runs `vite build` and copies `data/build/ow_0.5m.{json,bin.gz}` into `web/dist/data/build/`; the bundle has no inlined data, so `core/data.js` fetches them as on the dev server. `pnpm cf:dev` serves that locally (port 8787), `pnpm cf:deploy` uploads it to the custom domain `voxel-woellstadt.de` (`routes` in `wrangler.jsonc`). Deploys go from a local machine, because `data/build/` is gitignored and needs the HVBG downloads. The `.bin.gz` is served as plain `application/gzip`; `loadBuild` skips its own gunzip if the bytes do not start with the gzip magic (a host that sent `Content-Encoding: gzip`).
 - **How the preview is produced:** `write_preview` (`pipeline/build.py`, also used by `preview.py`) takes `web/dist/index.html` and replaces its `<!--__BUILD_DATA__-->` comment with three `<script>` tags: `#meta` (JSON), `#view` (camera preset or null) and `#data` (the base64 `.bin.gz`). If the bundle is missing or older than any file in `web/index.html`, `web/src/`, `web/fonts/`, `package*.json` or `vite.config.js`, it runs `npm run build` first. It fails with "run `npm install && npm run build`" if npm or `node_modules/` is missing. The dev page has no data tags, so `core/data.js` fetches instead.
 - **Layout** (`web/src/`, ES modules with explicit imports; no globals):
   - `main.js`: the bootstrap. Load, mesh, set up the features and UI, then the render-on-demand loop.
@@ -210,7 +211,6 @@ A voxel-style 3D model of Ober-Wöllstadt (Gemeinde Wöllstadt, Wetteraukreis, H
 
 ## Next steps
 - RMV HAFAS key (pending) for realtime delays on the buses; a fussball.de scraper for fixtures.
-- A hosted web app: the dev page already fetches `data/build/*`; a deployable build would do the same instead of inlining (`core/data.js` handles both).
 - Left from round 6 (visuals):
   - In low winter sun the turned church's long nave wall looks flatter and greyer than the stepped version did.
   - A hover shell on a shared house tile can pick up slivers of a neighbouring house.
