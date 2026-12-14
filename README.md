@@ -1,8 +1,8 @@
-# Voxel-Wöllstadt
+<img src="web/assets/pixel/brand/wappen-128x144@4x.png" width="96" align="right" alt="Wappen von Wöllstadt">
 
-<img src="web/assets/pixel/brand/wappen-128x144@4x.png" width="64" align="right" alt="Wappen von Wöllstadt">
+<h1>Voxel-Wöllstadt</h1>
 
-**A living voxel diorama of Ober-Wöllstadt, built from open geodata.**
+**A living voxel diorama of [Ober-Wöllstadt](https://de.wikipedia.org/wiki/Ober-W%C3%B6llstadt), built from open geodata.**
 
 Every house, tree and street in this little Wetterau village comes from official open data, turned into half-metre voxels. The buses run to the timetable, the floodlights come on for home games, and the windows light up after dark.
 
