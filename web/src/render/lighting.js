@@ -113,8 +113,8 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
   const gTop = new Color(), gSide = new Color(), sky = new Color(), gnd = new Color(), key = new Color(), tmp = new Color();
   const sunDir = new Vector3();
   // Lighting values as of the last reported change.
-  const seen = new Float32Array(29).fill(NaN);
-  const now = new Float32Array(29);
+  const seen = new Float32Array(30).fill(NaN);
+  const now = new Float32Array(30);
 
   function update(ms) {
     let el = 45, az = null;
@@ -180,13 +180,15 @@ export function setupLighting(scene, renderer, mat, hLo, hHi) {
     st.shadowOn = on;
     st.night = st.dayNight ? night : 0;
     u.uSnowDark.value = st.dayNight ? 1 - smooth(-8, -2, el) : 0;
+    // Lavender snow from +6° down to sunset, handing over to the night tint by -8°.
+    u.uSnowDusk.value = st.dayNight ? (1 - smooth(0, 6, el)) * smooth(-8, -3, el) : 0;
     st.sunEl = el;
     if ((st.night > 0.5) !== st.isNight) { st.isNight = !st.isNight; emit("night", st.isNight); }
     const bg = scene.background, us = u.uSide.value;
     now.set([dir.x, dir.y, dir.z, sun.color.r, sun.color.g, sun.color.b,
       hemi.color.r, hemi.color.g, hemi.color.b, hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b,
       bg.r, bg.g, bg.b, us.x, us.y, us.z, u.uNight.value, u.uLit.value, u.uRoll.value, st.lamps, on ? st.shadowFade : -1,
-      fog.color.r, fog.color.g, fog.color.b, fog.far * 1e3, sn, u.uSnowDark.value]);
+      fog.color.r, fog.color.g, fog.color.b, fog.far * 1e3, sn, u.uSnowDark.value, u.uSnowDusk.value]);
     let changed = false;
     for (let k = 0; k < now.length; k++) if (!(Math.abs(now[k] - seen[k]) <= 2e-3)) { changed = true; break; }
     if (changed) seen.set(now);

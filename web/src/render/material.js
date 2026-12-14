@@ -16,14 +16,15 @@ ShaderChunk.fog_fragment = ShaderChunk.fog_fragment.replace(LINEAR_FOG,
   "float fogX = max( vFogDepth - fogNear, 0.0 ) * fogFar;\n\t\tfloat fogFactor = 1.0 - exp( - fogX * fogX );");
 
 // Snow cover (features/snow.js sets these): uSnow 0..1 (0 = no snow code
-// runs), uSnowDark 0 day .. 1 night (bluish, moonlit snow), uKerb a mask of
+// runs), uSnowDark 0 day .. 1 night (bluish, moonlit snow), uSnowDusk 0..1
+// (lavender around sunset, as on the winter board), uKerb a mask of
 // the kerb cells (255) where the cleared roads meet the snow, uGridN the
 // grid size, uPitch the home pitch (centre i, j, cos, sin of its angle) and
 // uPitchHalf (half length, half width in cells, 0..1 cleared for a game).
 const NO_KERB = new DataTexture(new Uint8Array(1), 1, 1, RedFormat);
 NO_KERB.needsUpdate = true;
 const snowUniforms = () => ({
-  uSnow: { value: 0 }, uSnowDark: { value: 0 }, uKerb: { value: NO_KERB }, uGridN: { value: 1 },
+  uSnow: { value: 0 }, uSnowDark: { value: 0 }, uSnowDusk: { value: 0 }, uKerb: { value: NO_KERB }, uGridN: { value: 1 },
   uPitch: { value: new Vector4(0, 0, 1, 0) }, uPitchHalf: { value: new Vector2(0, 0) }, uPitchClear: { value: 0 },
 });
 const C = Object.fromEntries(Object.entries(SNOW).map(([k, v]) => [k, `${v}.0`]));
@@ -76,6 +77,7 @@ varying float vSnow;
 uniform float uNight;
 uniform float uSnow;
 uniform float uSnowDark;
+uniform float uSnowDusk;
 uniform sampler2D uKerb;
 uniform float uGridN;
 uniform vec4 uPitch;
@@ -93,6 +95,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
 // plus a per-voxel hash) is below the cover, so snow grows in patches.
 // snowM: how much of the fragment is snow (the night lift below).
 float snowM = 0.0;
+float duskM = 0.0; // how much the dusk lavender applies (snow, and slush on roads)
 vec3 snowCol = mix(vec3(0.933, 0.945, 0.957), vec3(0.788, 0.827, 0.902), uSnowDark);
 if (uSnow > 0.0) {
 #ifndef VOX_LOCAL
@@ -130,7 +133,9 @@ if (uSnow > 0.0) {
       // kerbs.
       diffuseColor.rgb = mix(base, vec3(0.50, 0.48, 0.45), 0.55 * smoothstep(0.0, 0.6, cov));
       snowM = max(kerb * step(n, cov), 0.7 * step(hv, cov * 0.04));
+      duskM = 0.6 * smoothstep(0.0, 0.6, cov);
     }
+    duskM = max(duskM, snowM);
     diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowM);
   }
 }
@@ -153,6 +158,9 @@ if (vTop < 0.5) { reflectedLight.directDiffuse *= uSide; reflectedLight.indirect
       // Snow is brighter than anything else in the palette, and reads
       // moonlit at night: a small lift over the light, more after dark.
       .replace("#include <opaque_fragment>", `outgoingLight += snowCol * voxTex * snowM * (0.04 + 0.16 * uSnowDark);
+// Around sunset the lit snow turns lavender at the same brightness: after
+// the light, so the warm dusk grade can't turn it peach.
+if (uSnowDusk > 0.0) outgoingLight = mix(outgoingLight, dot(outgoingLight, vec3(0.299, 0.587, 0.114)) * vec3(0.95, 0.99, 1.19), uSnowDusk * duskM);
 if (uNight > 0.001) {
   float g = floor(vGlow + 0.5);
   if (g > 30.5) outgoingLight = mix(outgoingLight, min(vColor.rgb * 1.25, 1.0) * voxTex, uNight);

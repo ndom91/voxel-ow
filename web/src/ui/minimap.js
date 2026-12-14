@@ -18,6 +18,50 @@ import { $, hudChanged, isMobile, onMobileChange } from "./dom.js";
 
 // w×h source pixels shown at `scale` CSS px each; s = source px per grid
 // width; (ox, oy) = source px of the grid's north-west corner.
+// Snow on the base map: the designer's palette is small and exact, so each
+// field, meadow, wood and village-ground colour gets a snow tone (fields
+// keep faint stripes, woods stay darker); roads, houses and water stay.
+const SNOW_TONES = {
+  // day: fields, meadows and gardens, woods, village ground
+  d4c288: "e3e8ef", decc92: "eceff4", ece0b0: "f3f5f8", e2d6aa: "e8ecf2", cdb482: "dce2ea",
+  "92b660": "e0e6ed", b8cc7c: "e9edf3", "96ba68": "e2e8ee", "6cb054": "dfe6ec",
+  "568044": "7d9585", "689450": "98ad9e", f0eadc: "f5f7f9",
+  // night
+  "32394e": "7e87a6", "363c50": "8890ae", "3a4258": "9098b5", "424a60": "8b93b0", "323448": "7a83a2",
+  "283c38": "7f88a6", "2e4042": "8890ad", "263832": "8189a7",
+  "1a2a26": "34424a", "20322c": "404e56", "464c60": "959db9",
+};
+const snowCache = new Map();
+
+/** The base map at src with snow mixed in (0..1) -> Promise<data URL>. */
+function snowyMap(src, amount) {
+  const key = `${src}|${amount}`;
+  if (!snowCache.has(key)) snowCache.set(key, new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = im.naturalWidth; c.height = im.naturalHeight;
+      const g = c.getContext("2d");
+      g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height), px = d.data;
+      for (let k = 0; k < px.length; k += 4) {
+        const hex = ((px[k] << 16) | (px[k + 1] << 8) | px[k + 2]).toString(16).padStart(6, "0");
+        const to = SNOW_TONES[hex];
+        if (!to) continue;
+        const v = parseInt(to, 16);
+        px[k] += ((v >> 16) - px[k]) * amount;
+        px[k + 1] += (((v >> 8) & 255) - px[k + 1]) * amount;
+        px[k + 2] += ((v & 255) - px[k + 2]) * amount;
+      }
+      g.putImageData(d, 0, 0);
+      resolve(c.toDataURL());
+    };
+    im.onerror = reject;
+    im.src = src;
+  }));
+  return snowCache.get(key);
+}
+
 const MAPS = {
   desk: { w: 96, h: 96, scale: 2, s: 96, ox: 0, oy: 0, day: dayDesk, night: nightDesk },
   mob: { w: 100, h: 116, scale: 1, s: 124, ox: -13, oy: -3, day: dayMob, night: nightMob },
@@ -46,16 +90,25 @@ function clipToSquare(poly, lo, hi) {
   return poly;
 }
 
-export function setupMinimap({ lighting, nav, buses, settings }) {
+export function setupMinimap({ lighting, nav, buses, settings, weather }) {
   const box = $("minimapBox"), img = $("minimapImg"), over = $("minimapOverlay");
   const octx = over.getContext("2d");
   let map = null, dpr = 1, dirty = true, lastBusDraw = 0, lastBusSig = "";
   const showBuses = () => buses && settings.values.buses;
 
+  let want = "";
+  const setSrc = (src) => { if (img.getAttribute("src") !== src) img.src = src; };
   function pickMap() {
     const m = MAPS[isMobile() ? "mob" : "desk"];
-    const src = lighting.isNight ? m.night : m.day;
-    if (img.getAttribute("src") !== src) img.src = src;
+    const base = lighting.isNight ? m.night : m.day;
+    // Snow cover in quarter steps, so a slowly changing cover reuses the cache.
+    const snow = Math.round(clamp((weather?.cover ?? 0) * 1.25, 0, 1) * 4) / 4;
+    want = `${base}|${snow}`;
+    if (!snow) setSrc(base);
+    else {
+      const ask = want;
+      snowyMap(base, snow).then((url) => { if (want === ask) setSrc(url); }, () => setSrc(base));
+    }
     const ndpr = Math.min(2, Math.round(devicePixelRatio || 1) || 1);
     if (m !== map || ndpr !== dpr) {
       map = m;
@@ -133,6 +186,7 @@ export function setupMinimap({ lighting, nav, buses, settings }) {
   matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener?.("change", pickMap);
   on("view", () => { dirty = true; });
   on("night", pickMap);
+  on("weather", pickMap);
   on("settings", (s) => {
     if (box.hidden === s.minimap) { box.hidden = !s.minimap; hudChanged(); }
     if (s.minimap) pickMap();
