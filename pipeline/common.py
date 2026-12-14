@@ -173,8 +173,9 @@ class Palette:
         return np.array(candidates)[d.argmin(1)]
 
 
-# Per-tree leaf shade variants "leaf<k><suffix>" (handoff: +-8 % per tree).
-LEAF_SHADES = {"_d2": 0.92, "_d1": 0.96, "_l1": 1.04, "_l2": 1.08}
+# Leaf shade variants "leaf<k><suffix>": per tree +-8 % (handoff), and the
+# lighter _l3/_l4 only for the top band of crowns (build.LEAF_STEPS).
+LEAF_SHADES = {"_d2": 0.92, "_d1": 0.96, "_l1": 1.04, "_l2": 1.08, "_l3": 1.12, "_l4": 1.16}
 
 # Pitched roof colours that get a darker ridge-cap variant "roof_<name>_ridge".
 RIDGED_ROOFS = ("terracotta", "redbrown", "orange", "brown", "anthracite", "grey", "slate")
@@ -242,6 +243,9 @@ def make_palette() -> Palette:
     p.add("birch_trunk", (238, 234, 226))  # #eeeae2
     p.add("birch_band", (58, 58, 58))  # #3a3a3a
     p.add("birch_leaf", (183, 210, 122))  # #b7d27a
+    # Lighter top band of the crowns (handoff blob: lit top), +8 %.
+    p.add("apple_leaf_top", (168, 207, 121))
+    p.add("birch_leaf_top", (198, 227, 132))
     for k in range(4):
         for s, f in LEAF_SHADES.items():
             p.add(f"leaf{k}{s}", tuple(min(255, round(v * f)) for v in p.colors[p[f"leaf{k}"]]))
