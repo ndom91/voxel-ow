@@ -12,6 +12,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshLambertMaterial } from "three";
 import { U } from "../../core/grid.js";
 import { GLOW_LAMP } from "../../render/mesher.js";
+import { lineColor } from "./board.js";
 import { busMesh } from "./model.js";
 
 const S = 8; // voxels per metre
@@ -22,7 +23,8 @@ const C = {
   pole: [38, 92, 176], body: [238, 238, 234], rim: [196, 198, 200], window: [214, 228, 236], row: [222, 222, 218],
   band: [0, 127, 59], ring: [0, 127, 59], disc: [255, 204, 0], h: [0, 127, 59],
 };
-const LINE_ROWS = [[214, 52, 44], [28, 110, 196], [36, 150, 72]]; // FB-71, FB-70, FB-40 badges on the stele
+// The weekday lines' badges on the stele (it has room for three rows).
+const LINE_ROWS = ["FB-71", "FB-70", "FB-40"].map(lineColor);
 
 /** Volume of one stop -> { sx, sy, sz, vol, glow, panes, stele: [x, y, z] (top of the roundel, local voxels) }.
  *  shelter: build the shelter too. */

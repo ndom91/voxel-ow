@@ -288,7 +288,7 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
     /** Open the landmark a search result points at (by id, or by its label). */
     openFor: (e) => {
       const m = (e.landmark && byId.get(e.landmark)) || items.find((x) => x.labels.some((k) => meta.labels[k].text === e.text && Math.hypot(meta.labels[k].x - e.x, meta.labels[k].y - e.y) < 2));
-      if (m) pop.show(m);
+      if (m) { pop.show(m); pop.makeRoom(nav); }
     },
   };
 }

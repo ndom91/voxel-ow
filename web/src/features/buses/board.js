@@ -7,8 +7,13 @@ import { RAD, rgbCss } from "../../core/util.js";
 import { canvasTexture, drawCanvas, drawPill, labelSprite, textWidth } from "../../render/sprites.js";
 import { HOME } from "../../view.js";
 
-const LINE_COLORS = { "FB-71": [214, 52, 44], "FB-70": [28, 110, 196], "FB-40": [36, 150, 72] };
-const LINE_OTHER = [226, 136, 24];
+// The one table of line colours: the 3D bus (skirt and roof edges), the
+// pills above buses, the stop boards, the stele rows, the popover badges
+// (darkened there for contrast) and the minimap dots all read it.
+// FB-75 (Sundays, towards Ilbenstadt) is purple, clear of the red, blue and
+// green at a glance; any other line gets a neutral slate grey.
+const LINE_COLORS = { "FB-71": [214, 52, 44], "FB-70": [28, 110, 196], "FB-40": [36, 150, 72], "FB-75": [146, 64, 172] };
+const LINE_OTHER = [112, 120, 132];
 export const lineColor = (line) => LINE_COLORS[line] || LINE_OTHER;
 
 // "jetzt" / "3 min" / "08:14".

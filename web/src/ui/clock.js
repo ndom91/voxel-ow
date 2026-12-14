@@ -165,13 +165,23 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
       route.textContent = t(`bus.${n.state}`);
       time.textContent = "";
       bus.title = route.textContent + extra;
+      bus.setAttribute("aria-label", bus.title);
       return;
     }
     route.replaceChildren(n.line, iconEl("x/arrow"), n.dest);
     time.textContent = fmtHM(n.dep);
-    bus.title = t("bus.next", { line: n.line, dest: n.dest, time: fmtHM(n.dep), stop: n.stop }) + extra;
+    bus.title = t("bus.next", { line: n.line, dest: n.dest, time: fmtHM(n.dep), stop: n.stop }) + extra + t("bus.open");
     bus.setAttribute("aria-label", bus.title);
   }
+  // Opens that bus's stop on the side it leaves from, so it is in the list
+  // (flying there first if the stop is off screen). Trusted only, like the
+  // other popovers; Enter and Space on the button are trusted clicks too.
+  bus.addEventListener("click", (e) => {
+    if (!e.isTrusted || !buses?.visible) return;
+    const n = buses.next();
+    if (n.state === "next") buses.openStop(n.stop, n.side);
+  });
+  wire(bus, "hi75-medium");
 
   on("clock", () => { render(true); if (!panel.hidden) syncPanel(); });
   on("settings", () => { render(true); renderBus(); });

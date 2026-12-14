@@ -187,6 +187,81 @@ export function createPopover(cam, onChange, opts = {}) {
     if (on) { arrow.hidden = true; lastPos = ""; }
     hudChanged();
   }
+  // Half the footprint's on-screen width, so a side placement clears it.
+  function halfWidth(a, ax) {
+    let half = 0;
+    const f = a.mask;
+    if (f) for (const [i, j] of [[f.i, f.j], [f.i + f.w, f.j], [f.i, f.j + f.h], [f.i + f.w, f.j + f.h]]) half = Math.max(half, Math.abs(toScreen(i, a.z, j)[0] - ax));
+    return half;
+  }
+  const M = 14, GAP = 16, PAD = 8; // screen margin, gap to the anchor, room around HUD boxes
+  const clampL = (l) => clamp(l, M, Math.max(M, innerWidth - popW - M));
+  const clampT = (t) => clamp(t, M, Math.max(M, innerHeight - popH - M));
+  const hits = (l, t, r) => l < r.right + PAD && l + popW > r.left - PAD && t < r.bottom + PAD && t + popH > r.top - PAD;
+  // The spot for an anchor at screen (ax, ay) -> [[dir, left, top], clear]:
+  // above it, else beside it, else below, preferring one that fits the
+  // screen and stays clear of the HUD slabs. clear: false when it had to
+  // fall back to overlapping a slab (makeRoom() pans the view instead).
+  function choose(ax, ay, half) {
+    const side = GAP + Math.min(half, 240), W = innerWidth, H = innerHeight;
+    const cx = clampL(ax - popW / 2), cy = clampT(ay - popH / 2);
+    const spots = [
+      ["down", cx, ay - GAP - popH, ay - GAP - popH >= M],
+      ["left", ax + side, cy, ax + side + popW <= W - M],
+      ["right", ax - side - popW, cy, ax - side - popW >= M],
+      ["up", cx, ay + GAP, ay + GAP + popH <= H - M],
+    ];
+    const hud = hudBoxes();
+    const clear = ([, l, t]) => !hud.some((r) => hits(clampL(l), clampT(t), r));
+    // No clear spot: slide the first one that fits sideways past the slabs.
+    const nudged = (p) => {
+      const t = clampT(p[2]);
+      const over = hud.filter((r) => t < r.bottom + PAD && t + popH > r.top - PAD);
+      const l = Math.max(p[1], ...over.map((r) => (r.left < W / 2 ? r.right + PAD : p[1])));
+      return [p[0], l, p[2], l + popW <= W - M];
+    };
+    const spot = spots.find((p) => p[3] && clear(p));
+    if (spot) return [spot, true];
+    const first = spots.find((p) => p[3]) || spots[3];
+    const slid = nudged(first);
+    return slid[3] && clear(slid) ? [slid, true] : [first, false];
+  }
+  // Screen shift [dx, dy] of the anchor that gives the popover a clear spot
+  // (the nearest one, on a 16 px grid, with the anchor itself on screen and
+  // off the slabs); [0, 0] if it has one, null if none exists or for a sheet.
+  function roomShift() {
+    if (!open || asSheet() || pop.hidden) return null;
+    const a = anchorOf(open);
+    const [ax, ay] = toScreen(a.x, a.z, a.y);
+    const half = halfWidth(a, ax);
+    if (choose(ax, ay, half)[1]) return [0, 0];
+    const hud = hudBoxes(), m = 36;
+    let best = null;
+    for (let y = m; y <= innerHeight - m; y += 16) for (let x = m; x <= innerWidth - m; x += 16) {
+      const d = Math.hypot(x - ax, y - ay);
+      if (best && d >= best[2]) continue;
+      if (hud.some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) continue;
+      if (choose(x, y, half)[1]) best = [x - ax, y - ay, d];
+    }
+    return best && best.slice(0, 2);
+  }
+  /** Pan the view (nav: view.js) so the open popover has a spot clear of
+   *  the HUD slabs next to its anchor; for opening by name (search, the bus
+   *  slab), where the anchor lands at the screen centre and a tall popover
+   *  on a narrow screen may have no room there. -> flyTo's promise. */
+  function makeRoom(nav, ms = 600) {
+    const s = roomShift();
+    if (!s || (!s[0] && !s[1])) return Promise.resolve(Boolean(s));
+    // The anchor moves on screen by -J d when the view centre moves by d
+    // grid cells (orthographic camera: J is the same everywhere).
+    const a = anchorOf(open);
+    const [x0, y0] = toScreen(a.x, a.z, a.y), [x1, y1] = toScreen(a.x + 1, a.z, a.y), [x2, y2] = toScreen(a.x, a.z, a.y + 1);
+    const j11 = x1 - x0, j12 = x2 - x0, j21 = y1 - y0, j22 = y2 - y0, det = j11 * j22 - j12 * j21;
+    if (Math.abs(det) < 1e-9) return Promise.resolve(false);
+    const di = -(j22 * s[0] - j12 * s[1]) / det, dj = -(j11 * s[1] - j21 * s[0]) / det;
+    const v = nav.getView();
+    return nav.flyTo({ cx: v.cx + di, cy: v.cy + dj }, ms);
+  }
   function place() {
     if (!open) return;
     if (asSheet()) {
@@ -208,41 +283,10 @@ export function createPopover(cam, onChange, opts = {}) {
       [ax, ay] = clickAt.at;
     }
     park(false);
-    // Half the footprint's on-screen width, so a side placement clears it.
-    let half = 0;
-    const f = a.mask;
-    if (f && onScreen) for (const [i, j] of [[f.i, f.j], [f.i + f.w, f.j], [f.i, f.j + f.h], [f.i + f.w, f.j + f.h]]) half = Math.max(half, Math.abs(toScreen(i, a.z, j)[0] - ax));
-    const m = 14, gap = 16, side = gap + Math.min(half, 240), W = innerWidth, H = innerHeight;
-    const cx = clamp(ax - popW / 2, m, Math.max(m, W - popW - m)), cy = clamp(ay - popH / 2, m, Math.max(m, H - popH - m));
-    const spots = [
-      ["down", cx, ay - gap - popH, ay - gap - popH >= m],
-      ["left", ax + side, cy, ax + side + popW <= W - m],
-      ["right", ax - side - popW, cy, ax - side - popW >= m],
-      ["up", cx, ay + gap, ay + gap + popH <= H - m],
-    ];
-    // Prefer a spot that fits the screen and stays clear of the HUD slabs.
-    const hud = hudBoxes();
-    const clear = ([, l, t]) => {
-      l = clamp(l, m, Math.max(m, W - popW - m));
-      t = clamp(t, m, Math.max(m, H - popH - m));
-      return !hud.some((r) => l < r.right + 8 && l + popW > r.left - 8 && t < r.bottom + 8 && t + popH > r.top - 8);
-    };
-    // No clear spot: slide the first one that fits sideways past the slabs.
-    const nudged = (p) => {
-      const t = clamp(p[2], m, Math.max(m, H - popH - m));
-      const hits = hud.filter((r) => t < r.bottom + 8 && t + popH > r.top - 8);
-      const l = Math.max(p[1], ...hits.map((r) => (r.left < W / 2 ? r.right + 8 : p[1])));
-      return [p[0], l, p[2], l + popW <= W - m];
-    };
-    const first = spots.find((p) => p[3]) || spots[3];
-    let spot = spots.find((p) => p[3] && clear(p));
-    if (!spot) {
-      const slid = nudged(first);
-      spot = slid[3] && clear(slid) ? slid : first;
-    }
+    const [spot] = choose(ax, ay, onScreen ? halfWidth(a, ax) : 0);
     let [dir, left, top] = spot;
-    left = clamp(left, m, Math.max(m, W - popW - m));
-    top = clamp(top, m, Math.max(m, H - popH - m));
+    left = clampL(left);
+    top = clampT(top);
     const key = `${Math.round(left)},${Math.round(top)},${Math.round(ax)},${Math.round(ay)},${dir}`;
     if (key === lastPos) return;
     lastPos = key;
@@ -259,5 +303,5 @@ export function createPopover(cam, onChange, opts = {}) {
     }
   }
 
-  return { show, hide, place, refresh, contains: (node) => pop.contains(node), get open() { return open; }, get parked() { return parked; }, el: pop };
+  return { show, hide, place, refresh, makeRoom, contains: (node) => pop.contains(node), get open() { return open; }, get parked() { return parked; }, el: pop };
 }

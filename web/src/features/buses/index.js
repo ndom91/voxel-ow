@@ -621,20 +621,23 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     pop.show(st, how);
     pop.refresh(); // same stop, other side: show() alone keeps the old rows
   }
-  // By name (search, tests): where its label is, else its :1:1 platform. If
-  // that is off screen, under a HUD box or a speck (zoomed far out), fly
-  // there first (zooming in only in the last case) and open on landing; a
-  // gesture or another flight on the way cancels it.
+  // By name (search, the bus slab, tests): where its label is, else its
+  // :1:1 platform. If that is off screen, under a HUD box or a speck (zoomed
+  // far out), fly there first (zooming in only in the last case) and open on
+  // landing; a gesture or another flight on the way cancels it. Once open,
+  // the view pans if the popover has no spot clear of the HUD slabs (a
+  // centred label on a narrow screen).
   let going = null;
   function goToStop(st, side) {
     const anchor = st.labelAnchor || platformAnchor(st);
     const near = nav.pxPerUnit() * U >= MIN_OPEN_PX_PER_M;
     going = null;
-    if (near && inView(anchor)) { openStop(st, { anchor, side }); return; }
+    const openHere = () => { openStop(st, { anchor, side }); pop.makeRoom(nav); };
+    if (near && inView(anchor)) { openHere(); return; }
     pop.hide(false);
     const trip = going = {};
     nav.flyTo({ cx: anchor.x, cy: anchor.y, ...(near ? {} : { zoom: nav.zoomFor(OPEN_PX_PER_M) }) })
-      .then((landed) => { if (landed && going === trip) { going = null; openStop(st, { anchor, side }); } });
+      .then((landed) => { if (landed && going === trip) { going = null; openHere(); } });
   }
   // Is grid point a on screen (36 px in from the edges) and clear of the HUD boxes?
   function inView(a) {
@@ -771,7 +774,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       return `${t("bus.next", { line: escapeHtml(d.line), dest: escapeHtml(d.dest), time: fmtHM(d.dep), stop: escapeHtml(st.name) })}${live}${stale}`;
     },
     /** The bus slab's data: { state: "loading" | "offline" | "none" | "next",
-     *  line, dest, dep (ms), stop, moving (buses in the village), stale }. */
+     *  line, dest, dep (ms), stop, side (its platform, 0 / 1), moving (buses
+     *  in the village), stale }. */
     next() {
       const now = clock.ms();
       if (!everOk) return { state: offline ? "offline" : "loading" };
@@ -782,7 +786,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       }
       const moving = [...buses.values()].filter((b) => b.appear > 0.5).length;
       if (!best) return { state: "none", moving, stale: offline };
-      return { state: "next", line: best.d.line, dest: best.d.dest, dep: best.d.dep, stop: best.st.name, moving, stale: offline };
+      return { state: "next", line: best.d.line, dest: best.d.dest, dep: best.d.dep, stop: best.st.name, side: best.d.side, moving, stale: offline };
     },
     /** Open a stop's departures popover by name ("Rathaus"), optionally for
      *  one side (0 / "north" = :1:1, 1 / "south" = :2:2); search and tests. */

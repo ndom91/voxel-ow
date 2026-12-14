@@ -125,7 +125,7 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667
 /* ---- bus and match slabs */
 /* The bus slab's red, darkened (same hue) so its cream text reaches 4.5:1
    (#d4654a was 3.4:1); the side face darkened in proportion. */
-.bus-slab { --d: 7px; --face: #c24b2e; --side: #833628; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px 6px 12px; color: var(--px-icon-on-tile); }
+.bus-slab { --d: 7px; --face: #c24b2e; --side: #833628; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px 6px 12px; color: var(--px-icon-on-tile); text-align: left; }
 .bus-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .bus-label { font: var(--px-caps); letter-spacing: 1px; white-space: nowrap; }
 .bus-label .long { display: none; }
