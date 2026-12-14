@@ -19,6 +19,7 @@ import { setupMinimap } from "./minimap.js";
 import { createPopovers } from "./popovers.js";
 import { setupSearch } from "./search.js";
 import { setupSettingsPanel } from "./settings.js";
+import { setupPostcard } from "./postcard.js";
 import { setupShare } from "./share.js";
 import { setMuted, wire } from "./sound.js";
 
@@ -56,6 +57,7 @@ export function setupUI(ctx) {
   const settingsPop = { btn: $("btnSettings"), panel: $("settingsPanel"), sound: "hi75-space", focus: () => $("setKeys").firstElementChild };
   const helpPop = { btn: $("btnHelp"), panel: $("helpPanel") };
   const pops = createPopovers([clockPop, sharePop, settingsPop, helpPop]);
+  ctx.postcard = setupPostcard(ctx, share, () => pops.closeAll());
 
   const reset = () => nav.flyTo(nav.homeView(), 900);
   $("btnReset").addEventListener("click", reset);

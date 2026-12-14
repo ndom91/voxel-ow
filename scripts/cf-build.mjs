@@ -65,6 +65,8 @@ writeFileSync(resolve(DIST, "_headers"), `/*
   Cache-Control: public, max-age=31536000, immutable
 /sounds/*
   Cache-Control: public, max-age=604800
+/og.jpg
+  Cache-Control: public, max-age=86400
 `);
 
 console.log(`cf-build: data ${name} (layers ${(layers.length / 1e6).toFixed(2)} MB), ${hashes.length} inline script hashes`);

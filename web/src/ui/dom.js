@@ -53,6 +53,15 @@ export function setRadios(buttons, pred) {
   }
 }
 
+/** Save a blob as a file (Share's image, the postcard). */
+export function downloadBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10e3);
+}
+
 let toastTimer = 0;
 /** Short status message above the bottom-right keys. */
 export function toast(msg) {

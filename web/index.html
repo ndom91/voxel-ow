@@ -4,6 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Voxel-Wöllstadt</title>
+<meta name="description" content="Ober-Wöllstadt als Voxel-Diorama aus offenen Geodaten, mit Bussen nach Fahrplan, Verkehr, Heimspielen und Tag und Nacht.">
+<!-- Link previews (Facebook, WhatsApp, Signal, ...): og.jpg is web/public/og.jpg. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Voxel-Wöllstadt">
+<meta property="og:title" content="Voxel-Wöllstadt: Ober-Wöllstadt als Voxel-Diorama">
+<meta property="og:description" content="Das Dorf aus offenen Geodaten, Haus für Haus. Mit Bussen nach Fahrplan, Verkehr, Heimspielen und Tag und Nacht.">
+<meta property="og:url" content="https://voxel-woellstadt.de/">
+<meta property="og:locale" content="de_DE">
+<meta property="og:image" content="https://voxel-woellstadt.de/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Ober-Wöllstadt von schräg oben als Voxel-Modell">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" sizes="36x36" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAB10lEQVR42u2YsW7CMBCG/0SZOkQdKqaKoVPFwFgxIcSUh8gTIFR1zCN0RAjlCXiIThViqiqmDCgTQ8RUMTEwsLQDdXAcx7k4xGLgpuCcfR+X33eygSszi//Rfnz6Zc/JdmM1GbgoliM6fjzcAQA8nCc0YWmc3SEz7pRNMG32tWnoBnQDqmuOdh1ZLpTvk/7ADFAZiOhXFczRheEDyYKzsfZyUQnKrgqT9AekALwfNatkIN3083OoULnmKrYMFYzYh1Rtp2gdb3dQN1eqebsDpuEMAOBGPgBg352f3o3G2r3QpoqYf2YwQTyBG/noDVvoDVtwIx9BPME0nGWyV7RO7cLYXi5SGDfyER5XOZ/wuIIb+SlUFUGTP5koTJYVAPj6/Mn4nsd9APeVhe3o7BgRgEExmDoV26FU4sxY5wX77vw/A3kIBncS+Ji0Xu3mGsSTDAwTNT/GfIx0+/fnt1xWRC2JPrVPHWXGdprM9t05Xkdjuja5wmipjicUKP7zsKzowtQGuoSJQNJtv15/G4HpCDtMKupku7Fkjk3AyE7HdlEam4Qqgimt1CYyRa5DTV42qNa2dSc2ASPd9qqrE93dxz495Q9aunc6ZXC8/qpk2rrEhZNpDRq1P8Cy5UCxVHIqAAAAAElFTkSuQmCC">
 <link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADYklEQVR42u3dsWoUQRzH8YmIhYVYiKW1LMRKxMqIlQ/hExwhWPoIlhLkniAPkSoYKxErA4e16UQISLCwsjLOyQ7O3t3e7ux8vtVx3M3ubb7855f/zN7tXF6cB6CNay4ByAFygBwgB8gBcoAcIAfIAXIA5AA5QA6QA+QAOUAOkAPkADmAP1zvb+hmd++/r1mcnfobjPYaqhwgB8iBMjJHzPGdmyvPqTWTum7Pv/9UOWBaATkgc2xgToXKAXKAHCAHyAFyuAQgB8gBcoAcIAfIAXKAHCAHyAGQA+QAOUAOkAPkADkQ3LcyYu69f9fr+F+fPFU5YFoByIGKMkff2aLrcaeRRVQOkAPkgMyRmzNy5v51ckPqvfHz5eYPlQPkADlQb+YYW18hddz4PMvNHyoHyAFyoK7MUeL6RXxu5eYPlQPkADkw/czRR85I/kZJ8yj0+X3t5eYPlQPkADlgP8cqOeNw/rb1Nbc+v2h9/seDo/YxZ/uV/F6MygFygByYZubI2ROa0xtI5YxXX95cPZ7/+nT1+PGzu63jfDj5m0VmNx62jpmTPzb1uVQOmFZADsgcw2eUJlofiTNB3MOYr3GsOKOEaMzD+VFr/lgsPqocMK2AHEBhmSPn3pCQWCtJ9zC+dTqHnF5ICLc3cv4qB0wrIAdkjjKySNcMkcofqZxRz/eTqhwgB8iB8jLHOv/TZ703WluJ934u9yFWzxOpXLK8z3R/kM+rcsC0AnJA5hiGpb2iGTkjJ3+k+iLxsVQOmFYAcqCuzPH6/svQtt8zdOxh5GSR+FgHUZ9D5YBpBeQA/mHn8uK8p6Gb3b3BP17qHpZ1iNdTDmbD54zF2anKAdMKyIGqM8eY80dIrMWEVL8kYto5Q+UAOUAOyByQOWBaATkQ7OfoMl9O4vuytk+zlXtVVA6QA+RAKLrPkep5yB/5OWM7vQ2VA+QAOTCdzCF/jDlnqBwgB8iBMPl7Zbe/dgCVA+QAORAq6XPYZxoG2h+qcoAcIAfqzRw154/x5AyVA+QAOVBX5sjJH6Xs/0itGY0zZ6gcIAfIgXozxzq9kL5zSc4elPFnC5UD5AA5IHOMfY2m3DyhcoAcIAdkDqgcIAfIAXKAHAA5QA6QA+QAOUAOkAPkADlADpADIAfIAXKAHCAHRsdvrm36vQbI4BAAAAAASUVORK5CYII=">
 <script type="module" src="/src/main.js"></script>
@@ -406,6 +420,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
           <button type="button" class="key key-sm" id="copyLink" data-i18n="share.copy"></button>
           <button type="button" class="key key-sm" id="saveImage" data-i18n="share.save"></button>
         </div>
+        <button type="button" class="key key-sm pc-open" id="postcardBtn" aria-haspopup="dialog" aria-controls="postcardModal" data-i18n-title="postcard.buttonTitle"><span data-icon="x/postcard"></span><span data-i18n="postcard.button"></span></button>
       </section>
       <section id="settingsPanel" class="panel tray sheet" role="dialog" aria-labelledby="settingsTitle" data-hud hidden>
         <div class="sheet-handle" aria-hidden="true"></div>
@@ -469,6 +484,30 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
         <button type="button" role="radio" class="num" data-lang="de" data-i18n-aria="lang.de">DE</button><button type="button" role="radio" class="num" data-lang="en" data-i18n-aria="lang.en">EN</button>
       </div>
     </div>
+  </div>
+  <!-- Postcard (ui/postcard.js): the view in a pixel postcard frame. -->
+  <div id="postcardModal" class="pc-modal" hidden>
+    <section class="slab panel pc-box" role="dialog" aria-modal="true" aria-labelledby="pcTitle" data-hud>
+      <header class="panel-head">
+        <h2 id="pcTitle" data-i18n="postcard.heading"></h2>
+        <div class="seg-key pc-shape" role="radiogroup" data-i18n-aria="postcard.shape" hidden>
+          <button type="button" role="radio" data-shape="landscape" data-i18n="postcard.landscape"></button><button type="button" role="radio" data-shape="portrait" data-i18n="postcard.portrait"></button>
+        </div>
+        <button type="button" class="key key-sm sq44 close" data-pc-close data-i18n-aria="ui.close" data-i18n-title="ui.closeTitle"><span data-icon="ui/close"></span></button>
+      </header>
+      <div class="pc-stage" id="pcStage"><p class="pc-wait" data-i18n="postcard.drawing"></p></div>
+      <div class="pc-actions">
+        <button type="button" class="key pc-share" id="pcShare" data-i18n-title="postcard.shareTitle" hidden><span data-icon="ui/share-nodes"></span><span data-i18n="postcard.share"></span></button>
+        <div class="pc-grid" id="pcGrid">
+          <button type="button" class="key key-sm" id="pcCopy" data-i18n="postcard.copy"></button>
+          <button type="button" class="key key-sm" id="pcWhatsapp" data-i18n="postcard.whatsapp" data-i18n-title="postcard.whatsappTitle"></button>
+          <button type="button" class="key key-sm" id="pcSave" data-i18n="postcard.save"></button>
+          <button type="button" class="key key-sm" id="pcFacebook" data-i18n="postcard.facebook" data-i18n-title="postcard.facebookTitle"></button>
+        </div>
+        <p class="pc-hint" id="pcHint" data-i18n="postcard.whatsappHint" hidden></p>
+        <p class="pc-status" id="pcStatus" role="status"></p>
+      </div>
+    </section>
   </div>
 </div>
 <!--__BUILD_DATA__-->
