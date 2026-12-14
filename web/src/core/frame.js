@@ -18,6 +18,12 @@ const hooks = [];
 export const onFrame = (fn) => { hooks.push(fn); };
 export function runFrameHooks(t) { for (const fn of hooks) fn(t); }
 
+const beforeDraw = [];
+/** fn() runs right before every draw (the loop, capture, captureHi): for
+ *  GPU buffers that are only worth writing when a frame is drawn. */
+export const onBeforeDraw = (fn) => { beforeDraw.push(fn); };
+export function runBeforeDraw() { for (const fn of beforeDraw) fn(); }
+
 const resizers = [];
 /** fn() runs on window resize, in registration order (the camera first). */
 export function onResize(fn) {

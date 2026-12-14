@@ -5,7 +5,7 @@ import { PCFSoftShadowMap, Scene, WebGLRenderer } from "three";
 import { createClock, initialTime } from "./core/clock.js";
 import { loadBuild } from "./core/data.js";
 import { on } from "./core/events.js";
-import { frameCount, invalidate, life, onFrame, renderRequested, rendered, runFrameHooks, signal } from "./core/frame.js";
+import { frameCount, invalidate, life, onFrame, renderRequested, rendered, runBeforeDraw, runFrameHooks, signal } from "./core/frame.js";
 import { N, heightAt, heightRange, initGrid } from "./core/grid.js";
 import { createClicks } from "./clicks.js";
 import { createLabels, labelFontReady } from "./labels.js";
@@ -96,6 +96,7 @@ async function main() {
   let lastLight = -Infinity, precipShown = false, frameErrors = 0;
   function renderNow() {
     if (lighting.takeShadowDirty()) renderer.shadowMap.needsUpdate = true;
+    runBeforeDraw();
     renderer.render(scene, nav.cam);
     if (!frameCount()) performance.mark("ow:first-frame");
     rendered();
