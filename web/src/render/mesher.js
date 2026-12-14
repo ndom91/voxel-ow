@@ -238,6 +238,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   const tmat = tiles || turned ? voxelMaterial({ local: true, uniforms: mat.userData.uniforms }) : null;
   const index = sharedIndex();
   const meshes = Array.from({ length: levels }, () => new Array(nc * nc)); // undefined: not built yet, null: empty
+  let allMeshed = false, uploaded = false; // every level meshed; every mesh on the GPU (idle())
   const stats = { quads: [0, 0, 0], bytes: 0 };
   let dirty = true, mainLevel = -1, shadowLevel = -1, shadowCoarse = false;
   const show = new Array(nc * nc).fill(null), cast = new Array(nc * nc).fill(null);
@@ -277,6 +278,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     }
     const q = cj * nc + ci;
     meshes[level][q] = m;
+    uploaded = false;
     // Redraw only if this changes what the chunk shows or casts.
     if (mainLevel < 0 || ready(q, mainLevel) !== show[q] || ready(q, shadowLevel) !== cast[q]) dirty = true;
   }
@@ -333,6 +335,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   let resolveFirst, resolveDone;
   const firstP = new Promise((r) => (resolveFirst = r));
   const done = new Promise((r) => (resolveDone = r));
+  done.then(() => { allMeshed = true; });
   const timing = { first: 0, done: 0 };
 
   // Main-thread meshing: the fallback, and recovery if a worker fails.
@@ -437,9 +440,9 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
     } catch (e) { console.error(e); }
   }
   await firstP;
-  // A task later: landmarks (set up right after the first level) copies the
-  // tile layers its hover shells need.
-  done.then(() => setTimeout(() => { layers = null; delete meta.tileBytes; }));
+  // Drops the house-tile bytes and the layer copies once every level is meshed.
+  // main.js calls it after Advent and the landmarks have read the tiles.
+  const release = () => done.then(() => { layers = null; delete meta.tileBytes; });
 
   // ---- level selection
   function update(ppu) {
@@ -469,10 +472,13 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   // a level switch doesn't stall on uploads and the CPU copies can go.
   let upScene = null, upTarget = null, upCam = null;
   function idle(renderer, budget = 8e6) {
-    if (mainLevel < 0) return;
+    if (mainLevel < 0 || uploaded) return;
     const todo = [];
     for (let l = 0; l < levels; l++) for (const c of meshes[l]) if (c) for (const m of parts(c)) if (!m.userData.up && m.geometry.attributes.position.array) todo.push(m);
-    if (!todo.length) return;
+    if (!todo.length) {
+      uploaded = allMeshed; // nothing left and no level still coming: stop scanning (add() re-arms it)
+      return;
+    }
     todo.sort((a, b) => Math.abs(a.userData.lod - mainLevel) - Math.abs(b.userData.lod - mainLevel));
     if (!upScene) {
       upScene = new Scene();
@@ -499,7 +505,7 @@ export async function buildTerrain({ meta, L, scene, mat, view, onProgress = () 
   }
 
   return {
-    update, shadowSwap, idle, done, timing,
+    update, shadowSwap, idle, done, timing, release,
     get level() { return mainLevel; },
     get levels() { return levels; },
     /** Quads of the full-detail scene (grid level 0 with the house tiles, props, models). */

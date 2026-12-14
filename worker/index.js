@@ -303,7 +303,7 @@ function busQuery(url, now) {
 
 async function busUpstream(q, env) {
   const r = await upstream((env.BUS_UPSTREAM || BUS_API) + q.upstream, {}, { signal: AbortSignal.timeout(BUS_TIMEOUT_MS) });
-  if (!r.ok) throw Object.assign(new Error(`transitous ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(`transitous ${r.status}`), { status: r.status, retryAfter: Number(r.headers.get("Retry-After")) || 0 });
   return q.trim(await r.json());
 }
 
@@ -337,17 +337,26 @@ export class BusFeed {
     if (hour !== this.hour) { this.hour = hour; this.calls = 0; }
     if (this.calls >= BUS_HOURLY || Date.now() < this.downUntil) return null;
     this.calls++;
+    let e;
     try {
-      const e = { t: Date.now(), v: await busUpstream(q, this.env) };
-      await this.storage.put(q.key, e);
-      await this.purge(e.t);
-      return e;
+      e = { t: Date.now(), v: await busUpstream(q, this.env) };
     } catch (err) {
-      // A 4xx is about this request (an unknown trip id); anything else means Transitous is down.
-      if (!(err.status < 500)) this.downUntil = Date.now() + BUS_BACKOFF_MS;
+      // A 429 throttles every key (for its Retry-After, at least the backoff); any
+      // other 4xx is about this request (an unknown trip id); the rest means
+      // Transitous is down.
+      if (err.status === 429) this.downUntil = Date.now() + Math.max(BUS_BACKOFF_MS, err.retryAfter * 1000);
+      else if (!(err.status < 500)) this.downUntil = Date.now() + BUS_BACKOFF_MS;
       console.warn("bus:", q.key, String(err?.message || err));
       return null;
     }
+    // A storage failure loses the copy for later, not this answer, and isn't an outage.
+    try {
+      await this.storage.put(q.key, e);
+      await this.purge(e.t);
+    } catch (err) {
+      console.warn("bus storage:", q.key, String(err?.message || err));
+    }
+    return e;
   }
   // Drop answers older than 48 h; on a write, at most once an hour.
   async purge(now) {

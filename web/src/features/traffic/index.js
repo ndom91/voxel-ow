@@ -44,6 +44,9 @@ import { buildGraph, endNode, nearestSegment, pickWeighted, pointOn, sampleRoute
 import { CAR_COLORS, SHIRT_COLORS, UMBRELLA_COLORS, VOXEL_M, carVoxels, centredGlow, centredMesh, pedVoxels } from "./models.js";
 
 const MAX_CARS = 72, MAX_PEDS = 72;
+// Collision and gap stats (stats(), debugHits()) only under ?debug: they are
+// pure diagnostics, and the walker check alone is up to 72 x 72 pairs a tick.
+const DIAG = new URLSearchParams(location.search).has("debug");
 const SPEED_SCALE = 0.85; // a touch under the limit reads better at diorama scale
 const ACCEL = 1.8, BRAKE = 2.6; // m/s²
 const MIN_GAP_M = 6.5; // centre to centre behind the car ahead (4 m car + 2.5 m)
@@ -680,7 +683,7 @@ export function setupTraffic(ctx) {
       c.heading += wrapAngle(h - c.heading) * Math.min(1, c.init ? 1 : dt * 9);
       placeY(c, dt);
       c.init = false;
-      if (parkedBk && c.appear > 0.5) parkedGap(c);
+      if (DIAG && parkedBk && c.appear > 0.5) parkedGap(c);
       // Fade in after spawning; leave (out of sight, or fade at the crop edge).
       const fadeOut = c.leaving || (!c.next && roads.border.has(endNode(c.e, c.dir)) && dEnd < 10);
       c.onScreen = shownCars && onScreen(c.i, c.j, c.y, cam);
@@ -690,7 +693,7 @@ export function setupTraffic(ctx) {
     }
     removeGone(cars);
     fillCarBk();
-    countCarHits(dt);
+    if (DIAG) countCarHits(dt);
   }
   // ---- body guard: a last check that no two outlines meet
   const R0 = [0, 0, 0], R1 = [0, 0, 0];
@@ -1319,7 +1322,7 @@ export function setupTraffic(ctx) {
       if (p.leaving && p.appear <= 0) p.gone = true;
     }
     removeGone(peds);
-    countHits();
+    if (DIAG) countHits();
   }
 
   function removeGone(list) {
@@ -1594,6 +1597,6 @@ export function setupTraffic(ctx) {
     setObstacles,
     cars, peds, roads, walks,
   };
-  if (new URLSearchParams(location.search).has("debug")) window.owTraffic = api;
+  if (DIAG) window.owTraffic = api;
   return api;
 }

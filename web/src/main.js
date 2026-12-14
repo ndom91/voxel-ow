@@ -170,6 +170,7 @@ async function main() {
   if (ctx.props) optional("parked-cars", () => ctx.traffic?.setObstacles(ctx.props.parked)); // walkers step round them
   ctx.advent = optional("advent", () => setupAdvent(ctx)); // Advent lights and the village tree; reads the flags layer and the house tiles
   ctx.landmarks = optional("landmarks", () => setupLandmarks(ctx)); // before the UI: search uses it
+  terrain.release(); // the house tiles' bytes: Advent and the landmarks have read them
   ctx.follow = optional("follow", () => setupFollow(ctx)); // follow a bus or car; before the UI (its chip is a HUD box)
   ctx.hints = optional("hints", () => setupHints(ctx)); // idle shimmer on stops and landmarks
   // Who gets a click on the map, first hit wins: planes, vehicles (buses,
