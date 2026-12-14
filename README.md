@@ -6,7 +6,7 @@
 
 Every house, tree and street in this little Wetterau village comes from official open data, turned into half-metre voxels. The buses run to the timetable, the floodlights come on for home games, and the windows light up after dark.
 
-**[Run it](#run-it)** · **[How it's built](#how-its-built)** · **[Data & credits](#data--credits)**
+**[Live](https://voxel-woellstadt.de)** · **[Run it](#run-it)** · **[How it's built](#how-its-built)** · **[Data & credits](#data--credits)**
 
 ![Ober-Wöllstadt on a December afternoon: the church, the football pitch with its flap board, and the village around it](.github/assets/hero.webp)
 
