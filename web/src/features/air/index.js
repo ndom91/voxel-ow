@@ -6,7 +6,7 @@
 // (compressed: 3 km -> 650 m), timed so the pass is mid-scene when the
 // real aircraft is abeam the village. The pass flies at a compressed height
 // (120 m + 60 m * log2(1 + km), 120..320 m) and crosses the scene in
-// 35-45 s instead of the real 7-15 s. At most two fly at once; the rest
+// 15-22 s instead of the real 7-15 s. At most two fly at once; the rest
 // wait their turn (up to 2 min, then they're dropped).
 //
 // A click (planes are the first map picker: planes -> vehicles -> stops ->
@@ -113,7 +113,7 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
     if (Math.abs(g.cross) > NEAR_M || g.along > HALF_PATH_M) return false;
     const eta = -g.along / kt(a.gs); // s until abeam
     if (!force && eta > LOOKAHEAD_S) return false;
-    const crossS = clamp(40 * Math.sqrt(450 / a.gs), 35, 45); // s to cross the 1.6 km scene
+    const crossS = clamp(18 * Math.sqrt(450 / a.gs), 15, 22); // s to cross the 1.6 km scene
     const v = 1600 / crossS; // visual m/s
     const offset = clamp(g.cross * (OFFSET_M / NEAR_M), -OFFSET_M, OFFSET_M) / RES; // cells
     const mid = [N / 2 - g.dj * offset, N / 2 + g.di * offset];
