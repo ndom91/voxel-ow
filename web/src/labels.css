@@ -61,14 +61,6 @@
 }
 .poi.on.clickable:not(.t0):active .poi-box { background: #e2c56f; color: var(--px-ink, #2f3447); transform: translateY(1px); }
 
-/* Idle hints (features/hints.js): a stepped double light band sweeps the
-   label once; hints.js sets --sweep-to and --sweep-n (4px steps). With
-   reduced motion the label just turns hover yellow for a moment. */
-.poi.hint-sweep .poi-box::after {
-  content: ""; position: absolute; inset: 0; overflow: hidden; pointer-events: none;
-  background: linear-gradient(90deg, rgba(255, 255, 255, .75) 0 3px, transparent 3px 5px, rgba(255, 255, 255, .5) 5px 7px) no-repeat;
-  background-size: 7px 100%; background-position: -7px 0;
-  animation: poi-sweep var(--sweep-ms, .7s) steps(var(--sweep-n, 20), end) forwards;
-}
-@keyframes poi-sweep { to { background-position: var(--sweep-to, 100%) 0; } }
+/* Idle hints (features/hints.js), reduced motion only: the label turns
+   hover yellow for a moment. */
 .poi.hint-hl .poi-box { background: var(--px-active, #f1d98a); color: var(--px-ink, #2f3447); }

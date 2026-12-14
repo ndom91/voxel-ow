@@ -1,7 +1,7 @@
 // Idle hints: the stationary clickable things (bus stops, landmarks) shimmer
-// now and then, so people find out they can click them. A light band sweeps
-// across their labels and pixel sparkles twinkle on the stop sign and
-// shelter, or on a landmark's roof. Moving vehicles never shimmer.
+// now and then, so people find out they can click them: pixel sparkles
+// twinkle on the stop sign and shelter, or on a landmark's roof. Moving
+// vehicles never shimmer.
 //
 // When: once about 3 s after the splash, then after 20 s without input; at
 // most once a minute and 3 times a session; never again once the user has
@@ -20,7 +20,6 @@ const PER_SESSION = 3;
 const LEARN_OPENS = 2; // map popovers opened by clicks before hints stop for good
 const MAX_ITEMS = 6, ITEM_MS = 120; // things per pass, stagger
 const SPARK_MS = 160, FRAME_MS = 80; // sparkles per thing are this far apart; each frame lasts this
-const SWEEP_MS = 700, SWEEP_BAND = 7, SWEEP_STEP = 4; // label band: duration, width (3 + 2 + 2 px), step (px)
 const STILL_MS = 600; // reduced motion: static highlight
 const ART_PX = 2; // screen px per sparkle pixel, at any zoom
 const SPLASH_GONE = { dive: 2400, fast: 1250, reduce: 300 }; // index.html removes the splash after this
@@ -92,21 +91,11 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
       const at = screen(x.anchor);
       const labels = x.labels.filter(shown);
       const sparkles = x.sparkles.filter((p) => screen(p));
-      if (!at || (!labels.length && !sparkles.length)) continue;
+      // Labels only light up with reduced motion; otherwise it's sparkles or nothing.
+      if (!at || !(sparkles.length || (reduced() && labels.length))) continue;
       out.push({ ...x, labels, sparkles, d: Math.hypot(at[0] - innerWidth / 2, at[1] - innerHeight / 2) });
     }
     return out.sort((a, b) => a.d - b.d).slice(0, MAX_ITEMS);
-  }
-
-  function sweep(el, slow) {
-    const w = el.firstChild.clientWidth, n = Math.ceil((w + SWEEP_BAND) / SWEEP_STEP);
-    el.style.setProperty("--sweep-n", n);
-    el.style.setProperty("--sweep-to", `${n * SWEEP_STEP - SWEEP_BAND}px`);
-    el.style.setProperty("--sweep-ms", `${SWEEP_MS * slow}ms`);
-    el.classList.remove("hint-sweep");
-    void el.offsetWidth; // restart the animation
-    el.classList.add("hint-sweep");
-    setTimeout(() => el.classList.remove("hint-sweep"), SWEEP_MS * slow + 50);
   }
 
   /** One pass, slow times slower (?debug screenshots); -> how many things shimmered. */
@@ -122,10 +111,9 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
     }
     items.forEach((x, k) => {
       const at = t0 + k * ITEM_MS * slow;
-      if (x.labels.length) setTimeout(() => x.labels.forEach((el) => sweep(el, slow)), k * ITEM_MS * slow);
       x.sparkles.forEach((p, q) => sparks.push({ p, start: at + q * SPARK_MS * slow, frame: FRAME_MS * slow, sprite: null }));
     });
-    busyUntil = t0 + ((items.length - 1) * ITEM_MS + Math.max(SWEEP_MS, 2 * SPARK_MS + 3 * FRAME_MS)) * slow;
+    busyUntil = t0 + ((items.length - 1) * ITEM_MS + 2 * SPARK_MS + 3 * FRAME_MS) * slow;
     invalidate();
     return items.length;
   }
