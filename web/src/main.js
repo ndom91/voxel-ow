@@ -20,6 +20,7 @@ import { setupLandmarks } from "./features/landmarks/index.js";
 import { setupMatchday } from "./features/matchday.js";
 import { setupSmoke } from "./features/smoke.js";
 import { setupSnow } from "./features/snow.js";
+import { setupTrees } from "./features/trees.js";
 import { makePrecip } from "./features/precip.js";
 import { setupWeather } from "./features/weather.js";
 import { setupLighting } from "./render/lighting.js";
@@ -137,7 +138,7 @@ async function main() {
 
   // Map clicks go to an ordered list of pickers (set below, after the features).
   const clicks = createClicks(renderer.domElement);
-  const ctx = { meta, view, L, scene, renderer, mat, geo: meta.geo, labels, lighting, lamps, clock, settings, weather, nav, clicks };
+  const ctx = { meta, view, L, scene, renderer, mat, geo: meta.geo, labels, lighting, lamps, clock, settings, weather, nav, clicks, terrain };
   ctx.capture = () => { renderNow(); return renderer.domElement; }; // canvas readable until this task ends
   // One frame at `scale` × the pixel ratio (postcards), handed to draw(canvas)
   // in the same task; then the normal ratio is restored and redrawn before
@@ -161,6 +162,7 @@ async function main() {
   };
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
   ctx.snow = optional("snow", () => setupSnow(ctx)); // reads the ground layer, before it goes below
+  ctx.trees = optional("trees", () => setupTrees(ctx)); // bare deciduous trees in winter; reads eave/wall/cc, before they go below
   ctx.smoke = optional("smoke", () => setupSmoke(ctx)); // chimney smoke when it's cold
   ctx.air = optional("air", () => setupAir(ctx)); // planes overhead (live, via the Worker's /api/air)
   ctx.buses = optional("buses", () => setupBuses(ctx));
@@ -226,7 +228,7 @@ async function main() {
       get postcard() { return ctx.postcard; },
       /** Follow a vehicle without the prompt: ("bus", tripId) | ("car", uid); -> started? follow.api: prompt, stop, state. */
       follow: Object.assign((kind, id) => ctx.follow?.start(kind, id) ?? false, { get api() { return ctx.follow; } }),
-      traffic: ctx.traffic, hints: ctx.hints,
+      traffic: ctx.traffic, hints: ctx.hints, trees: ctx.trees,
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },
     };
   }
