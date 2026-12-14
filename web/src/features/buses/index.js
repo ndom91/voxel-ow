@@ -69,6 +69,7 @@ const TRIP_SPAN_MS = 15 * 60e3; // load trips stopping in the village within +-t
 const SHADOW_MS = 250; // shadow map refresh while buses move on screen
 const MIN_OPEN_PX_PER_M = 1.5; // openStop() zooms in first when further out than this...
 const OPEN_PX_PER_M = 3.2; // ...to this (the search's close-up)
+const TAB_MIN = 45; // a stop label's departure tab shows buses leaving within this many minutes
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 
 // Side of the street from a departure's place.stopId: ...:1:1 -> 0, ...:2:2 -> 1.
@@ -186,7 +187,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     m.rig.traverse((o) => { o.userData.platform = pl; });
     group.add(m.rig);
     stopRigs.push(m.rig);
-    Object.assign(pl, { rig: m.rig, steleTop: m.steleTop, placed: true });
+    Object.assign(pl, { rig: m.rig, steleTop: m.steleTop, sparkles: m.sparkles, placed: true });
     stopsPlaced = true;
   }
   for (const pl of platforms) placeStop(pl, roadNear(pl.i, pl.j));
@@ -315,6 +316,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       if (tr.route && !buses.has(id) && (tr.route.t1 < now - 2 * 3600e3 || tr.route.t0 > now + 6 * 3600e3)) trips.delete(id);
     }
     fetching = false;
+    tabsDue();
     wantTrips(clock.ms());
     pop.refresh();
   }
@@ -564,9 +566,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     const mark = st && labels?.poi(k);
     if (!mark) return;
     const { el } = mark;
-    el.classList.add("link");
-    el.tabIndex = 0;
-    el.setAttribute("role", "button");
+    labels.setClickable(mark, true);
     el.addEventListener("pointerdown", forward);
     el.addEventListener("wheel", forward, { passive: false });
     el.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -578,7 +578,32 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     st.labelSide = nearestSide(st, lab.x, lab.y);
     st.labelAnchor = anchorAbove(lab.x, lab.y, lab.z);
     labelOwner.set(el, { st, anchor: st.labelAnchor, side: st.labelSide });
+    st.mark = mark;
   });
+
+  // Departure tab on each stop's label: "4 min" / "jetzt" while the next
+  // bus (either platform, any line) leaves within 45 min of the village
+  // clock, else (nothing soon, not loaded, offline) the label's chevron.
+  // Recomputed each clock minute and when new times arrive, at most one
+  // DOM write per second per label (fast clocks).
+  const tabsDue = () => { for (const st of stops) st.tabDue = true; };
+  function tabText(st, now) {
+    if (!everOk || offline) return null;
+    const d = departures(st, now).find((x) => !x.cancelled && x.dep >= now);
+    const m = d ? Math.floor((d.dep - now) / 60e3) : Infinity;
+    if (m > TAB_MIN) return null;
+    return m < 1 ? t("stop.ledNow") : `${m} min`;
+  }
+  function updateTabs(tNow) {
+    const now = clock.ms(), minute = Math.floor(now / 60e3);
+    for (const st of stops) {
+      if (!st.mark || (st.tabMinute === minute && !st.tabDue) || tNow - (st.tabT ?? -Infinity) < 1000) continue;
+      Object.assign(st, { tabMinute: minute, tabT: tNow, tabDue: false });
+      labels.setTab(st.mark, tabText(st, now));
+    }
+  }
+  on("lang", tabsDue);
+  on("clock", tabsDue);
   const ownerOf = (node) => labelOwner.get(node?.closest?.(".poi")) || null;
 
   // Steles and shelters: a ray against just their meshes.
@@ -616,7 +641,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
 
   on("settings", (s) => { group.visible = s.buses; if (!s.buses) pop.hide(false); });
   on("clock", (why) => { if (why === "jump") refresh(); });
-  onFrame((t) => { if (group.visible && tick(t, nav.cam)) invalidate(); });
+  onFrame((t) => { if (group.visible && tick(t, nav.cam)) invalidate(); updateTabs(t); });
   fetchStoptimes();
 
   return {
@@ -709,6 +734,18 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     },
     /** fn(id) when a bus leaves the scene (its trip ended, or it drove out of the crop). */
     onEnded(fn) { endedFns.push(fn); },
+    /** Idle hints (hints.js): one per 3D stop -> { anchor, sparkles (world
+     *  points: stele top, shelter roof corner, front post), labels (the
+     *  stop's label element, on the platform nearest it) }. */
+    hintTargets() {
+      if (!group.visible) return [];
+      return platforms.filter((pl) => pl.rig).map((pl) => {
+        pl.rig.updateMatrixWorld(true);
+        const sparkles = pl.sparkles.map((q) => pl.rig.localToWorld(new Vector3(...q)));
+        const labels = pl.stop.labelSide === pl.q && pl.stop.mark ? [pl.stop.mark.el] : [];
+        return { anchor: sparkles[0], sparkles, labels };
+      });
+    },
     /** Map picker (clicks.js) for the stops: a stop's label, stele or shelter. */
     stopPicker: {
       own: ownerOf,

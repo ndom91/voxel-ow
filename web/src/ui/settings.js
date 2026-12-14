@@ -9,7 +9,7 @@ import { t } from "./i18n.js";
 import { tap, wire } from "./sound.js";
 
 const STORE = "ow-viewer-settings";
-const DEFAULTS = { labels: true, floodlights: "auto", buses: true, minimap: true, daynight: true, weather: true, planes: true, sound: true };
+const DEFAULTS = { labels: true, floodlights: "auto", buses: true, minimap: true, daynight: true, weather: true, planes: true, sound: true, hints: true };
 export const FLOOD_MODES = ["auto", "on", "off"];
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
@@ -42,6 +42,7 @@ const KEYS = [
   { id: "daynight", key: "N", icon: "settings/day-night", name: "settings.daynight" },
   { id: "weather", icon: "settings/live-weather", name: "settings.weather" },
   { id: "planes", key: "P", icon: "x/plane", name: "settings.planes" },
+  { id: "hints", icon: "x/sparkle", name: "settings.hints" },
 ];
 export const soundFor = (id) => (id === "floodlights" ? "hi75-knob" : "hi75-medium");
 
@@ -102,7 +103,7 @@ export function setupSettingsPanel(settings, trafficAvailable) {
         const on = Boolean(s[k.id]);
         k.b.setAttribute("aria-pressed", String(on));
         k.state.textContent = t(on ? "settings.on" : "settings.off");
-        k.b.setAttribute("aria-label", k.id === "buses" ? t("settings.trafficAria") : name);
+        k.b.setAttribute("aria-label", k.id === "buses" ? t("settings.trafficAria") : k.id === "hints" ? t("settings.hintsAria") : name);
       }
     }
     const traffic = keys.buses.b;
