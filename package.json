@@ -15,7 +15,7 @@
     "three": "0.170.0"
   },
   "devDependencies": {
-    "vite": "^7.3.8",
+    "vite": "^8.4.1",
     "vite-plugin-singlefile": "^2.3.4",
     "wrangler": "^4.171.1"
   }

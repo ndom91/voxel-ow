@@ -42,7 +42,7 @@ export default defineConfig({
   build: { outDir: "dist", emptyOutDir: true, target: "es2022", modulePreload: { polyfill: false }, reportCompressedSize: false },
   plugins: [viteSingleFile(), serveBuildData, analytics],
   // button-sounds does `import("howler").then(({ Howl }) => ...)`. Pre-bundled
-  // together, esbuild gives that dynamic import only a default export (howler
+  // together, the dep optimizer gave that dynamic import only a default export (howler
   // is CommonJS), Howl is undefined and the library swallows the error: no
   // sound in dev. Serving button-sounds as is lets Vite add the CJS interop.
   optimizeDeps: { exclude: ["button-sounds"], include: ["button-sounds > howler"] },
