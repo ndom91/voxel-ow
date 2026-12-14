@@ -679,6 +679,15 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       const plate = ppu * U > 2.2 ? 1.2 * U + b.label.userData.px[1] / ppu : 0;
       return { i: b.i, j: b.j, y: b.y, heading: b.heading, h: model.sz, plate, line: b.line, dest: b.dest, next: nextStop(route, clock.ms()) };
     },
+    /** Highlight shell (follow.js): the bus of trip id's current transform
+     *  (its pivot: centred on the footprint, base at 0) into matrix m -> shown? */
+    matrix(id, m) {
+      const b = buses.get(id);
+      if (!b || !group.visible || !b.pivot.visible) return false;
+      b.pivot.updateMatrixWorld();
+      m.copy(b.pivot.matrixWorld);
+      return true;
+    },
     /** The bus a ray (three Raycaster) hits, nearest first: its mesh, or
      *  within slop world units of its middle (small on screen) -> { id, t }. */
     pickBus(rc, slop) {

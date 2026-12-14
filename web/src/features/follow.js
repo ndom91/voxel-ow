@@ -15,13 +15,17 @@
 //   in between.
 // - Marker: a green diamond spins and bobs over the prompted or followed
 //   vehicle.
+// - Highlight: the landmarks' orange shell (render/highlight.js) over the
+//   hovered and the prompted vehicle, stronger over the followed one; posed
+//   from the vehicle's own matrix each frame, hidden (no draw call) otherwise.
 // - Clicks come through the ordered map pickers (clicks.js): vehicles come
 //   before the bus stops and landmarks. Only trusted presses count.
 import "./follow.css";
-import { AdditiveBlending, Mesh, MeshLambertMaterial, OctahedronGeometry, Raycaster, Sprite, SpriteMaterial, Vector2, Vector3 } from "three";
+import { AdditiveBlending, Matrix4, Mesh, MeshLambertMaterial, OctahedronGeometry, Raycaster, Sprite, SpriteMaterial, Vector2, Vector3 } from "three";
 import { on } from "../core/events.js";
 import { invalidate, onFrame } from "../core/frame.js";
 import { U, gridI, gridJ, wx, wz } from "../core/grid.js";
+import { HL_HOVER, HL_OPEN, highlightMaterial, voxelShell } from "../render/highlight.js";
 import { glowTexture } from "../render/sprites.js";
 import { $, el, hudChanged, toast } from "../ui/dom.js";
 import { t } from "../ui/i18n.js";
@@ -29,8 +33,10 @@ import { iconEl } from "../ui/icons.js";
 import { onEscape } from "../ui/keys.js";
 import { wire } from "../ui/sound.js";
 import { badgeColor } from "./buses/lines.js";
+import { busVoxels } from "./buses/model.js";
 import { createPicker } from "./landmarks/pick.js";
 import { createPopover } from "./landmarks/popover.js";
+import { VOXEL_M, carVoxels } from "./traffic/models.js";
 
 const PROMPT_MS = 8000; // the prompt closes itself after this
 const HOVER_MS = 100; // vehicle hover re-pick interval
@@ -45,6 +51,7 @@ const MARK_W_M = 1.1, MARK_H_M = 2.0; // width and height, metres
 const MARK_GAP_M = 1.0; // between the roof and the diamond's lower tip
 const MARK_MIN_PX = 18; // never narrower than this on screen
 const HALO_M = 3.2; // halo diameter
+const SHELL_PAD_M = 0.25; // the highlight shell stands this far off the vehicle
 
 /** -> { picker, start, prompt, stop, state, setRotate } or null without vehicles. */
 export function setupFollow(ctx) {
@@ -92,6 +99,43 @@ export function setupFollow(ctx) {
     halo.scale.setScalar(HALO_M * s);
     halo.position.copy(marker.position);
     invalidate(); // it spins: keep drawing while it's shown
+  }
+
+  // ---- highlight shells: per vehicle kind, one for the prompted or followed
+  // vehicle and one for the hovered one, sharing the kind's geometry.
+  const shellGeom = {
+    bus: voxelShell(busVoxels([0, 0, 0]), Math.max(1, Math.round(1 / (SHELL_PAD_M * U)))),
+    car: voxelShell(carVoxels(), Math.max(1, Math.round(VOXEL_M / SHELL_PAD_M))),
+  };
+  const hlHover = highlightMaterial(HL_HOVER), hlOpen = highlightMaterial(HL_OPEN);
+  const shells = {}, m4 = new Matrix4();
+  for (const kind of ["bus", "car"]) for (const slot of [0, 1]) {
+    const m = (shells[kind + slot] = new Mesh(shellGeom[kind], hlHover));
+    m.matrixAutoUpdate = false;
+    m.renderOrder = 3;
+    m.visible = false;
+    scene.add(m);
+  }
+  // The vehicle's current transform into m4 -> shown?
+  const matrixOf = (v) => (v.kind === "bus" ? buses?.matrix(v.id, m4) : traffic?.carMatrix(v.id, m4)) || false;
+  let hovered = null;
+  // Shell m over vehicle v (when it is of this kind and shown) in material mat, else hidden.
+  function poseShell(m, kind, v, mat) {
+    const on = Boolean(v && v.kind === kind && matrixOf(v));
+    if (on) {
+      m.matrix.copy(m4);
+      m.matrixWorldNeedsUpdate = true;
+    }
+    if (m.visible !== on || (on && m.material !== mat)) { m.visible = on; m.material = mat; invalidate(); }
+  }
+  function placeShells() {
+    const sel = prompt || following;
+    const selMat = same(sel, following) ? hlOpen : hlHover;
+    const hover = same(hovered, sel) ? null : hovered; // the selected shell already covers it
+    for (const kind of ["bus", "car"]) {
+      poseShell(shells[kind + 0], kind, sel, selMat);
+      poseShell(shells[kind + 1], kind, hover, hlHover);
+    }
   }
 
   // ---- picking: the nearest bus or car along the click's ray, unless a
@@ -302,8 +346,10 @@ export function setupFollow(ctx) {
   let lastChip = -Infinity;
   onFrame((tm) => {
     placeMarker(tm);
-    if (!ptr || clicks?.pressing) clicks?.hover("vehicle", false);
-    else if (tm - lastHover >= HOVER_MS) { lastHover = tm; clicks?.hover("vehicle", Boolean(pick(ptr[0], ptr[1]))); }
+    if (!ptr || clicks?.pressing) hovered = null;
+    else if (tm - lastHover >= HOVER_MS) { lastHover = tm; hovered = pick(ptr[0], ptr[1]); }
+    clicks?.hover("vehicle", Boolean(hovered));
+    placeShells();
     if (prompt) {
       if (!poseOf(prompt)) closePrompt();
       else pop.place();

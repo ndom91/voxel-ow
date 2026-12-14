@@ -5,10 +5,11 @@
 // buildings are found by marching the ray through the grid (pick.js) and
 // looking the hit cell up in the landmarks' footprint masks. Hover picks at
 // most once per frame, and only after the pointer or the camera moved.
-import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
+import { BufferGeometry, Float32BufferAttribute, Mesh, Raycaster, Vector2, Vector3 } from "three";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame, signal } from "../../core/frame.js";
 import { N, gridI, gridJ, inGrid, toWorld, vox } from "../../core/grid.js";
+import { HL_HOVER, HL_OPEN, highlightMaterial } from "../../render/highlight.js";
 import { tileLayers } from "../../render/mesh-core.js";
 import { bindKey, onEscape } from "../../ui/keys.js";
 import { createPicker, decodeFootprint, inFootprint } from "./pick.js";
@@ -191,9 +192,7 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }
   }
 
   // ---- highlight: hovered and open landmarks.
-  const hlMat = new MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.32, depthWrite: false, side: DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
-  const hlMatOpen = hlMat.clone();
-  hlMatOpen.opacity = 0.42;
+  const hlMat = highlightMaterial(HL_HOVER), hlMatOpen = highlightMaterial(HL_OPEN);
   function highlightMesh(m) {
     if (m.hl === null && m.mask) {
       m.hl = new Mesh(m.hlGeom || highlightGeometry(m.mask, picker.cellTop), hlMat);
