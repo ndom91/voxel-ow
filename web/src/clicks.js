@@ -23,6 +23,9 @@ const CLICK_MS = 700;
 
 export function createClicks(canvas) {
   let pickers = [];
+  // Hover: each feature reports whether the mouse is over something of its
+  // own; the canvas shows the pointer cursor while any of them says so.
+  const hovering = new Set();
   const down = new Map();
   let multi = false;
   const opts = { capture: true, signal };
@@ -75,5 +78,11 @@ export function createClicks(canvas) {
     use(list) { pickers = list.filter(Boolean); },
     /** A press is in progress (hover picking waits). */
     get pressing() { return down.size > 0; },
+    /** Feature `key` has (on) or hasn't something clickable under the mouse. */
+    hover(key, on) {
+      if (on === hovering.has(key)) return;
+      if (on) hovering.add(key); else hovering.delete(key);
+      canvas.style.cursor = hovering.size ? "pointer" : "";
+    },
   };
 }

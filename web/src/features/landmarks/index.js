@@ -210,7 +210,7 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }
       const hl = on ? highlightMesh(m) : m.hl;
       if (hl) { hl.visible = on; hl.material = m === pop.open ? hlMatOpen : hlMat; }
     }
-    canvas.style.cursor = hover ? "pointer" : "";
+    clicks?.hover("landmark", Boolean(hover));
     invalidate();
   }
   const pop = createPopover(cam, paint);

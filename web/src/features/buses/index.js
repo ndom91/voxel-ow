@@ -718,18 +718,17 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // Clicks come through the ordered map pickers (clicks.js, main.js): a
   // stop's label, board, stele or shelter opens its side; a click elsewhere
   // closes the popover.
-  let ptr = null, pickDue = false, hoverHit = false;
+  let ptr = null, pickDue = false;
   canvas.addEventListener("pointermove", (e) => {
     if (e.pointerType === "mouse" && !e.buttons) { ptr = [e.clientX, e.clientY]; pickDue = true; }
   });
-  canvas.addEventListener("pointerleave", () => { ptr = null; if (hoverHit) { hoverHit = false; canvas.style.cursor = ""; } });
+  canvas.addEventListener("pointerleave", () => { ptr = null; clicks?.hover("stop", false); });
   on("view", () => { pickDue = true; });
   onEscape(() => { if (!pop.open) return false; pop.hide(true); return true; }, 0);
   onFrame(() => {
     if (ptr && !clicks?.pressing && pickDue) {
       pickDue = false;
-      const h = Boolean(pickStop(ptr[0], ptr[1]));
-      if (h !== hoverHit) { hoverHit = h; canvas.style.cursor = h ? "pointer" : ""; }
+      clicks?.hover("stop", Boolean(pickStop(ptr[0], ptr[1])));
     }
     if (pop.open) pop.place();
   });

@@ -33,6 +33,7 @@ import { createPicker } from "./landmarks/pick.js";
 import { createPopover } from "./landmarks/popover.js";
 
 const PROMPT_MS = 8000; // the prompt closes itself after this
+const HOVER_MS = 100; // vehicle hover re-pick interval
 const SLOP_PX = 10; // a vehicle counts as hit within this of its middle: at least 20 px across
 const LABEL_GAP_MS = 250; // map label layout while following: 4 Hz
 const CHIP_MS = 250; // chip text refresh
@@ -47,7 +48,7 @@ const HALO_M = 3.2; // halo diameter
 
 /** -> { picker, start, prompt, stop, state, setRotate } or null without vehicles. */
 export function setupFollow(ctx) {
-  const { nav, renderer, buses, traffic, labels, meta, L, clock, scene } = ctx;
+  const { nav, renderer, buses, traffic, labels, meta, L, clock, scene, clicks } = ctx;
   if (!buses && !traffic) return null;
   const canvas = renderer.domElement;
 
@@ -293,9 +294,16 @@ export function setupFollow(ctx) {
   // ---- keys and frames
   onEscape(() => { if (!prompt) return false; closePrompt(true); return true; }, 0);
   onEscape(() => { if (!following) return false; nav.unfollow(); return true; }, 3); // after popovers and panels
+  // Hover: the pointer cursor over a bus, its plate or a car. Vehicles move
+  // under a still mouse, so this re-picks every HOVER_MS, not only on moves.
+  let ptr = null, lastHover = -Infinity;
+  canvas.addEventListener("pointermove", (e) => { ptr = e.pointerType === "mouse" && !e.buttons ? [e.clientX, e.clientY] : null; });
+  canvas.addEventListener("pointerleave", () => { ptr = null; clicks?.hover("vehicle", false); });
   let lastChip = -Infinity;
   onFrame((tm) => {
     placeMarker(tm);
+    if (!ptr || clicks?.pressing) clicks?.hover("vehicle", false);
+    else if (tm - lastHover >= HOVER_MS) { lastHover = tm; clicks?.hover("vehicle", Boolean(pick(ptr[0], ptr[1]))); }
     if (prompt) {
       if (!poseOf(prompt)) closePrompt();
       else pop.place();
