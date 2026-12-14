@@ -1,17 +1,21 @@
 // The site's only Worker code: a small proxy for the planes overhead
-// (web/src/features/air/). wrangler.jsonc routes just /api/* here
-// (assets.run_worker_first); everything else stays a static-asset request.
+// (web/src/features/air/) and the village buses (web/src/features/buses/).
+// wrangler.jsonc routes just /api/* here (assets.run_worker_first);
+// everything else stays a static-asset request.
 //
 //   GET /api/air/positions          aircraft around the village (adsb.lol, ODbL),
 //                                   trimmed; fixed centre and radius
 //   GET /api/air/callsign/:cs       route and airline (adsbdb)
 //   GET /api/air/aircraft/:hex      type, registration, operator (adsbdb)
 //   GET /api/air/photo/:hex         one photo with photographer and page (airport-data.com)
+//   GET /api/bus/stoptimes?stop=&time=   departures at a village stop (Transitous)
+//   GET /api/bus/trip?id=           one trip's stops and route shape (Transitous)
 //
 // No client parameters reach an upstream URL except a strictly validated
-// callsign or hex, so this is no open proxy. Nothing about the visitor (IP,
-// headers, cookies) is passed on. Answers are kept in the edge cache
-// (Cache API, per data centre): positions for 15 s, the rest for a day.
+// callsign, hex, stop id, time or trip id, so this is no open proxy. Nothing
+// about the visitor (IP, headers, cookies) is passed on. Answers are kept in
+// the edge cache (Cache API, per data centre): positions for 15 s, bus
+// stoptimes for 60 s, the rest for a day.
 //
 // Positions come from one Durable Object (AirFeed, binding AIR), the only
 // caller of adsb.lol for every data centre: one fetch at a time (requests
@@ -32,7 +36,7 @@
 const CENTRE = { lat: 50.297, lon: 8.752 };
 const RADIUS_NM = 16; // ~30 km: the scheduler wants tracks that will pass within ~3 km
 const UA = "voxel-woellstadt.de/1.0 (+https://voxel-woellstadt.de/)";
-const TTL = { positions: 15, positionsStale: 600, meta: 86400, miss: 6 * 3600 };
+const TTL = { positions: 15, positionsStale: 600, meta: 86400, miss: 6 * 3600, stoptimes: 60 };
 
 const json = (body, status = 200, maxAge = 0, extra = {}) => new Response(JSON.stringify(body), {
   status,
@@ -44,8 +48,8 @@ const json = (body, status = 200, maxAge = 0, extra = {}) => new Response(JSON.s
   },
 });
 
-function upstream(url, headers = {}) {
-  return fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...headers } });
+function upstream(url, headers = {}, init = {}) {
+  return fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...headers }, ...init });
 }
 
 // ---- positions: adsb.lol v2 "point", trimmed to what the viewer reads.
@@ -122,12 +126,14 @@ async function photo(hex) {
   };
 }
 
-// ---- edge cache around a loader. The cache key is the request URL itself
-// (GET, no query), so only our own routes are ever stored.
-async function withCache(req, ctx, ttl, load, { staleTtl = 0, missTtl = ttl } = {}) {
+// ---- edge cache around a loader. The cache key is the request path (GET,
+// no query; or `path`, a canonical form built from validated parameters),
+// so only our own routes are ever stored. Answers marked stale are kept for
+// at most a minute.
+async function withCache(req, ctx, ttl, load, { staleTtl = 0, missTtl = ttl, path = null } = {}) {
   const cache = globalThis.caches?.default;
   const url = new URL(req.url);
-  const key = new Request(url.origin + url.pathname, { method: "GET" });
+  const key = new Request(url.origin + (path || url.pathname), { method: "GET" });
   const staleKey = new Request(`${key.url}?stale`, { method: "GET" });
   if (cache) {
     const hit = await cache.match(key);
@@ -135,7 +141,10 @@ async function withCache(req, ctx, ttl, load, { staleTtl = 0, missTtl = ttl } = 
   }
   try {
     const body = await load();
-    const res = json(body, 200, body.known === false ? missTtl : ttl);
+    let maxAge = ttl;
+    if (body.known === false) maxAge = missTtl;
+    else if (body.stale) maxAge = Math.min(ttl, 60);
+    const res = json(body, 200, maxAge);
     if (cache) {
       ctx.waitUntil(cache.put(key, res.clone()));
       if (staleTtl) ctx.waitUntil(cache.put(staleKey, json(body, 200, staleTtl)));
@@ -211,11 +220,162 @@ async function feed(env) {
   return r.json();
 }
 
+// ---- buses: Transitous (MOTIS) stoptimes and trips for the village stops,
+// trimmed to what the viewer reads (buses/index.js toTimes, compactLeg), in
+// Transitous's own shape, so the viewer reads both sources alike.
+// One Durable Object (BusFeed, binding BUS) is the only caller of
+// Transitous: one upstream call per request at a time (others asking the
+// same wait for it), answers kept in its storage: stoptimes fresh for 10 min
+// (6 h for a window that started over an hour ago), trips for a day. On a
+// Transitous error or timeout the last stored answer (up to 48 h old) is
+// served with stale: true, else a 502; after such an error (not a 4xx) no
+// upstream calls for 30 s. At most 1,000 upstream calls an hour in all, so
+// the half-year time range can't be used to flood Transitous.
+// BUS_UPSTREAM (a var) replaces the Transitous base URL, for tests.
+const BUS_API = "https://api.transitous.org/api/v1/";
+// The village stops, both platforms (the viewer asks for :1:1, which lists both).
+const BUS_STOPS = new Set(["26052", "26053", "26054"].flatMap((s) => [`de-DELFI_de:06440:${s}:1:1`, `de-DELFI_de:06440:${s}:2:2`]));
+const BUS_BUCKET_MS = 10 * 60e3; // the viewer rounds its window start down to this
+const BUS_PAST_MS = DAY_MS; // stoptimes windows from a day ago...
+const BUS_AHEAD_MS = 180 * DAY_MS; // ...to half a year ahead (the clock's "next home game" may be months off)
+const BUS_KEEP_MS = 2 * DAY_MS; // stored answers older than this are dropped
+const BUS_HOURLY = 1000;
+const BUS_TIMEOUT_MS = 10e3;
+const BUS_BACKOFF_MS = 30e3; // after a Transitous outage error, no upstream calls for this long
+const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:00(\.000)?)?Z$/;
+const TRIP_ID = /^[\w.:-]{8,120}$/; // e.g. 20261214_07:15_de-DELFI_3492254316
+
+function trimStoptimes(d) {
+  return {
+    stopTimes: (d.stopTimes || []).map((x) => ({
+      tripId: x.tripId,
+      headsign: x.headsign,
+      tripTo: { name: x.tripTo?.name },
+      routeShortName: x.routeShortName,
+      displayName: x.displayName,
+      cancelled: x.cancelled,
+      tripCancelled: x.tripCancelled,
+      place: { stopId: x.place?.stopId, arrival: x.place?.arrival, departure: x.place?.departure },
+    })),
+  };
+}
+function trimTrip(d) {
+  const leg = (d.legs || []).find((l) => l.legGeometry?.points) || d.legs?.[0];
+  const stop = (s) => s && { name: s.name, stopId: s.stopId, lat: s.lat, lon: s.lon, arrival: s.arrival, departure: s.departure };
+  return {
+    legs: leg ? [{
+      legGeometry: { points: leg.legGeometry?.points, precision: leg.legGeometry?.precision },
+      routeShortName: leg.routeShortName,
+      headsign: leg.headsign,
+      from: stop(leg.from),
+      to: stop(leg.to),
+      intermediateStops: (leg.intermediateStops || []).map(stop),
+    }] : [],
+  };
+}
+
+// A bus request -> { key (canonical, also the edge cache path), upstream
+// (path under the Transitous API), trim, fresh (ms), edge (s) }, or null
+// when invalid. Only the validated stop, time or trip id reach Transitous.
+function busQuery(url, now) {
+  const p = url.searchParams;
+  if (url.pathname === "/api/bus/stoptimes") {
+    const stop = p.get("stop"), time = p.get("time") || "";
+    const ms = ISO_TIME.test(time) ? Date.parse(time) : NaN;
+    if (!BUS_STOPS.has(stop) || !Number.isFinite(ms) || ms % BUS_BUCKET_MS || ms < now - BUS_PAST_MS || ms > now + BUS_AHEAD_MS) return null;
+    const iso = new Date(ms).toISOString(), id = encodeURIComponent(stop);
+    return {
+      key: `stoptimes?stop=${id}&time=${iso}`,
+      upstream: `stoptimes?stopId=${id}&time=${iso}&n=24&window=10800`, // what the viewer asked for directly: 24 departures, 3 h
+      trim: trimStoptimes,
+      fresh: ms < now - 3600e3 ? 6 * 3600e3 : 10 * 60e3,
+      edge: TTL.stoptimes,
+    };
+  }
+  if (url.pathname === "/api/bus/trip") {
+    const id = p.get("id") || "";
+    if (!TRIP_ID.test(id)) return null;
+    const enc = encodeURIComponent(id);
+    return { key: `trip?id=${enc}`, upstream: `trip?tripId=${enc}`, trim: trimTrip, fresh: DAY_MS, edge: TTL.meta };
+  }
+  return null;
+}
+
+async function busUpstream(q, env) {
+  const r = await upstream((env.BUS_UPSTREAM || BUS_API) + q.upstream, {}, { signal: AbortSignal.timeout(BUS_TIMEOUT_MS) });
+  if (!r.ok) throw Object.assign(new Error(`transitous ${r.status}`), { status: r.status });
+  return q.trim(await r.json());
+}
+
+const busAnswer = (e, stale) => json({ ...e.v, fetchedAt: e.t, stale });
+export class BusFeed {
+  constructor(state, env) {
+    this.storage = state.storage;
+    this.env = env;
+    this.inflight = new Map(); // key -> Promise<{ t, v } | null>
+    this.hour = 0; // epoch hour of `calls`
+    this.calls = 0; // upstream calls this hour
+    this.purgedAt = 0;
+    this.downUntil = 0; // after a 5xx, timeout or network error
+  }
+  async fetch(req) {
+    const q = busQuery(new URL(req.url), Date.now());
+    if (!q) return json({ error: "bad request" }, 400);
+    const e = await this.storage.get(q.key); // { t, v }
+    if (e && Date.now() - e.t < q.fresh) return busAnswer(e, false);
+    let p = this.inflight.get(q.key);
+    if (!p) this.inflight.set(q.key, (p = this.load(q).finally(() => this.inflight.delete(q.key))));
+    const got = await p;
+    if (got) return busAnswer(got, false);
+    if (e && Date.now() - e.t < BUS_KEEP_MS) return busAnswer(e, true);
+    return json({ error: "upstream" }, 502);
+  }
+  // One upstream call -> the stored entry, or null (failed, backing off
+  // after an outage error, or over the hourly cap).
+  async load(q) {
+    const hour = Math.floor(Date.now() / 3600e3);
+    if (hour !== this.hour) { this.hour = hour; this.calls = 0; }
+    if (this.calls >= BUS_HOURLY || Date.now() < this.downUntil) return null;
+    this.calls++;
+    try {
+      const e = { t: Date.now(), v: await busUpstream(q, this.env) };
+      await this.storage.put(q.key, e);
+      await this.purge(e.t);
+      return e;
+    } catch (err) {
+      // A 4xx is about this request (an unknown trip id); anything else means Transitous is down.
+      if (!(err.status < 500)) this.downUntil = Date.now() + BUS_BACKOFF_MS;
+      console.warn("bus:", q.key, String(err?.message || err));
+      return null;
+    }
+  }
+  // Drop answers older than 48 h; on a write, at most once an hour.
+  async purge(now) {
+    if (now - this.purgedAt < 3600e3) return;
+    this.purgedAt = now;
+    const old = [...(await this.storage.list())].filter(([, e]) => !(now - e?.t < BUS_KEEP_MS)).map(([k]) => k);
+    for (let k = 0; k < old.length; k += 128) await this.storage.delete(old.slice(k, k + 128));
+  }
+}
+
+// Bus answers: through the feed object when there is one, else directly.
+async function bus(env, q) {
+  if (!env.BUS) return { ...(await busUpstream(q, env)), fetchedAt: Date.now(), stale: false };
+  const r = await env.BUS.get(env.BUS.idFromName("feed")).fetch(`https://bus.internal/api/bus/${q.key}`);
+  if (!r.ok) throw new Error(`bus feed ${r.status}`);
+  return r.json();
+}
+
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
   if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "method" }, 405, 0, { Allow: "GET, HEAD" });
   const p = url.pathname;
   if (p === "/api/air/positions") return withCache(req, ctx, TTL.positions, () => feed(env), { staleTtl: TTL.positionsStale });
+  if (p.startsWith("/api/bus/")) {
+    const q = busQuery(url, Date.now());
+    if (!q) return json({ error: "bad request" }, 400);
+    return withCache(req, ctx, q.edge, () => bus(env, q), { path: `/api/bus/${q.key}` });
+  }
   let m;
   if ((m = /^\/api\/air\/callsign\/([A-Z0-9]{2,8})$/.exec(p))) return withCache(req, ctx, TTL.meta, () => callsign(m[1]), { missTtl: TTL.miss });
   if ((m = /^\/api\/air\/aircraft\/([0-9a-f]{6})$/.exec(p))) return withCache(req, ctx, TTL.meta, () => aircraft(m[1]), { missTtl: TTL.miss });

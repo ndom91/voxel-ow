@@ -26,7 +26,8 @@ const serveBuildData = {
 };
 
 // Dev only: /api/* through the deploy's Worker (worker/index.js), run in
-// Node (no edge cache there), so the planes work without wrangler.
+// Node (no edge cache, no Durable Objects: upstreams are called directly),
+// so the planes and buses work without wrangler.
 const serveApi = {
   name: "ow-api",
   configureServer(server) {

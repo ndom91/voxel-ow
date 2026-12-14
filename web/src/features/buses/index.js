@@ -23,7 +23,11 @@
 // Answers are cached (cache.js, memory + localStorage): stoptimes for 30
 // min, trip shapes for a day. A reload, a second tab or a jump back to a time
 // already seen costs no requests, and a failed fetch falls back to the last
-// stored answer (shown as offline).
+// stored answer (shown as offline). Over http(s) the requests go through
+// our Worker (/api/bus/*, worker/index.js), which shares one stored copy
+// between all visitors and rides out short Transitous outages (an answer it
+// marks stale shows as offline too); the file:// preview asks Transitous
+// directly.
 import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
 import { TZ, fmtHM } from "../../core/clock.js";
 import { on } from "../../core/events.js";
@@ -222,10 +226,18 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   let winFrom = null, winTo = null; // clock range the stoptimes cover
   let lastTickT = null, lastTickNow = null, rate = 1, lastWantT = -Infinity;
 
-  async function getJSON(path) {
-    const r = await fetch(API + path, { signal: AbortSignal.any([signal, AbortSignal.timeout(15e3)]) });
-    if (!r.ok) throw new Error(`${r.status} ${path}`);
-    return r.json();
+  const viaWorker = /^https?:$/.test(location.protocol);
+  const enc = encodeURIComponent;
+  const stoptimesUrl = (id, time) => (viaWorker
+    ? `/api/bus/stoptimes?stop=${enc(id)}&time=${time}` // n and window are fixed there
+    : `${API}stoptimes?stopId=${enc(id)}&time=${time}&n=24&window=${HORIZON_S}`);
+  const tripUrl = (id) => (viaWorker ? `/api/bus/trip?id=${enc(id)}` : `${API}trip?tripId=${enc(id)}`);
+  // -> { v: shape(response), stale (the Worker served its stored copy) } for cached().
+  async function getJSON(url, shape) {
+    const r = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(15e3)]) });
+    if (!r.ok) throw new Error(`${r.status} ${url}`);
+    const d = await r.json();
+    return { v: shape(d), stale: d.stale === true };
   }
 
   // Trips worth having right now: stopping in the village from 15 min ago to
@@ -253,7 +265,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     tr.state = "loading";
     inFlight++;
     lastTripT = performance.now();
-    cached(`trip|${id}`, TRIP_TTL_MS, () => getJSON(`trip?tripId=${encodeURIComponent(id)}`).then(compactLeg))
+    cached(`trip|${id}`, TRIP_TTL_MS, () => getJSON(tripUrl(id), compactLeg))
       .then(({ v: leg }) => {
         const route = leg && buildRoute(leg, geo);
         if (!route) throw new Error(`trip ${id}: no usable shape`);
@@ -298,8 +310,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     const from = Math.floor((now - LOOKBACK_MS) / BUCKET_MS) * BUCKET_MS;
     const time = new Date(from).toISOString();
     const results = await Promise.allSettled(stops.map((st) =>
-      cached(`st|${st.id}|${time}`, STOPTIMES_TTL_MS, () =>
-        getJSON(`stoptimes?stopId=${encodeURIComponent(st.id)}&time=${time}&n=24&window=${HORIZON_S}`).then(toTimes))));
+      cached(`st|${st.id}|${time}`, STOPTIMES_TTL_MS, () => getJSON(stoptimesUrl(st.id, time), toTimes))));
     let ok = 0, stale = false;
     results.forEach((r, q) => {
       if (r.status !== "fulfilled") return;
