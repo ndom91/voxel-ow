@@ -1,4 +1,4 @@
-// Timetable-driven buses and departure boards from Transitous (MOTIS,
+// Timetable-driven buses from Transitous (MOTIS,
 // https://api.transitous.org, no key, CORS *). The village buses carry no
 // realtime data, so "live" means: where the timetable says each bus is right
 // now, moved along the trip's route shape.
@@ -10,7 +10,7 @@
 // placed beside the road once a trip's route shape shows where the road
 // runs. Clicking a stop's label or its stele/shelter opens the departures
 // popover (stop-popover.js) for that platform's side of the street, with a
-// toggle to the other side; each stop's board shows the side it stands on.
+// toggle to the other side.
 //
 // Fetching stays polite with a fast or jumping clock: stoptimes cover
 // [now - 20..30 min, now + 3 h] (the start rounded down to 10 min, so the
@@ -24,16 +24,16 @@
 // min, trip shapes for a day. A reload, a second tab or a jump back to a time
 // already seen costs no requests, and a failed fetch falls back to the last
 // stored answer (shown as offline).
-import { AdditiveBlending, Box3, Group, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
+import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
 import { TZ, fmtHM } from "../../core/clock.js";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame, signal } from "../../core/frame.js";
 import { N, U, gridI, gridJ, heightAt, inGrid as inGridCell, toWorld } from "../../core/grid.js";
-import { escapeHtml, RAD, rgbCss } from "../../core/util.js";
+import { escapeHtml, rgbCss } from "../../core/util.js";
 import { createPicker } from "../landmarks/pick.js";
 import { t } from "../../ui/i18n.js";
 import { onEscape } from "../../ui/keys.js";
-import { BOARD_AZ, BOARD_W_M, busLabel, drawBoard, lineColor, makeBoard, scaleBoard } from "./board.js";
+import { busLabel, lineColor } from "./lines.js";
 import { busGlowGeometry, busMesh, busVoxels } from "./model.js";
 import { buildRoute, distanceAt, pointAt, pose, project, queue as queuePoses, shortDest, toCell } from "./route.js";
 import { cached } from "./cache.js";
@@ -48,14 +48,14 @@ const API = "https://api.transitous.org/api/v1/";
 // :2:2 (side 1: south to Kaichen). Both get a 3D stop. Positions are the OSM
 // platform nodes (public_transport=platform), not Transitous's: at Rathaus
 // and Hanauer Straße those are 40-60 m off the real poles (but on the same
-// sides). boardAt: a hand placement for the departure board (see boardSpot).
+// sides).
 // dirs: each side's direction while no departure in the fetched window
 // says otherwise (the towns most of its buses head for, from Transitous).
 const DIRS = ["Friedberg / Bad Nauheim", "Kaichen / Bönstadt"];
 const STOPS = [
   { id: "de-DELFI_de:06440:26052:1:1", name: "Hanauer Straße", lat: 50.2948219, lon: 8.7541495, p2: [50.2944111, 8.7544305], dirs: DIRS },
   { id: "de-DELFI_de:06440:26053:1:1", name: "Rathaus", lat: 50.2973672, lon: 8.7512366, p2: [50.2971042, 8.7513372], dirs: DIRS },
-  { id: "de-DELFI_de:06440:26054:1:1", name: "Gießener Straße", lat: 50.3008868, lon: 8.7518061, p2: [50.3011803, 8.7514505], boardAt: { pad: 0, along: 18 }, dirs: DIRS },
+  { id: "de-DELFI_de:06440:26054:1:1", name: "Gießener Straße", lat: 50.3008868, lon: 8.7518061, p2: [50.3011803, 8.7514505], dirs: DIRS },
 ];
 const REFRESH_MS = 10 * 60e3; // stoptimes poll (real time); timetable only, nothing changes faster
 const BUCKET_MS = 10 * 60e3; // stoptimes window start rounded down to this, so requests repeat
@@ -63,7 +63,6 @@ const STOPTIMES_TTL_MS = 30 * 60e3; // cache lifetimes
 const TRIP_TTL_MS = 24 * 3600e3;
 const MIN_FETCH_MS = 5e3; // never poll stoptimes more often than this (fast clocks, jumps)
 const TRIP_GAP_MS = 400; // and start at most one trip request per this
-const BOARD_MS = 20e3; // departure board redraw
 const LOOKBACK_MS = 20 * 60e3; // stoptimes from this long ago...
 const HORIZON_S = 3 * 3600; // ...to at least this far ahead (or n events)
 const TRIP_SPAN_MS = 15 * 60e3; // load trips stopping in the village within +-this of now
@@ -117,96 +116,13 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   scene.add(group);
   const ground = (i, j) => heightAt(Math.floor(i), Math.floor(j));
 
-  // ---- stops and their boards
+  // ---- stops
   const stops = STOPS.map((s) => {
     const [i, j] = toCell(geo, s.lat, s.lon);
     // side: the popover's platform (0 = :1:1, 1 = :2:2).
-    const st = { ...s, i, j, pads: [[i, j], toCell(geo, s.p2[0], s.p2[1])], times: [], placed: false, side: 0, boardSide: 0 };
-    st.board = makeBoard(st);
-    group.add(st.board.rig);
-    return st;
+    return { ...s, i, j, pads: [[i, j], toCell(geo, s.p2[0], s.p2[1])], times: [], side: 0 };
   });
-  // Each board stands on the pavement beside one of its stop's two
-  // platforms, at the spot along the road (4.5-12 m either way, clear of
-  // both 3D stops and not in front of them) with the
-  // fewest buildings at its foot and right behind its panel as seen from
-  // the start view: it draws on top, so a house there makes it look like it
-  // sits on the roof. Without meta.ways, 4.5 m along the first route
-  // passing the stop; until then, 1 m towards the camera.
-  let boardsPlaced = false;
   const nearestSide = (st, i, j) => (Math.hypot(i - st.pads[0][0], j - st.pads[0][1]) <= Math.hypot(i - st.pads[1][0], j - st.pads[1][1]) ? 0 : 1);
-  const toCam = [Math.sin(BOARD_AZ * RAD), -Math.cos(BOARD_AZ * RAD)]; // grid direction towards the camera
-  // Point on the pavement beside platform [pi, pj], s cells along its road
-  // (northwards if north is set, else along the road's own direction).
-  function pavementAt([pi, pj], s, north = false) {
-    const road = roadNear(pi, pj);
-    if (!road) return null;
-    const flip = north && road.tj < 0 ? -1 : 1, ti = road.ti * flip, tj = road.tj * flip;
-    const lat = (pi - road.qi) * tj - (pj - road.qj) * ti; // + = right of the road direction
-    const side = lat >= 0 ? 1 : -1, off = Math.max(Math.abs(lat), road.kerb + 1.2 * U);
-    return { bi: road.qi + ti * s + side * off * tj, bj: road.qj + tj * s - side * off * ti };
-  }
-  // Lower is better: buildings at the foot or right behind the panel (as
-  // seen from the start view), a stop or the stop's label behind it, and
-  // distance from the platform.
-  function boardScore(bi, bj, along, pads, tags) {
-    let score = Math.abs(along) * 0.05;
-    const behind = ([pi, pj], dMin, wMax) => {
-      const d = ((bi - pi) * toCam[0] + (bj - pj) * toCam[1]) / U, w = Math.abs((bi - pi) * toCam[1] - (bj - pj) * toCam[0]) / U;
-      return d > dMin && d < 8 && w < wMax;
-    };
-    for (const p of pads) if (behind(p, 0, 2.5)) score += 6;
-    for (const p of tags) if (behind(p, -3, 5)) score += 6; // the label box rises from its anchor
-    for (let dj = -2.5; dj <= 2.5; dj += 0.5) for (let di = -2.5; di <= 2.5; di += 0.5) {
-      if (di * di + dj * dj <= 6.25 && isBuilding(bi + di * U, bj + dj * U)) score += 3;
-    }
-    for (let d = 1; d <= 7; d += 0.5) for (let w = -1.5; w <= 1.5; w += 0.5) {
-      if (isBuilding(bi - toCam[0] * d * U + toCam[1] * w * U, bj - toCam[1] * d * U - toCam[0] * w * U)) score += 1;
-    }
-    return score;
-  }
-  function boardSpot(st) {
-    const { pads } = st;
-    // Hand placement (STOPS boardAt): metres along the road from platform
-    // pad (0 = the stop's own, 1 = p2), + = northwards, on its pavement.
-    if (st.boardAt) {
-      const spot = pavementAt(pads[st.boardAt.pad], st.boardAt.along * U, true);
-      if (spot) return spot;
-    }
-    const tags = (meta.labels || []).filter((l) => l.cat === "bus-stop" && pads.some(([pi, pj]) => Math.hypot(l.x - pi, l.y - pj) < 40 * U)).map((l) => [l.x, l.y]);
-    let best = null;
-    for (const pad of [pads[1], pads[0]]) { // :2:2 first: ties go where they always went
-      for (const along of [4.5, -4.5, 6.5, -6.5, 9, -9, 12, -12]) {
-        const spot = pavementAt(pad, along * U);
-        if (!spot) break;
-        const { bi, bj } = spot;
-        if (pads.some(([pi, pj]) => Math.hypot(bi - pi, bj - pj) < 3.5 * U)) continue;
-        const score = boardScore(bi, bj, along, pads, tags);
-        if (!best || score < best.score) best = { score, bi, bj };
-      }
-    }
-    return best;
-  }
-  function placeBoard(st, route) {
-    let bi = st.i + toCam[0] * U, bj = st.j + toCam[1] * U;
-    const spot = boardSpot(st);
-    if (spot) {
-      ({ bi, bj } = spot);
-      st.placed = true;
-    } else if (route) {
-      const p = project(route, st.i, st.j, 0, 30 * U);
-      if (p.d > 50 * U) return; // this route doesn't pass the stop
-      const [ai, aj] = pointAt(route, p.s - 2 * U), [ci, cj] = pointAt(route, p.s + 2 * U);
-      const l = Math.hypot(ci - ai, cj - aj) || 1;
-      bi = st.i + ((ci - ai) / l) * 4.5 * U;
-      bj = st.j + ((cj - aj) / l) * 4.5 * U;
-      st.placed = true;
-    }
-    toWorld(bi, bj, ground(bi, bj), st.board.rig.position);
-    st.boardSide = nearestSide(st, bi, bj); // it shows the platform it stands by
-    st.board.drawn = "";
-    boardsPlaced = true; // picked up by the next tick (redraw + shadow pass)
-  }
 
   // ---- 3D stops, one per platform, beside the nearest road of meta.ways
   // (OSM centre line and carriageway width: the kerb is at the road's edge),
@@ -244,19 +160,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     }
     return best;
   }
-  stops.forEach((st) => placeBoard(st, null));
-  // Map labels keep off the boards' panels (both draw on top).
-  const box3 = new Box3(), corner = new Vector3();
-  labels?.addObstacles?.((cam) => stops.filter((st) => st.board.rig.visible).map((st) => {
-    box3.setFromObject(st.board.panel);
-    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-    for (let k = 0; k < 8; k++) {
-      corner.set(k & 1 ? box3.max.x : box3.min.x, k & 2 ? box3.max.y : box3.min.y, k & 4 ? box3.max.z : box3.min.z).project(cam);
-      const x = ((corner.x + 1) / 2) * innerWidth, y = ((1 - corner.y) / 2) * innerHeight;
-      l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y);
-    }
-    return [l - 4, t - 4, r + 4, b + 4];
-  }));
   function roadFromRoute(pl, route) {
     const p = project(route, pl.i, pl.j, 0, 30 * U);
     if (p.d > 25 * U) return null; // this route doesn't pass the platform
@@ -317,7 +220,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   const buses = new Map(); // tripId -> { pivot, glow, label, appear, heading, y, pitch, i, j, line }
   let offline = false, everOk = false, fetching = false, lastFetchT = -Infinity, lastFetchFailed = false;
   let winFrom = null, winTo = null; // clock range the stoptimes cover
-  let lastTickT = null, lastTickNow = null, rate = 1, lastWantT = -Infinity, lastBoardT = -Infinity, lastBoardMin = -1;
+  let lastTickT = null, lastTickNow = null, rate = 1, lastWantT = -Infinity;
 
   async function getJSON(path) {
     const r = await fetch(API + path, { signal: AbortSignal.any([signal, AbortSignal.timeout(15e3)]) });
@@ -355,7 +258,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
         const route = leg && buildRoute(leg, geo);
         if (!route) throw new Error(`trip ${id}: no usable shape`);
         Object.assign(tr, { state: "ok", route, line: leg.routeShortName || tr.line, dest: shortDest(leg.headsign || tr.dest) });
-        for (const st of stops) if (!st.placed) placeBoard(st, route);
         for (const pl of platforms) if (!pl.placed) placeStop(pl, roadFromRoute(pl, route));
       })
       .catch((e) => { tr.state = "fail"; tr.retry = performance.now() + 5 * 60e3; console.warn("buses:", e.message); })
@@ -413,7 +315,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       if (tr.route && !buses.has(id) && (tr.route.t1 < now - 2 * 3600e3 || tr.route.t0 > now + 6 * 3600e3)) trips.delete(id);
     }
     fetching = false;
-    lastBoardT = -Infinity; // redraw boards with the new data
     wantTrips(clock.ms());
     pop.refresh();
   }
@@ -424,10 +325,10 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   }
   // "Friedberg / Bad Nauheim": the two towns a side's departures head for
   // most often (not the village itself: a few trips end at the Rathaus),
-  // from now to the end of the fetched window: the departures the board and
-  // the popover list. None (late evening, offline, a jump not fetched yet):
-  // the side's default from STOPS. Per clock minute, so the board and the
-  // popover agree.
+  // from now to the end of the fetched window: the departures the popover
+  // lists. None (late evening, offline, a jump not fetched yet):
+  // the side's default from STOPS. Per clock minute, so the popover's
+  // header and keycap agree.
   function directionOf(st, side, now) {
     const n = new Map();
     for (const x of departures(st, Math.floor(now / 60e3) * 60e3, side)) if (x.town && !x.cancelled && !/Wöllstadt$/.test(x.town)) n.set(x.town, (n.get(x.town) || 0) + 1);
@@ -582,21 +483,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       changed = true;
     }
 
-    // Boards: readable only up close.
-    const showBoards = pxPerM > 3;
-    const bs = Math.min(5, Math.max(1, 220 / (BOARD_W_M * pxPerM)));
-    const minute = Math.floor(now / 60e3);
-    const redraw = showBoards && (t - lastBoardT > BOARD_MS || minute !== lastBoardMin);
-    if (redraw) { lastBoardT = t; lastBoardMin = minute; }
-    let boardsMoved = boardsPlaced;
-    boardsPlaced = false;
-    for (const st of stops) {
-      if (st.board.rig.visible !== showBoards) { st.board.rig.visible = showBoards; boardsMoved = true; }
-      if (showBoards && scaleBoard(st.board, bs)) boardsMoved = true;
-      if (redraw && drawBoard(st.board, everOk ? departures(st, now, st.boardSide) : [], now, !everOk && offline, directionOf(st, st.boardSide, now))) changed = true;
-    }
-    if (stopsPlaced) { stopsPlaced = false; boardsMoved = true; }
-    if (boardsMoved) { changed = true; lighting.markShadowDirty(); } // boards and stops cast shadows
+    if (stopsPlaced) { stopsPlaced = false; changed = true; lighting.markShadowDirty(); } // stops cast shadows
     return changed;
   }
 
@@ -692,7 +579,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   });
   const ownerOf = (node) => labelOwner.get(node?.closest?.(".poi")) || null;
 
-  // Boards, steles and shelters: a ray against just their meshes.
+  // Steles and shelters: a ray against just their meshes.
   const rc = new Raycaster(), ndc2 = new Vector2(), tmp = new Vector3();
   function pickStop(x, y) {
     if (!group.visible) return null;
@@ -700,14 +587,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     ndc2.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     nav.cam.updateMatrixWorld();
     rc.setFromCamera(ndc2, nav.cam);
-    // The departure boards first: they draw on top of everything.
-    const panels = stops.map((st) => st.board.panel);
-    const bHit = rc.intersectObjects(panels, true)[0];
-    if (bHit) {
-      const st = stops.find((s) => s.board.panel === bHit.object.parent);
-      box3.setFromObject(st.board.panel);
-      return { st, side: st.boardSide, anchor: anchorAbove((box3.min.x + box3.max.x) / 2 + N / 2, N / 2 - (box3.min.z + box3.max.z) / 2, box3.max.y) };
-    }
     const hit = rc.intersectObjects(stopRigs, true)[0];
     const pl = hit?.object.userData.platform;
     if (!pl) return null;
@@ -716,7 +595,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   }
 
   // Clicks come through the ordered map pickers (clicks.js, main.js): a
-  // stop's label, board, stele or shelter opens its side; a click elsewhere
+  // stop's label, stele or shelter opens its side; a click elsewhere
   // closes the popover.
   let ptr = null, pickDue = false;
   canvas.addEventListener("pointermove", (e) => {
@@ -740,8 +619,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
 
   return {
     get visible() { return group.visible; },
-    /** The bus chip's HTML, in the UI language (the stop boards stay
-     *  German). Names are escaped, the table's strings are trusted. */
+    /** The bus chip's HTML, in the UI language. Names are escaped, the table's strings are trusted. */
     summary() {
       const now = clock.ms();
       if (!everOk) return t(offline ? "bus.offline" : "bus.loading");
@@ -775,8 +653,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     /** Open a stop's departures popover by name ("Rathaus"), optionally for
      *  one side (0 / "north" = :1:1, 1 / "south" = :2:2); search and tests. */
     openStop: (name, side) => { const st = stops.find((s) => s.name === name); if (st) goToStop(st, side); return Boolean(st); },
-    /** Each stop's sides: direction text and which side its board shows (tests). */
-    sides: () => stops.map((st) => ({ stop: st.name, dirs: [0, 1].map((q) => directionOf(st, q, clock.ms())), boardSide: st.boardSide, labelSide: st.labelSide ?? null, open: pop.open === st ? st.side : null })),
+    /** Each stop's sides: direction text (tests). */
+    sides: () => stops.map((st) => ({ stop: st.name, dirs: [0, 1].map((q) => directionOf(st, q, clock.ms())), labelSide: st.labelSide ?? null, open: pop.open === st ? st.side : null })),
     /** The stop whose stele/shelter is under client pixel (x, y), or null (tests). */
     pickStop: (x, y) => pickStop(x, y)?.st.name ?? null,
     /** Client pixel of a platform's stele top (tests). */
@@ -829,7 +707,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     },
     /** fn(id) when a bus leaves the scene (its trip ended, or it drove out of the crop). */
     onEnded(fn) { endedFns.push(fn); },
-    /** Map picker (clicks.js) for the stops: a stop's label, board, stele or shelter. */
+    /** Map picker (clicks.js) for the stops: a stop's label, stele or shelter. */
     stopPicker: {
       own: ownerOf,
       pick: pickStop,

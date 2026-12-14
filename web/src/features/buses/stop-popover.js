@@ -15,7 +15,7 @@ import { lang, t } from "../../ui/i18n.js";
 import { iconEl } from "../../ui/icons.js";
 import { wire } from "../../ui/sound.js";
 import { createPopover } from "../landmarks/popover.js";
-import { badgeColor } from "./board.js";
+import { badgeColor } from "./lines.js";
 
 const SOON_MIN = 15; // "in 4 min" below this
 const LED_PITCH = 2; // CSS px per LED dot

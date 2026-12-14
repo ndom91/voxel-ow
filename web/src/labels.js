@@ -229,9 +229,6 @@ export function createLabels(meta, scene) {
   });
   document.fonts.addEventListener("loadingdone", () => { measureDue = layoutDue = true; }, { signal });
 
-  // Other screen rects to keep labels off ([l, t, r, b] from fn(cam)), e.g.
-  // the bus departure boards, which draw on top too.
-  const obstacles = [];
   function layout(cam, pxPerM) {
     if (measureDue) {
       measureDue = false;
@@ -239,7 +236,6 @@ export function createLabels(meta, scene) {
     }
     const W = innerWidth, H = innerHeight;
     const hud = hudRects();
-    for (const f of obstacles) hud.push(...f(cam));
     // A box is clear of the HUD and the screen edges; returns the first obstacle.
     const blocker = (b) => {
       if (b[0] < EDGE) return [-Infinity, 0, 0, 0];
@@ -316,7 +312,6 @@ export function createLabels(meta, scene) {
 
   return {
     group, root, update, add,
-    addObstacles(fn) { obstacles.push(fn); layoutDue = true; },
     /** At most one full layout per ms (follow mode moves the view every
      *  frame); in between, shown labels only move with their places. 0: off. */
     throttle(ms) { minGap = ms; layoutDue = true; },

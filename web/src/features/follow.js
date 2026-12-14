@@ -28,7 +28,7 @@ import { t } from "../ui/i18n.js";
 import { iconEl } from "../ui/icons.js";
 import { onEscape } from "../ui/keys.js";
 import { wire } from "../ui/sound.js";
-import { badgeColor } from "./buses/board.js";
+import { badgeColor } from "./buses/lines.js";
 import { createPicker } from "./landmarks/pick.js";
 import { createPopover } from "./landmarks/popover.js";
 

@@ -12,7 +12,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshLambertMaterial } from "three";
 import { U } from "../../core/grid.js";
 import { GLOW_LAMP } from "../../render/mesher.js";
-import { lineColor } from "./board.js";
+import { lineColor } from "./lines.js";
 import { busMesh } from "./model.js";
 
 const S = 8; // voxels per metre
