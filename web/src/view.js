@@ -19,6 +19,9 @@ import { createPicker } from "./features/landmarks/pick.js";
 import { skyDir } from "./render/lighting.js";
 
 const VIEW_KEYS = ["cx", "cy", "zoom", "az", "el"];
+const FOLLOW_W = 16; // follow spring rate (1/s): settles on the vehicle in about 0.25-0.3 s
+const FOLLOW_PAN_PX = 16; // net pan (screen px) that ends follow mode
+const UP = new Vector3(0, 1, 0);
 const pickView = (o) => (o ? Object.fromEntries(VIEW_KEYS.filter((k) => Number.isFinite(+o[k]) && o[k] !== null).map((k) => [k, +o[k]])) : {});
 /** "cx,cy,zoom,az,el" (share links) -> view, or {} if malformed. */
 export function parseHashView(s) {
@@ -66,6 +69,18 @@ export function createView(renderer, L, meta, preset) {
   const sinEl = () => { rel.copy(cam.position).sub(controls.target); return rel.y / (rel.length() || 1); };
   const panUp = controls._panUp.bind(controls);
   controls._panUp = (dist, m) => panUp(dist / Math.max(0.3, sinEl()), m);
+  // Panning ends follow mode (below). The pan's net screen movement must
+  // pass FOLLOW_PAN_PX first, so the jitter of a two-finger pinch (zoom)
+  // doesn't count; until then the follow keeps the view.
+  const pan = controls._pan.bind(controls);
+  controls._pan = (dx, dy) => {
+    if (follow) {
+      follow.pan[0] += dx; follow.pan[1] += dy;
+      if (Math.hypot(follow.pan[0], follow.pan[1]) < FOLLOW_PAN_PX) return;
+      stopFollow("pan");
+    }
+    pan(dx, dy);
+  };
   const update = controls.update.bind(controls), LOW_TILT = Math.sin(25 * RAD);
   controls.update = (dt) => {
     controls.screenSpacePanning = sinEl() < LOW_TILT;
@@ -93,6 +108,7 @@ export function createView(renderer, L, meta, preset) {
   const dir = new Vector3(), from = new Vector3(), go = new Vector3(), o = new Vector3(), d = new Vector3();
   const lookDir = () => dir.copy(controls.target).sub(cam.position).normalize(); // the centre line, into dir
   function anchor() {
+    if (follow) return; // the followed vehicle is the pivot
     lookDir();
     if (!(dir.y < -1e-3)) return;
     from.copy(controls.target).addScaledVector(dir, -4 * N);
@@ -133,6 +149,7 @@ export function createView(renderer, L, meta, preset) {
     controls.update();
   }
   function setView(p) {
+    stopFollow("view");
     applyView(p);
     anchor();
     changed();
@@ -150,6 +167,7 @@ export function createView(renderer, L, meta, preset) {
     to.ty = p.ty ?? heightAt(to.cx, to.cy);
     to.az = from.az + ((((to.az - from.az) % 360) + 540) % 360) - 180;
     stopFly();
+    stopFollow("fly"); // search, minimap, reset, the clock's jumps
     if (ms <= 0) { setView(to); return Promise.resolve(true); }
     const span = Math.hypot(to.cx - from.cx, to.cy - from.cy);
     const dip = Math.min(1, N / Math.max(from.zoom, to.zoom) / (span * 1.2 + 1e-6));
@@ -169,9 +187,64 @@ export function createView(renderer, L, meta, preset) {
   }
   let held = false;
   // Every gesture (drag, wheel step, touch) starts with the pivot on the surface.
-  controls.addEventListener("start", () => { stopFly(); held = true; anchor(); });
+  controls.addEventListener("start", () => { stopFly(); held = true; anchor(); if (follow) follow.pan = [0, 0]; });
   controls.addEventListener("end", () => { held = false; });
   controls.addEventListener("change", changed);
+
+  // ---- follow mode (features/follow.js): the orbit target rides on a
+  // vehicle. get() -> { x, y, z (world), heading (radians about +Y) } or
+  // null (gone). The target is the vehicle plus an offset that a critically
+  // damped spring (FOLLOW_W) pulls to zero: it starts as the jump from the
+  // old view, so the camera glides over in about 0.25 s, and since the
+  // target moves with the vehicle there's no lag at any speed (fast clocks
+  // move buses 50x). Zoom, tilt and orbit stay with the user; a pan, a
+  // flight or setView() end it. rotate: the view turns with the heading.
+  let follow = null;
+  const fWant = new Vector3(), fStep = new Vector3();
+  function startFollow(get, onEnd) {
+    stopFly();
+    stopFollow("replaced");
+    const p = get();
+    if (!p) return false;
+    follow = { get, onEnd, off: new Vector3().copy(controls.target).sub(fWant.set(p.x, p.y, p.z)), vel: new Vector3(), heading: p.heading, rotate: false, pan: [0, 0], t: null };
+    controls.zoomToCursor = false; // zoom on the vehicle
+    return true;
+  }
+  function stopFollow(why) {
+    if (!follow) return;
+    const f = follow;
+    follow = null;
+    controls.zoomToCursor = true;
+    if (why !== "view" && why !== "fly") { anchor(); changed(); }
+    f.onEnd?.(why);
+  }
+  // After the frame hooks (vehicles have moved): -> true if the camera moved.
+  function stepFollow(t) {
+    if (!follow) return false;
+    const f = follow, p = f.get();
+    if (!p) { stopFollow("gone"); return false; }
+    const dt = f.t == null ? 0 : Math.min(0.1, (t - f.t) / 1000);
+    f.t = t;
+    // Critically damped spring, exact step: x' = (x + (v + w x) dt) e, v' = (v - w (v + w x) dt) e.
+    const e = Math.exp(-FOLLOW_W * dt);
+    for (const k of ["x", "y", "z"]) {
+      const x = f.off[k], v = f.vel[k], b = v + FOLLOW_W * x;
+      f.off[k] = (x + b * dt) * e;
+      f.vel[k] = (v - FOLLOW_W * b * dt) * e;
+    }
+    if (f.off.lengthSq() < 1e-6 && f.vel.lengthSq() < 1e-6) { f.off.set(0, 0, 0); f.vel.set(0, 0, 0); }
+    fStep.set(p.x, p.y, p.z).add(f.off).sub(controls.target);
+    controls.target.add(fStep);
+    cam.position.add(fStep);
+    let dh = p.heading - f.heading;
+    dh -= Math.round(dh / (2 * Math.PI)) * 2 * Math.PI;
+    f.heading = p.heading;
+    if (f.rotate && dh) cam.position.sub(controls.target).applyAxisAngle(UP, dh).add(controls.target);
+    if (!fStep.lengthSq() && !(f.rotate && dh)) return false;
+    cam.lookAt(controls.target);
+    changed();
+    return true;
+  }
 
   // Damping tail: screen px the camera moved this frame (pan at the target,
   // rotation and zoom at the screen edge).
@@ -214,6 +287,15 @@ export function createView(renderer, L, meta, preset) {
 
   return {
     cam, controls, homeView, getView, setView, flyTo, footprint,
+    /** Follow mode: get() -> { x, y, z, heading } (world) or null; onEnd(why):
+     *  "pan" | "fly" | "view" | "gone" | "stop" | "replaced". -> started? */
+    follow: startFollow,
+    unfollow: (why = "stop") => stopFollow(why),
+    /** Turn the view with the followed vehicle's heading. */
+    set followRotate(on) { if (follow) follow.rotate = Boolean(on); },
+    get following() { return Boolean(follow); },
+    /** Once per frame after the feature hooks; true if it moved the camera. */
+    stepFollow,
     /** Flight and damping, once per frame (may emit "view"). */
     step(t) { stepFly(t); controls.update(); settle(); },
     get version() { return version; },

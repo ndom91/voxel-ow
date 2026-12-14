@@ -33,7 +33,7 @@
 //   screen, at most every 100 ms / 50 ms when zoomed far out (cars are a few
 //   pixels and move less than one per frame). Off screen the simulation
 //   steps at 10 Hz.
-import { AdditiveBlending, Color, Group, InstancedMesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
+import { AdditiveBlending, Color, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame } from "../../core/frame.js";
 import { RES, U, heightAt, wx, wz } from "../../core/grid.js";
@@ -124,6 +124,14 @@ export function setupTraffic(ctx) {
   }
   for (let k = 0; k < MAX_CARS; k++) carMesh.setColorAt(k, col.setRGB(1, 1, 1));
   for (const m of pedMeshes) for (let k = 0; k < MAX_PEDS; k++) m.setColorAt(k, col.setRGB(1, 1, 1));
+  // Follow mode (features/follow.js): a small yellow pip floats over the
+  // followed (pinned) car; instCar maps instance index -> car for picking.
+  // 1 m: yellow on an ink base, so it reads over a yellow car too.
+  const PIP_INK = [47, 52, 71], PIP_Y = [241, 217, 138];
+  const pip = new Mesh(centredMesh({ sx: 2, sy: 2, sz: 2, vol: [PIP_INK, PIP_INK, PIP_INK, PIP_INK, PIP_Y, PIP_Y, PIP_Y, PIP_Y], glow: new Map() }), mat);
+  pip.visible = false;
+  group.add(pip);
+  const instCar = [];
   scene.add(group);
   // Raw 0..1 like the vertex colours (no colour-space conversion).
   const srgb = (c) => col.setRGB(c[0] / 255, c[1] / 255, c[2] / 255);
@@ -227,16 +235,20 @@ export function setupTraffic(ctx) {
 
   // ---- routing
   const isUturn = (c) => c.next && c.next.e === c.e && c.next.dir === -c.dir;
-  function nextCar(e, dir) {
+  // car: the car taking the turn, if known; a followed (pinned) car keeps
+  // away from roads that leave the crop where it can.
+  function nextCar(e, dir, car) {
     const n = endNode(e, dir);
     const cands = roads.out[n].filter((c) => c.e !== e);
     if (!cands.length) return roads.border.has(n) ? null : { e, dir: -dir }; // leave, or turn at a dead end
     tangent(e, dir, false, T0);
+    const stay = car?.pinned;
     return pickWeighted(cands, (c) => {
       tangent(c.e, c.dir, true, T1);
       const straight = 0.25 + 0.75 * (1 + T0[0] * T1[0] + T0[1] * T1[1]) / 2;
       const w = CLASS_W[c.e.cls] ?? 1;
-      return (tgt.nightMain ? w * w : w) * straight * (deadNode[endNode(c.e, c.dir)] ? 0.12 : 1);
+      const out = stay && roads.border.has(endNode(c.e, c.dir)) ? 0.02 : 1;
+      return (tgt.nightMain ? w * w : w) * straight * (deadNode[endNode(c.e, c.dir)] ? 0.12 : 1) * out;
     });
   }
   function nextPed(e, dir) {
@@ -265,7 +277,7 @@ export function setupTraffic(ctx) {
   function enterEdge(a, step, next) {
     a.prev = { e: a.e, dir: a.dir };
     a.e = step.e; a.dir = step.dir;
-    a.next = next(a.e, a.dir);
+    a.next = next(a.e, a.dir, a);
   }
 
   // ---- spawning
@@ -337,7 +349,10 @@ export function setupTraffic(ctx) {
     else pitchBoost = 1;
   }
   function repopulate(cam) {
+    // A followed car stays (clock jumps refill the rest).
+    const keep = cars.filter((c) => c.pinned);
     cars.length = 0;
+    cars.push(...keep);
     peds.length = 0;
     resetStats();
     retarget(clock.ms());
@@ -352,7 +367,7 @@ export function setupTraffic(ctx) {
     const live = (list) => list.filter((a) => !a.leaving).length;
     if (live(cars) < want(tgt.cars) && cars.length < MAX_CARS) spawnCar(cam, false);
     else if (live(cars) > want(tgt.cars)) {
-      const c = cars.find((a) => !a.leaving && !a.onScreen) || cars.find((a) => !a.leaving);
+      const c = cars.find((a) => !a.leaving && !a.pinned && !a.onScreen) || cars.find((a) => !a.leaving && !a.pinned);
       if (c) c.leaving = true;
     }
     if (live(peds) < want(tgt.peds) && peds.length < MAX_PEDS) spawnPed(cam, false);
@@ -1141,8 +1156,14 @@ export function setupTraffic(ctx) {
   // ---- instance buffers
   function writeInstances() {
     let n = 0;
+    pip.visible = false;
     if (shownCars) for (const c of cars) {
       if (c.appear <= 0.001 || n >= MAX_CARS) continue;
+      instCar[n] = c;
+      if (c.pinned) {
+        pip.visible = true;
+        pip.position.set(wx(c.i), c.y + carVox.sz * scale + 1.2 * U, wz(c.j));
+      }
       const e = c.appear * c.appear * (3 - 2 * c.appear);
       dummy.position.set(wx(c.i), c.y, wz(c.j));
       dummy.rotation.set(0, c.heading, c.pitch, "YZX");
@@ -1152,6 +1173,7 @@ export function setupTraffic(ctx) {
       carMesh.setColorAt(n, srgb(CAR_COLORS[c.color]));
       n++;
     }
+    instCar.length = n;
     carMesh.count = carGlow.count = n;
     carMesh.instanceMatrix.needsUpdate = true;
     if (carMesh.instanceColor) carMesh.instanceColor.needsUpdate = true;
@@ -1314,6 +1336,45 @@ export function setupTraffic(ctx) {
       walksMoved: { edges: walkFix.edges, metres: +walkFix.metres.toFixed(1) },
     }),
     resetStats,
+    /** Follow mode: the car a ray (three Raycaster) hits, nearest first: its
+     *  instance, or within slop world units of its middle (cars are a few
+     *  pixels when zoomed out) -> { id, t } (id: the car's uid). */
+    pickCar(rc, slop) {
+      if (!enabled || !shownCars || !instCar.length) return null;
+      let best = null;
+      carMesh.boundingSphere = null; // instances move: recomputed for this ray
+      for (const h of rc.intersectObject(carMesh, false)) {
+        const c = instCar[h.instanceId];
+        if (c && c.appear > 0.5 && (!best || h.distance < best.t)) best = { id: c.uid, t: h.distance };
+      }
+      if (best) return best;
+      const r = Math.max(slop, 1.2 * U);
+      for (const c of instCar) {
+        if (c.appear <= 0.5) continue;
+        v3.set(wx(c.i), c.y + 0.75 * U, wz(c.j));
+        if (rc.ray.distanceToPoint(v3) > r) continue;
+        const t = v3.sub(rc.ray.origin).dot(rc.ray.direction);
+        if (!best || t < best.t) best = { id: c.uid, t };
+      }
+      return best;
+    },
+    /** Follow mode: car uid -> { i, j (grid cells), y (world), heading
+     *  (radians, 0 = east, CCW), h (height, world units) }, or null once gone. */
+    carPose(id) {
+      const c = enabled && cars.find((a) => a.uid === id);
+      return c && c.i != null && !c.gone ? { i: c.i, j: c.j, y: c.y, heading: c.heading, h: carVox.sz * scale } : null;
+    },
+    /** Pin car uid (on) or let it go: a pinned car is never thinned out or
+     *  refilled away, avoids roads out of the crop and wears the pip. Only
+     *  leaving the crop (no other way on) still takes it. */
+    pin(id, on) {
+      for (const c of cars) {
+        if (c.uid !== id) continue;
+        c.pinned = Boolean(on);
+        if (on) c.leaving = false;
+      }
+      invalidate();
+    },
     /** Parked cars ({i, j, h}, props) for the walkers to step round -> stretches registered. */
     setObstacles,
     cars, peds, roads, walks,

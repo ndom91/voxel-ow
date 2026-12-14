@@ -68,7 +68,6 @@ const LOOKBACK_MS = 20 * 60e3; // stoptimes from this long ago...
 const HORIZON_S = 3 * 3600; // ...to at least this far ahead (or n events)
 const TRIP_SPAN_MS = 15 * 60e3; // load trips stopping in the village within +-this of now
 const SHADOW_MS = 250; // shadow map refresh while buses move on screen
-const CLICK_PX = { mouse: 5, pen: 8, touch: 12 }; // more movement than this is a drag (as landmarks)
 const MIN_OPEN_PX_PER_M = 1.5; // openStop() zooms in first when further out than this...
 const OPEN_PX_PER_M = 3.2; // ...to this (the search's close-up)
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
@@ -112,7 +111,7 @@ function compactLeg(it) {
 }
 
 /** -> { summary(), positions(), group } (null-safe callers: setup may throw). */
-export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, labels, renderer }) {
+export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, labels, renderer, clicks }) {
   const group = new Group();
   group.name = "buses";
   scene.add(group);
@@ -448,13 +447,39 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     if (!labelCache.has(lk)) labelCache.set(lk, busLabel(tr.line, tr.dest));
     const label = labelCache.get(lk).clone(); // shares material and texture
     group.add(pivot, label);
-    const b = { pivot, glow, label, appear: 0, heading: null, y: 0, pitch: 0, i: 0, j: 0, line: tr.line, dest: tr.dest };
+    const b = { pivot, glow, label, appear: 0, heading: null, y: 0, pitch: 0, i: 0, j: 0, line: tr.line, dest: tr.dest, marker: null };
     buses.set(id, b);
+    if (id === markedId) setMark(b, true);
     return b;
   }
   function despawn(id, b) {
     group.remove(b.pivot, b.label);
     buses.delete(id);
+    for (const fn of endedFns) fn(id);
+  }
+  const endedFns = [];
+
+  // Follow mode (features/follow.js): a 1-voxel yellow plate on the front
+  // of the followed bus's roof, ahead of the air-con box.
+  let markGeom = null, markedId = null;
+  const MARK_RGB = [241, 217, 138];
+  function setMark(b, on) {
+    if (on && !b.marker) {
+      const w = model.sy - 2, l = 3;
+      markGeom ??= busMesh({ sx: l, sy: w, sz: 1, vol: new Array(l * w).fill(MARK_RGB), glow: new Map() });
+      b.marker = new Mesh(markGeom, mat);
+      b.marker.position.set(-model.sx / 2 + Math.round(model.sx * 0.74), model.sz - 1, -model.sy / 2 + 1);
+      b.pivot.add(b.marker);
+    } else if (!on && b.marker) {
+      b.pivot.remove(b.marker);
+      b.marker = null;
+    }
+    invalidate();
+  }
+  // The trip's next stop from now: { name, arr (ms), at (dwelling there) } or null.
+  function nextStop(route, now) {
+    for (const k of route.knots) if (k.dep > now) return { name: shortDest(k.name).replace(/^Ober-Wöllstadt /, ""), arr: k.arr, at: now >= k.arr };
+    return null;
   }
 
   const margin = 6.5 * U + 2; // bus half-length plus a little
@@ -703,37 +728,10 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     return { st: pl.stop, side: pl.q, anchor: anchorAbove(tmp.x + N / 2, N / 2 - tmp.z, tmp.y) };
   }
 
-  // Presses are tracked on the window (capture), as for landmarks: a click
-  // or tap on a stop opens it, a click elsewhere closes, drags leave it be.
-  // Opening waits for the event to finish, so it wins over a landmark the
-  // same click found behind the stele.
-  const down = new Map();
-  let multi = false, ptr = null, pickDue = false, hoverHit = false;
-  const opts = { capture: true, signal };
-  addEventListener("pointerdown", (e) => {
-    if (!e.isTrusted || pop.contains(e.target)) return;
-    const own = ownerOf(e.target);
-    down.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, onMap: e.target === canvas || !!own, own, button: e.button, open: pop.open });
-    if (down.size > 1) multi = true;
-  }, opts);
-  addEventListener("pointermove", (e) => {
-    const p = down.get(e.pointerId);
-    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > (CLICK_PX[e.pointerType] ?? 6)) p.moved = true;
-  }, opts);
-  const lift = (e) => {
-    const p = down.get(e.pointerId);
-    down.delete(e.pointerId);
-    const wasMulti = multi;
-    if (!down.size) multi = false;
-    if (!p || e.type === "pointercancel" || p.moved || wasMulti || performance.now() - p.t > 700) return;
-    if (!p.onMap) { if (pop.open && pop.open === p.open && !pop.contains(e.target)) pop.hide(false); return; }
-    if (p.button > 0) return;
-    const hit = p.own || pickStop(e.clientX, e.clientY);
-    if (hit) { const at = [e.clientX, e.clientY]; setTimeout(() => openStop(hit.st, { anchor: hit.anchor, side: hit.side, at }), 0); }
-    else pop.hide(false);
-  };
-  addEventListener("pointerup", lift, opts);
-  addEventListener("pointercancel", lift, opts);
+  // Clicks come through the ordered map pickers (clicks.js, main.js): a
+  // stop's label, board, stele or shelter opens its side; a click elsewhere
+  // closes the popover.
+  let ptr = null, pickDue = false, hoverHit = false;
   canvas.addEventListener("pointermove", (e) => {
     if (e.pointerType === "mouse" && !e.buttons) { ptr = [e.clientX, e.clientY]; pickDue = true; }
   });
@@ -741,7 +739,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   on("view", () => { pickDue = true; });
   onEscape(() => { if (!pop.open) return false; pop.hide(true); return true; }, 0);
   onFrame(() => {
-    if (ptr && !down.size && pickDue) {
+    if (ptr && !clicks?.pressing && pickDue) {
       pickDue = false;
       const h = Boolean(pickStop(ptr[0], ptr[1]));
       if (h !== hoverHit) { hoverHit = h; canvas.style.cursor = h ? "pointer" : ""; }
@@ -799,9 +797,51 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     steleAt: (k) => { const pl = platforms[k]; if (!pl?.rig) return null; pl.rig.localToWorld(tmp.set(...pl.steleTop)).project(nav.cam); return [((tmp.x + 1) / 2) * innerWidth, ((1 - tmp.y) / 2) * innerHeight]; },
     /** The 3D stops: grid position and whether each is placed (tests). */
     stops: () => platforms.map((pl) => ({ stop: pl.stop.name, q: pl.q, i: pl.i, j: pl.j, placed: pl.placed, rotation: pl.rig?.rotation.y, pos: pl.rig?.position.toArray() })),
-    /** Buses in the scene, for the minimap: grid cells, heading in radians (0 = east, CCW). */
+    /** Buses in the scene, for the minimap and tests: trip id, grid cells, heading in radians (0 = east, CCW). */
     positions() {
-      return [...buses.values()].filter((b) => b.appear > 0).map((b) => ({ i: b.i, j: b.j, heading: b.heading, color: rgbCss(lineColor(b.line)) }));
+      return [...buses].filter(([, b]) => b.appear > 0).map(([id, b]) => ({ id, i: b.i, j: b.j, heading: b.heading, color: rgbCss(lineColor(b.line)), line: b.line }));
+    },
+    /** Follow mode: the bus of trip id -> { i, j (grid cells), y (world), heading
+     *  (radians, 0 = east, CCW), h (height, world units), line, dest, next:
+     *  { name, arr, at } | null }, or null once it has gone. */
+    pose(id) {
+      const b = buses.get(id), route = trips.get(id)?.route;
+      if (!b || !route || !group.visible || b.heading == null) return null;
+      return { i: b.i, j: b.j, y: b.y, heading: b.heading, h: model.sz, line: b.line, dest: b.dest, next: nextStop(route, clock.ms()) };
+    },
+    /** The bus a ray (three Raycaster) hits, nearest first: its mesh, or
+     *  within slop world units of its middle (small on screen) -> { id, t }. */
+    pickBus(rc, slop) {
+      if (!group.visible || !model) return null;
+      let best = null;
+      for (const [id, b] of buses) {
+        if (b.appear < 0.5 || !b.pivot.visible) continue;
+        b.pivot.updateMatrixWorld(true);
+        let t = rc.intersectObject(b.pivot.children[0], false)[0]?.distance;
+        if (t == null) {
+          tmp.set(b.pivot.position.x, b.y + model.sz / 2, b.pivot.position.z);
+          if (rc.ray.distanceToPoint(tmp) <= Math.max(slop, model.sy / 2)) t = tmp.sub(rc.ray.origin).dot(rc.ray.direction);
+        }
+        if (t != null && (!best || t < best.t)) best = { id, t };
+      }
+      return best;
+    },
+    /** Roof marker on the bus of trip id (one at a time; null clears it). */
+    mark(id) {
+      if (markedId != null && buses.has(markedId)) setMark(buses.get(markedId), false);
+      markedId = id;
+      if (id != null && buses.has(id)) setMark(buses.get(id), true);
+    },
+    /** fn(id) when a bus leaves the scene (its trip ended, or it drove out of the crop). */
+    onEnded(fn) { endedFns.push(fn); },
+    /** Map picker (clicks.js) for the stops: a stop's label, board, stele or shelter. */
+    stopPicker: {
+      own: ownerOf,
+      pick: pickStop,
+      open: (hit, at) => openStop(hit.st, { anchor: hit.anchor, side: hit.side, at }),
+      close: () => pop.hide(false),
+      current: () => pop.open,
+      contains: (node) => pop.contains(node),
     },
   };
 }

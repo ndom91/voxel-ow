@@ -1,0 +1,281 @@
+// Follow mode: click a moving bus or car, answer "Folgen?", and the camera
+// rides along with it (view.js nav.follow) until a pan, Esc, the chip's
+// close key, a flight (search, minimap, reset) or the vehicle's end.
+// States: idle -> prompt -> following.
+//
+// - Prompt: a small cream popover over the vehicle (the landmark popover's
+//   shell, also on mobile: no bottom sheet), with the line and the next
+//   stop for a bus, and two keys: tick (Enter) and cross (Esc). It follows
+//   the vehicle and closes itself after 8 s.
+// - Following: the chip (a HUD box, top centre; above the bottom row on
+//   mobile) names the vehicle, a bus's next stop and when it gets there, and
+//   has "Mitdrehen" (the view turns with the vehicle) and a close key. The
+//   bus wears a yellow roof plate, the car a yellow pip; a followed car is
+//   pinned (never thinned out, traffic/index.js). The map labels lay out at
+//   most 4 times a second meanwhile and just ride along in between.
+// - Clicks come through the ordered map pickers (clicks.js): vehicles come
+//   before the bus stops and landmarks. Only trusted presses count.
+import "./follow.css";
+import { Raycaster, Vector2, Vector3 } from "three";
+import { on } from "../core/events.js";
+import { invalidate, onFrame } from "../core/frame.js";
+import { U, gridI, gridJ, wx, wz } from "../core/grid.js";
+import { $, el, hudChanged, toast } from "../ui/dom.js";
+import { t } from "../ui/i18n.js";
+import { iconEl } from "../ui/icons.js";
+import { onEscape } from "../ui/keys.js";
+import { wire } from "../ui/sound.js";
+import { badgeColor } from "./buses/stop-popover.js";
+import { createPicker } from "./landmarks/pick.js";
+import { createPopover } from "./landmarks/popover.js";
+
+const PROMPT_MS = 8000; // the prompt closes itself after this
+const SLOP_PX = 10; // a vehicle counts as hit within this of its middle: at least 20 px across
+const LABEL_GAP_MS = 250; // map label layout while following: 4 Hz
+const CHIP_MS = 250; // chip text refresh
+
+/** -> { picker, start, prompt, stop, state, setRotate } or null without vehicles. */
+export function setupFollow(ctx) {
+  const { nav, renderer, buses, traffic, labels, meta, L, clock } = ctx;
+  if (!buses && !traffic) return null;
+  const canvas = renderer.domElement;
+
+  // A vehicle is { kind: "bus" | "car", id }; its pose { i, j, y, heading,
+  // h, line?, dest?, next? } comes from buses / traffic, null once gone.
+  const poseOf = (v) => (v && (v.kind === "bus" ? buses?.pose(v.id) : traffic?.carPose(v.id))) || null;
+  const same = (a, b) => Boolean(a && b && a.kind === b.kind && a.id === b.id);
+  let prompt = null, following = null, rotate = false, timer = 0;
+
+  // Highlight and keep: the bus's roof plate (one at a time), the car's pin and pip.
+  function hold(v, on) {
+    if (v.kind === "car") { traffic?.pin(v.id, on); return; }
+    // Letting go of a prompted bus gives the plate back to the followed one.
+    const followedBus = following?.kind === "bus" ? following.id : null;
+    buses?.mark(on ? v.id : followedBus);
+  }
+
+  // ---- picking: the nearest bus or car along the click's ray, unless a
+  // house, tree or the church is in front of it.
+  const rc = new Raycaster(), ndc = new Vector2(), o = new Vector3(), d = new Vector3();
+  const models = meta.models || [];
+  let grid = null, gridModels = -1;
+  function surface() {
+    const n = models.filter((m) => m.vol).length;
+    if (!grid || n !== gridModels) { grid = createPicker(L, models); gridModels = n; }
+    return grid;
+  }
+  function pick(x, y) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+    nav.cam.updateMatrixWorld();
+    rc.setFromCamera(ndc, nav.cam);
+    const slop = SLOP_PX / nav.pxPerUnit();
+    let hit = null;
+    const b = buses?.visible ? buses.pickBus(rc, slop) : null;
+    if (b) hit = { kind: "bus", id: b.id, t: b.t };
+    const c = traffic?.visible ? traffic.pickCar(rc, slop) : null;
+    if (c && (!hit || c.t < hit.t)) hit = { kind: "car", id: c.id, t: c.t };
+    if (!hit) return null;
+    const { origin, direction } = rc.ray;
+    o.set(gridI(origin.x), gridJ(origin.z), origin.y);
+    d.set(direction.x, -direction.z, direction.y);
+    const wall = surface().cast(o, d);
+    // The ground under the vehicle is just behind it; a hit well in front is a wall.
+    if (wall && wall.t < hit.t - slop - 4 * U) return null;
+    return { kind: hit.kind, id: hit.id };
+  }
+
+  // ---- the prompt
+  const arrow = () => iconEl("x/arrow", "fl-arrow");
+  // "[FB-71] -> Friedberg" or "Auto", into parent.
+  function nameInto(parent, p, v) {
+    if (v.kind === "car") { parent.append(t("follow.car")); return; }
+    parent.append(el("span", { className: "sp-line num", textContent: p.line, style: `background:${badgeColor(p.line)}` }), arrow(), el("span", { className: "fl-dest", textContent: p.dest }));
+  }
+  function render(head, body, v) {
+    const p = poseOf(v) || v.last;
+    const title = el("h2", { id: "flTitle", className: "fl-title" });
+    if (p) nameInto(title, p, v);
+    head.replaceChildren(title);
+    if (p?.next) head.append(el("p", { className: "fl-next", textContent: t("follow.next", { stop: p.next.name }) }));
+    const yes = el("button", { type: "button", className: "key sq44 fl-yes", title: t("follow.yes") });
+    yes.setAttribute("aria-label", t("follow.yes"));
+    yes.append(iconEl("x/check"));
+    yes.addEventListener("click", accept);
+    wire(yes, "hi75-medium");
+    const no = el("button", { type: "button", className: "key sq44 fl-no", title: t("follow.no") });
+    no.setAttribute("aria-label", t("follow.no"));
+    no.append(iconEl("ui/close"));
+    no.addEventListener("click", () => closePrompt(true));
+    wire(no, "hi75-soft");
+    body.replaceChildren(el("span", { className: "fl-ask", textContent: t("follow.ask") }), el("div", { className: "fl-keys" }, yes, no));
+  }
+  // Over the vehicle's roof; where it was last seen once it's gone.
+  function anchorOf(v) {
+    const p = poseOf(v) || v.last;
+    if (p) v.last = p;
+    return p ? { x: p.i, y: p.j, z: p.y + p.h + U } : { x: 0, y: 0, z: 0 };
+  }
+  const pop = createPopover(nav.cam, () => {
+    invalidate();
+    if (prompt && !pop.open) closePrompt(); // another popover took over
+  }, { render, anchor: anchorOf, className: "lm-pop fl-pop", id: "flPop", labelledBy: "flTitle" });
+  pop.el.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.target.closest("button")) return; // a focused key does its own
+    e.preventDefault();
+    accept();
+  });
+
+  function ask(v, at) {
+    if (same(v, following) || !poseOf(v)) return;
+    if (prompt && !same(prompt, v)) closePrompt();
+    prompt = v;
+    hold(v, true);
+    pop.show(v, at ? { at } : {});
+    clearTimeout(timer);
+    timer = setTimeout(() => closePrompt(), PROMPT_MS);
+  }
+  function closePrompt(refocus = false) {
+    clearTimeout(timer);
+    const v = prompt;
+    if (!v) return;
+    prompt = null;
+    if (!same(v, following)) hold(v, false);
+    pop.hide(refocus);
+  }
+  function accept() {
+    const v = prompt;
+    if (!v) return;
+    prompt = null; // keep its hold for start()
+    clearTimeout(timer);
+    pop.hide(false);
+    if (!start(v.kind, v.id) && !same(v, following)) hold(v, false);
+  }
+
+  // ---- following
+  const world = { x: 0, y: 0, z: 0, heading: 0 };
+  function start(kind, id) {
+    const v = { kind, id };
+    if (same(v, following)) return true;
+    if (!poseOf(v)) return false;
+    if (prompt) closePrompt();
+    const ok = nav.follow(() => {
+      const p = poseOf(v);
+      if (!p) return null;
+      world.x = wx(p.i); world.y = p.y; world.z = wz(p.j); world.heading = p.heading;
+      return world;
+    }, (why) => ended(v, why));
+    if (!ok) return false;
+    following = v;
+    hold(v, true);
+    nav.followRotate = rotate;
+    labels?.throttle(LABEL_GAP_MS);
+    chipFill();
+    chip.hidden = false;
+    hudChanged();
+    return true;
+  }
+  function ended(v, why) {
+    if (!same(v, following)) return;
+    following = null;
+    hold(v, false);
+    labels?.throttle(0);
+    chip.hidden = true;
+    hudChanged();
+    if (why === "gone") toast(t(v.kind === "bus" ? "follow.ended" : "follow.carGone"));
+  }
+  // A bus leaving the scene: its trip has ended (or it drove out of the crop).
+  buses?.onEnded((id) => {
+    if (prompt?.kind === "bus" && prompt.id === id) closePrompt();
+    if (following?.kind === "bus" && following.id === id) nav.unfollow("gone");
+  });
+  // Traffic or buses switched off: nothing left to follow.
+  on("settings", (s) => {
+    if (s.buses !== false) return;
+    closePrompt();
+    if (following) nav.unfollow();
+  });
+
+  // ---- the chip
+  const eye = iconEl("x/eye", "fl-eye");
+  const chipTitle = el("div", { className: "fl-title" }), chipSub = el("div", { className: "fl-sub" });
+  const rotKey = el("button", { type: "button", className: "key key-sm fl-rot" });
+  rotKey.setAttribute("aria-pressed", "false");
+  rotKey.addEventListener("click", () => setRotate(!rotate));
+  wire(rotKey, "hi75-soft");
+  const stopKey = el("button", { type: "button", className: "key key-sm sq44 fl-x" });
+  stopKey.append(iconEl("ui/close"));
+  stopKey.addEventListener("click", () => nav.unfollow());
+  wire(stopKey, "hi75-soft");
+  const chip = el("div", { id: "followChip", className: "slab follow-chip", hidden: true }, eye, el("div", { className: "fl-text" }, chipTitle, chipSub), rotKey, stopKey);
+  chip.dataset.hud = "";
+  chip.setAttribute("role", "status");
+  ($("ui") || document.body).append(chip);
+  let chipKey = "", subText = "";
+  function chipFill() {
+    const v = following;
+    const p = poseOf(v) || v?.last;
+    if (!v || !p) return;
+    const key = `${v.kind}|${v.id}|${p.line}|${p.dest}`;
+    if (key !== chipKey) {
+      chipKey = key;
+      const [pre, post = ""] = t(v.kind === "bus" ? "follow.chip" : "follow.chipCar").split("{name}");
+      chipTitle.replaceChildren(pre);
+      if (v.kind === "bus") nameInto(chipTitle, p, v);
+      chipTitle.append(post);
+    }
+    let sub = "";
+    if (p.next) {
+      const stop = p.next.name, n = Math.ceil((p.next.arr - clock.ms()) / 60e3);
+      if (p.next.at) sub = t("follow.atStop", { stop });
+      else if (n <= 0) sub = t("follow.nextNow", { stop });
+      else sub = t("follow.nextIn", { stop, n });
+    }
+    if (sub !== subText) { subText = sub; chipSub.textContent = sub; hudChanged(); }
+  }
+  function chipLang() {
+    rotKey.textContent = t("follow.rotate");
+    rotKey.title = t("follow.rotateTitle");
+    stopKey.title = t("follow.stop");
+    stopKey.setAttribute("aria-label", t("follow.stop"));
+    chipKey = subText = "";
+    chipFill();
+  }
+  chipLang();
+  on("lang", chipLang);
+  function setRotate(on) {
+    rotate = Boolean(on);
+    rotKey.setAttribute("aria-pressed", String(rotate));
+    nav.followRotate = rotate;
+  }
+
+  // ---- keys and frames
+  onEscape(() => { if (!prompt) return false; closePrompt(true); return true; }, 0);
+  onEscape(() => { if (!following) return false; nav.unfollow(); return true; }, 3); // after popovers and panels
+  let lastChip = -Infinity;
+  onFrame((tm) => {
+    if (prompt) {
+      if (!poseOf(prompt)) closePrompt();
+      else pop.place();
+    }
+    if (following && tm - lastChip >= CHIP_MS) { lastChip = tm; chipFill(); }
+  });
+
+  return {
+    /** Map picker (clicks.js): buses and cars. */
+    picker: {
+      pick,
+      open: (v, at) => ask(v, at),
+      close: () => closePrompt(),
+      current: () => prompt,
+      contains: (node) => pop.contains(node),
+    },
+    /** Follow ("bus", tripId) | ("car", uid) now, without the prompt. -> started? */
+    start,
+    /** Show the prompt for a vehicle (tests). -> shown? */
+    prompt: (kind, id) => { ask({ kind, id }); return Boolean(prompt); },
+    stop: () => nav.unfollow(),
+    setRotate,
+    state: () => ({ mode: following ? "following" : prompt ? "prompt" : "idle", vehicle: following || prompt || null, rotate }),
+  };
+}

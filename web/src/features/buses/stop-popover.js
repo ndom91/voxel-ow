@@ -28,7 +28,7 @@ const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 
 const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 const CREAM_L = lum([255, 247, 238]);
 const badgeCache = new Map();
-function badgeColor(line) {
+export function badgeColor(line) {
   if (!badgeCache.has(line)) {
     let c = lineColor(line);
     while ((CREAM_L + 0.05) / (lum(c) + 0.05) < 4.5) c = c.map((v) => v * 0.94);
