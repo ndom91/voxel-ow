@@ -6,3 +6,4 @@ web/preview_*.html
 node_modules/
 web/dist/
 .ruff_cache/
+.DS_Store
