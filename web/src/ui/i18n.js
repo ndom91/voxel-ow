@@ -128,6 +128,7 @@ const I18N = {
       minimap: "Minikarte",
       daynight: "Tag und Nacht", daynightToast: "Tag und Nacht", alwaysDay: "Immer Tag",
       weather: "Live-Wetter",
+      planes: "Flugzeuge", planesOn: "Flugzeuge: an", planesOff: "Flugzeuge: aus",
       sound: "Tastentöne",
       view: "Ansicht", language: "Sprache",
     },
@@ -140,7 +141,7 @@ const I18N = {
       scroll: "Scrollen", scrollDo: "zoomen",
       click: "Klicken", clickDo: "Infos zu Sehenswürdigkeiten (Gebäude, Beschriftungen und Pins mit {i})",
       keySearch: "suchen", keyLabels: "Beschriftungen", keyFlood: "Flutlicht (Auto, An, Aus)", keyMinimap: "Minikarte",
-      keyNight: "Tag und Nacht", keyClock: "Dorfuhr", keyInfo: "Infos zur Sehenswürdigkeit nahe der Bildmitte",
+      keyNight: "Tag und Nacht", keyPlanes: "Flugzeuge", keyClock: "Dorfuhr", keyInfo: "Infos zur Sehenswürdigkeit nahe der Bildmitte",
       keyReset: "Ansicht zurücksetzen", keyHelp: "diese Hilfe", keyEsc: "Fenster schließen",
       data: "Daten",
       build: "Modell",
@@ -150,6 +151,7 @@ const I18N = {
       // meta.attribution (from the build) comes first; it's German already.
       terms: { "©": "(c)" }, // the pixel UI writes (c)
       transit: "Fahrplan: Transitous, DELFI",
+      air: "Flugzeuge: Positionen von adsb.lol (ODbL), Routen und Flugzeugdaten von adsbdb (Routen: David Taylor, Jim Mason), Fotos von airport-data.com (Fotograf je Bild)",
       weather: "Wetter: Open-Meteo",
       fixtures: "Spielplan: fussball.de",
       wiki: "Sehenswürdigkeiten: Texte aus der Wikipedia (CC BY-SA 4.0), Daten aus Wikidata (CC0), Fotos von Wikimedia Commons (Lizenz auf der jeweiligen Dateiseite)",
@@ -170,6 +172,12 @@ const I18N = {
       in: "in {n} min", now: "jetzt", ledNow: "jetzt", cancelled: "fällt aus",
       source: "Fahrplandaten", noRealtime: "ohne Echtzeit",
       towards: "Richtung {dir}", otherSide: "Gegenseite", otherSideTitle: "Abfahrten von der anderen Straßenseite",
+    },
+    air: {
+      kicker: "Flug", loading: "Route wird geladen…", noRoute: "Route unbekannt",
+      type: "Flugzeug", reg: "Kennzeichen", alt: "Höhe", speed: "Geschwindigkeit", track: "Richtung",
+      photoBy: "Foto:", photoAlt: "Foto des Flugzeugs von {what}",
+      gone: "außer Sicht", live: "Live-Daten", routeSrc: "Route",
     },
     lm: {
       close: "Schließen", closeTitle: "Schließen (Esc)",
@@ -283,6 +291,7 @@ const I18N = {
       minimap: "Minimap",
       daynight: "Day and night", daynightToast: "Day and night lighting", alwaysDay: "Always day",
       weather: "Live weather",
+      planes: "Planes", planesOn: "Planes: on", planesOff: "Planes: off",
       sound: "Key sounds",
       view: "View", language: "Language",
     },
@@ -295,7 +304,7 @@ const I18N = {
       scroll: "Scroll", scrollDo: "zoom",
       click: "Click", clickDo: "landmark info (buildings, labels and pins marked {i})",
       keySearch: "search", keyLabels: "labels", keyFlood: "floodlights (auto, on, off)", keyMinimap: "minimap",
-      keyNight: "day and night lighting", keyClock: "clock panel", keyInfo: "info on the landmark nearest the centre",
+      keyNight: "day and night lighting", keyPlanes: "planes overhead", keyClock: "clock panel", keyInfo: "info on the landmark nearest the centre",
       keyReset: "reset view", keyHelp: "this help", keyEsc: "close panels",
       data: "Data",
       build: "Build",
@@ -305,6 +314,7 @@ const I18N = {
       // Applied to meta.attribution, which the build writes in German.
       terms: { "Geodaten": "Geodata", "Karte": "Map data", "OpenStreetMap-Mitwirkende": "OpenStreetMap contributors", "©": "(c)" },
       transit: "Timetable: Transitous, DELFI",
+      air: "Planes: positions from adsb.lol (ODbL), routes and aircraft data from adsbdb (routes: David Taylor, Jim Mason), photos from airport-data.com (photographer on each)",
       weather: "Weather: Open-Meteo",
       fixtures: "Fixtures: fussball.de",
       wiki: "Landmark texts: Wikipedia (CC BY-SA 4.0); data: Wikidata (CC0); photos: Wikimedia Commons (licence on each file page)",
@@ -325,6 +335,12 @@ const I18N = {
       in: "in {n} min", now: "now", ledNow: "now", cancelled: "cancelled",
       source: "Timetable data", noRealtime: "no realtime",
       towards: "towards {dir}", otherSide: "Other side", otherSideTitle: "Departures from the other side of the street",
+    },
+    air: {
+      kicker: "Flight", loading: "Loading route…", noRoute: "Route unknown",
+      type: "Aircraft", reg: "Registration", alt: "Altitude", speed: "Speed", track: "Heading",
+      photoBy: "Photo:", photoAlt: "Photo of the aircraft flying {what}",
+      gone: "out of sight", live: "Live data", routeSrc: "Route",
     },
     lm: {
       close: "Close", closeTitle: "Close (Esc)",

@@ -1,0 +1,40 @@
+/* Plane popover (features/air/popover.js): the landmark popover's shell
+   (.lm-pop: slab, close key, arrow, facts table) with a dark panel band for
+   the airline and flight number, a big route row, a 16:9 photo and the
+   live facts. Mobile: a bottom sheet like the stop popover. */
+.air-pop { width: 340px; }
+.air-pop .lm-head { padding: 0; border-bottom: 2px solid var(--px-ink); }
+.ap-band { display: flex; align-items: center; gap: 10px; min-height: 60px; box-sizing: border-box; padding: 8px 62px 8px 12px; background: #3e4a63; color: var(--px-cream); }
+.ap-glyph { flex: none; line-height: 0; color: var(--px-active); }
+.ap-glyph svg { width: 32px; height: 28px; }
+.ap-titles { min-width: 0; }
+.ap-kicker { font: var(--px-caps); letter-spacing: 1px; text-transform: uppercase; color: #c9cfdd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.air-pop h2 { margin: 2px 0 0; font: 400 34px/28px var(--px-font-num); letter-spacing: 1px; color: var(--px-cream); }
+
+.ap-route { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 8px; margin: 2px 0 10px; }
+.ap-end { display: flex; flex-direction: column; min-width: 0; }
+.ap-end:last-child { align-items: flex-end; text-align: right; }
+.ap-end b { font: 400 40px/32px var(--px-font-num); letter-spacing: 1px; }
+.ap-end small { font-size: 12px; color: var(--px-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ap-arrow { line-height: 0; padding-top: 6px; }
+.ap-arrow svg { width: 32px; height: 28px; }
+.ap-route-msg { margin: 2px 0 10px; padding: 8px 10px; border: 2px dashed var(--px-cream-side); font-size: 14px; }
+
+.ap-fig { margin: 0 0 4px; }
+.ap-photo { display: block; border: 2px solid var(--px-ink); overflow: hidden; background: var(--px-paper-inset); aspect-ratio: 16 / 9; }
+.ap-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ap-credit { margin: 4px 0 0; font-size: 12px; color: var(--px-muted); }
+.ap-facts small { font-size: 12px; color: var(--px-muted); }
+.ap-gone { margin: 8px 0 0; padding: 6px 10px; border: 2px solid var(--px-ink); background: var(--px-active); font: 600 14px/1.2 var(--px-font-ui); text-align: center; }
+.ap-foot { margin: 8px 0 0; font-size: 12px; line-height: 1.4; color: var(--px-muted); }
+.air-pop.ap-fading { opacity: 0; transition: opacity 1.5s steps(6); }
+
+.air-pop .sheet-handle { display: none; }
+.air-pop.as-sheet { left: 0; right: 0; bottom: 0; top: auto; z-index: 20; width: auto; max-width: none; max-height: calc(100dvh - 72px);
+  border: 0; border-top: 2px solid var(--px-ink); box-shadow: 0 -6px 0 0 var(--px-cream-side), 0 -8px 0 0 var(--px-ink), 0 -10px 20px rgba(0,0,0,.25);
+  animation: sheet-in 160ms steps(5); touch-action: pan-y; }
+.air-pop.as-sheet .sheet-handle { display: block; width: 44px; height: 6px; margin: 10px auto 8px; background: var(--px-ink); }
+.air-pop.as-sheet .lm-head { border-top: 2px solid var(--px-ink); }
+.air-pop.as-sheet .lm-close { top: 34px; }
+.air-pop.as-sheet .lm-body { padding-bottom: 22px; }
+@media (prefers-reduced-motion: reduce) { .air-pop.as-sheet { animation: none; } .air-pop.ap-fading { transition: none; } }

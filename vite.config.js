@@ -4,6 +4,7 @@
 // pipeline/build.py (write_preview) fills with meta, view and voxel data.
 import { createReadStream, existsSync } from "node:fs";
 import { resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
@@ -24,6 +25,21 @@ const serveBuildData = {
   },
 };
 
+// Dev only: /api/* through the deploy's Worker (worker/index.js), run in
+// Node (no edge cache there), so the planes work without wrangler.
+const serveApi = {
+  name: "ow-api",
+  configureServer(server) {
+    server.middlewares.use("/api", async (req, res) => {
+      const worker = (await import(pathToFileURL(resolve(import.meta.dirname, "worker/index.js")).href)).default;
+      const r = await worker.fetch(new Request(`http://${req.headers.host}${req.originalUrl}`, { method: req.method }), {}, { waitUntil() {} });
+      res.statusCode = r.status;
+      r.headers.forEach((v, k) => res.setHeader(k, v));
+      res.end(Buffer.from(await r.arrayBuffer()));
+    });
+  },
+};
+
 // Build only: Rybbit analytics (self-hosted, cookieless). Kept out of dev so
 // local reloads don't count as visits.
 const RYBBIT_SITE_ID = "2a245f86337d";
@@ -40,7 +56,7 @@ const analytics = {
 export default defineConfig({
   root: "web",
   build: { outDir: "dist", emptyOutDir: true, target: "es2022", modulePreload: { polyfill: false }, reportCompressedSize: false },
-  plugins: [viteSingleFile(), serveBuildData, analytics],
+  plugins: [viteSingleFile(), serveBuildData, serveApi, analytics],
   // button-sounds does `import("howler").then(({ Howl }) => ...)`. Pre-bundled
   // together, the dep optimizer gave that dynamic import only a default export (howler
   // is CommonJS), Howl is undefined and the library swallows the error: no

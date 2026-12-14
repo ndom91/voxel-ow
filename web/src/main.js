@@ -9,6 +9,7 @@ import { frameCount, invalidate, life, onFrame, renderRequested, rendered, runFr
 import { N, heightAt, heightRange, initGrid } from "./core/grid.js";
 import { createClicks } from "./clicks.js";
 import { createLabels, labelFontReady } from "./labels.js";
+import { setupAir } from "./features/air/index.js";
 import { setupBuses } from "./features/buses/index.js";
 import { setupTraffic } from "./features/traffic/index.js";
 import { setupProps } from "./features/props/index.js";
@@ -158,15 +159,17 @@ async function main() {
   };
   ctx.matchday = optional("matchday", () => setupMatchday(ctx));
   ctx.snow = optional("snow", () => setupSnow(ctx)); // reads the ground layer, before it goes below
+  ctx.air = optional("air", () => setupAir(ctx)); // planes overhead (live, via the Worker's /api/air)
   ctx.buses = optional("buses", () => setupBuses(ctx));
   ctx.traffic = optional("traffic", () => setupTraffic(ctx)); // cars and pedestrians (meta.ways)
   ctx.props = optional("props", () => setupProps(ctx)); // parked cars, benches, post boxes (close zoom)
   if (ctx.props) optional("parked-cars", () => ctx.traffic?.setObstacles(ctx.props.parked)); // walkers step round them
   ctx.landmarks = optional("landmarks", () => setupLandmarks(ctx)); // before the UI: search uses it
   ctx.follow = optional("follow", () => setupFollow(ctx)); // follow a bus or car; before the UI (its chip is a HUD box)
-  // Who gets a click on the map, first hit wins: vehicles (buses, cars),
-  // then bus stops, then landmarks.
+  // Who gets a click on the map, first hit wins: planes, vehicles (buses,
+  // cars), then bus stops, then landmarks.
   clicks.use([
+    ctx.air?.picker,
     ctx.follow?.picker,
     ctx.buses?.stopPicker,
     ctx.landmarks?.picker,
@@ -201,7 +204,7 @@ async function main() {
   if (new URLSearchParams(location.search).has("debug")) {
     window.owViewer = {
       meta, N, L, clock, renderer, scene, cam: nav.cam, controls: nav.controls, lighting, weather,
-      matchday: ctx.matchday, snow: ctx.snow, buses: ctx.buses, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
+      matchday: ctx.matchday, snow: ctx.snow, buses: ctx.buses, air: ctx.air, landmarks: ctx.landmarks, terrain, statsData: ctx.stats,
       get stats() { return statsLine; },
       homeView: nav.homeView, getView: nav.getView, setView: nav.setView, flyTo: nav.flyTo, footprint: nav.footprint, zoomFor: nav.zoomFor, heightAt,
       get settings() { return settings.values; },

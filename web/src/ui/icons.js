@@ -17,6 +17,8 @@ Object.assign(BY_NAME, {
   "x/arrow": svg8(7, 5, '<path d="M4 0h1v1h1v1h1v1h-1v1h-1v1h-1v-1h1v-1h-5v-1h5v-1h-1z"/>'),
   // Postcard: a card with the stamp in its top-right corner and two text lines.
   "x/postcard": svg8(10, 8, '<path d="M0 0h10v8h-10zM1 1v6h8v-6z"/><rect x="6" y="2" width="2" height="2"/><rect x="2" y="3" width="3" height="1"/><rect x="2" y="5" width="5" height="1"/>'),
+  // Plane seen from above, nose right: the plane popover and the Flugzeuge key.
+  "x/plane": svg8(8, 7, '<rect x="3" y="0" width="1" height="1"/><rect x="3" y="1" width="1" height="1"/><rect x="4" y="1" width="1" height="1"/><rect x="0" y="2" width="1" height="1"/><rect x="3" y="2" width="1" height="1"/><rect x="4" y="2" width="1" height="1"/><rect x="5" y="2" width="1" height="1"/><rect x="0" y="3" width="1" height="1"/><rect x="1" y="3" width="1" height="1"/><rect x="2" y="3" width="1" height="1"/><rect x="3" y="3" width="1" height="1"/><rect x="4" y="3" width="1" height="1"/><rect x="5" y="3" width="1" height="1"/><rect x="6" y="3" width="1" height="1"/><rect x="7" y="3" width="1" height="1"/><rect x="0" y="4" width="1" height="1"/><rect x="3" y="4" width="1" height="1"/><rect x="4" y="4" width="1" height="1"/><rect x="5" y="4" width="1" height="1"/><rect x="3" y="5" width="1" height="1"/><rect x="4" y="5" width="1" height="1"/><rect x="3" y="6" width="1" height="1"/>'),
   "x/pointer": svg8(10, 6, '<path d="M0 0h10v2h-2v2h-2v2h-2v-2h-2v-2h-2z"/>'),
   // Follow mode: the prompt's yes key (ui/close's stroke, as a tick) and
   // the chip's eye.
