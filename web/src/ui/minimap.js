@@ -94,13 +94,11 @@ function clipToSquare(poly, lo, hi) {
 
 // Compass needle, the designer's 7×14 pixel art: a red north half and an
 // ink south half (rows 1,1,3,3,5,5,7 | 7,5,5,3,3,1,1 wide) with a cream
-// hub, plus a 3×5 "N" one pixel beyond the red tip. 16 frames, 22.5° apart,
+// hub; no "N" letter, the red tip reads as north. 16 frames, 22.5° apart,
 // drawn once: each pixel centre is tested against the needle's diamond
 // (|x| <= 3.5 - |y| / 2, |y| < 7, in needle pixels from its middle), which
-// gives the art exactly at 0° and clean steps at the other angles; the N
-// stays upright and travels with the tip. Needle plus N (7×20) turn about
-// their middle, so every frame fits the 20×20 key face.
-const N_GLYPH = ["X.X", "XXX", "XXX", "XXX", "X.X"];
+// gives the art exactly at 0° and clean steps at the other angles. The
+// needle turns about the middle of the 20×20 key face.
 const RED = [0xd4, 0x65, 0x4a, 255], INK_RGB = [0x2f, 0x34, 0x47, 255], CREAM_RGB = [0xf4, 0xef, 0xe3, 255];
 const FRAME = 20, FRAMES = 16;
 function compassSheet() {
@@ -110,18 +108,14 @@ function compassSheet() {
   const put = (k, x, y, rgb) => { if (x >= 0 && x < FRAME && y >= 0 && y < FRAME) img.data.set(rgb, (y * c.width + k * FRAME + x) * 4); };
   for (let k = 0; k < FRAMES; k++) {
     const a = (k * 2 * Math.PI) / FRAMES, sin = Math.sin(a), cos = Math.cos(a); // clockwise from up
-    // The middle (a pixel centre in x, a pixel edge in y); the needle's
-    // middle 3 px south of it, the N's 7.5 px north.
-    const mx = FRAME / 2 - 0.5, my = FRAME / 2;
-    const nx = mx - 3 * sin, ny = my + 3 * cos;
+    // The middle: a pixel centre in x, a pixel edge in y.
+    const nx = FRAME / 2 - 0.5, ny = FRAME / 2;
     for (let y = 0; y < FRAME; y++) for (let x = 0; x < FRAME; x++) {
       const dx = x + 0.5 - nx, dy = y + 0.5 - ny;
       const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos; // needle frame, y towards the tail
       if (Math.abs(ly) >= 7 || Math.abs(lx) > 3.5 - Math.abs(ly) / 2 + 1e-6) continue;
       put(k, x, y, Math.abs(lx) < 0.5 + 1e-6 && Math.abs(ly) <= 1 ? CREAM_RGB : ly < 0 ? RED : INK_RGB);
     }
-    const gx = Math.round(mx + 7.5 * sin - 1.5), gy = Math.round(my - 7.5 * cos - 2.5);
-    N_GLYPH.forEach((row, r) => [...row].forEach((ch, q) => { if (ch === "X") put(k, gx + q, gy + r, INK_RGB); }));
   }
   g.putImageData(img, 0, 0);
   return c;

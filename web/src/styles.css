@@ -292,7 +292,9 @@ dl.keys dd { margin: 0; }
   #weatherText { display: none; }
   .clock-slab .chev { width: 30px; height: 30px; }
 
-  .bus-slab { height: 56px; min-height: 0; gap: 10px; padding: 4px 10px; overflow: hidden; }
+  /* 59 px: with its 7 px extrusion the left column ends level with the
+     minimap (132 px + its 10 px extrusion). */
+  .bus-slab { height: 59px; min-height: 0; gap: 10px; padding: 4px 10px; overflow: hidden; }
   .bus-text { flex-direction: column; align-items: stretch; gap: 2px; }
   .bus-label .long { display: inline; }
   .bus-label .short { display: none; }
@@ -300,9 +302,9 @@ dl.keys dd { margin: 0; }
   .match-slab { font-size: 13px; }
   .match-slab .lbl { display: none; }
 
-  .mm-frame { padding: 6px 4px; }
+  .mm-frame { padding: 4px; }
   .mm-window { width: 100px; height: 116px; }
-  .mm-north { left: 10px; top: 12px; }
+  .mm-north { left: 10px; top: 10px; }
   .mm-north::before { content: ""; position: absolute; inset: -12px; } /* 44x44 to tap */
 
   .bl { left: 12px; right: 72px; }
