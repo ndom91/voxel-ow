@@ -1,12 +1,12 @@
 // Advent (the winter board's item 5): a few lit houses and the village tree
 // by the fountain beside St. Stephanus, only from the 1st Advent Sunday to
-// 6 January (core/season.js). Small-town Germany: a bit under one house in three
+// 6 January (core/season.js). Small-town Germany: a bit over one house in three
 // shows something, most of it small.
 //
 // - Houses (door runs in the flags layer, props/place.js doorRuns), each
 //   hashed into one of: string lights under the street-facing eave (EAVE),
 //   a Herrnhut star or a candle arch in one street window (WINDOW), or a lit
-//   conifer or bush within 6 m of the door (GARDEN). Eaves and windows come
+//   conifer or bush within 8 m of the door (GARDEN). Eaves and windows come
 //   from the house tile (straight walls, meta.tiles) where the house has one,
 //   else from the world layers; read once at setup, before data.js drops the
 //   tile bytes. A gable door wall takes the long-side eave nearest a road.
@@ -43,9 +43,9 @@ import { DI, DJ, doorRuns, hash } from "./props/place.js";
 import { trafficMaterial } from "./traffic/index.js";
 
 // ---- shares, colours, times
-// Of all houses: eave 12%, window 13%; garden: 60% of the rest that have a
-// bush by the door (about one in eight; no spruce stands that close), so about 5%.
-const SHARE = { eave: 0.12, window: 0.13, garden: 0.6 };
+// Of all houses: eave 18%, window 13%; garden: 90% of the rest that have a
+// bush near the door (no spruce stands that close).
+const SHARE = { eave: 0.18, window: 0.13, garden: 0.9 };
 const EAVE_WARM = 0.75; // eave houses in warm white; the rest multicolour
 const STAR_SHARE = 0.5; // window houses with a Herrnhut star; the rest a candle arch
 const WARM = [255, 210, 140];
@@ -61,7 +61,7 @@ const TREE_OFF = 1; // the village tree: dusk to 01:00, 06:00 to sunrise
 // Sizes (m).
 const BULB_M = 0.25, BULB_STEP_M = 0.5, SAG_M = 0.08, HOOK_M = 1.5;
 const EAVE_MAX_M = 14; // longest string of lights per house
-const GARDEN_M = 6, GARDEN_MAX = 26; // tree or bush within this of the door; bulbs on it
+const GARDEN_M = 8, GARDEN_MAX = 26; // tree or bush within this of the door; bulbs on it
 const GLOW_SIZE = [0, 0.8, 1.8], GLOW_MIN_PX = [0, 5, 8]; // glow points (m, at least px): bulbs, window stars and candles
 const STAR_GLOW_M = 3.2, TREE_HALO_M = 11;
 // Zoom gate for the house lights: screen px per grid cell, with hysteresis.
