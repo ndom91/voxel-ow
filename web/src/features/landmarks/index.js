@@ -14,8 +14,6 @@ import { bindKey, onEscape } from "../../ui/keys.js";
 import { createPicker, decodeFootprint, inFootprint } from "./pick.js";
 import { createPopover } from "./popover.js";
 
-const CLICK_PX = { mouse: 5, pen: 8, touch: 12 }; // more movement than this is a drag
-
 // Label category of a landmark without a POI label.
 function landmarkCat(m) {
   if (m.kind === "church" || m.kind === "chapel") return "church";
@@ -130,8 +128,8 @@ function straightShell(f, meta, L, picker) {
   return g;
 }
 
-/** -> { searchEntries, openFor(entry) } or null without landmarks. */
-export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
+/** -> { picker, searchEntries, openFor(entry) } or null without landmarks. */
+export function setupLandmarks({ meta, L, scene, labels, nav, renderer, clicks }) {
   const { cam } = nav;
   const canvas = renderer.domElement;
   const items = (meta.landmarks || []).map((d) => ({ ...d, mask: decodeFootprint(d.fp), labels: d.labels || [], marks: [], hl: null }));
@@ -217,39 +215,13 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
   }
   const pop = createPopover(cam, paint);
 
-  // ---- input. Presses are tracked on the window (capture) so the popover
-  // closes on a click outside it, decided on release: a click or tap on a
-  // landmark switches to it, a click elsewhere (map or another panel) closes,
-  // and a drag (rotating, panning, pinching) leaves it alone.
-  const down = new Map();
-  let multi = false, ptr = null, pickDue = false;
-  const opts = { capture: true, signal };
+  // ---- input. Clicks come through the ordered map pickers (clicks.js,
+  // main.js): the picker below opens a landmark, or closes the popover when
+  // the click went elsewhere. A press only clears the hover here.
+  let ptr = null, pickDue = false;
   addEventListener("pointerdown", (e) => {
-    if (!e.isTrusted || pop.contains(e.target)) return; // untrusted: a label's press passed on to the map
-    const lm = ownerOf(e.target);
-    down.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, onMap: e.target === canvas || !!lm, lm, button: e.button, open: pop.open });
-    if (down.size > 1) multi = true;
-    if (hover) { hover = null; paint(); }
-  }, opts);
-  addEventListener("pointermove", (e) => {
-    const p = down.get(e.pointerId);
-    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > (CLICK_PX[e.pointerType] ?? 6)) p.moved = true;
-  }, opts);
-  const lift = (e) => {
-    const p = down.get(e.pointerId);
-    down.delete(e.pointerId);
-    const wasMulti = multi;
-    if (!down.size) multi = false;
-    if (!p || e.type === "pointercancel" || p.moved || wasMulti || performance.now() - p.t > 700) return;
-    // Elsewhere: close, unless the press itself opened one (a search result).
-    if (!p.onMap) { if (pop.open && pop.open === p.open && !pop.contains(e.target)) pop.hide(false); return; }
-    if (p.button > 0) return; // right/middle click: pan, leave things as they are
-    const m = p.lm || pickAt(e.clientX, e.clientY);
-    if (m) pop.show(m, { at: [e.clientX, e.clientY] });
-    else pop.hide(false);
-  };
-  addEventListener("pointerup", lift, opts);
-  addEventListener("pointercancel", lift, opts);
+    if (e.isTrusted && hover && !pop.contains(e.target)) { hover = null; paint(); }
+  }, { capture: true, signal });
   canvas.addEventListener("pointermove", (e) => {
     if (e.pointerType === "mouse" && !e.buttons) { ptr = [e.clientX, e.clientY]; pickDue = true; }
   });
@@ -274,7 +246,7 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
   // open popover's position.
   on("view", () => { pickDue = true; });
   onFrame(() => {
-    if (ptr && !down.size && pickDue) {
+    if (ptr && !clicks?.pressing && pickDue) {
       pickDue = false;
       const m = pickAt(ptr[0], ptr[1]);
       if (m !== hover) { hover = m; paint(); }
@@ -283,6 +255,15 @@ export function setupLandmarks({ meta, L, scene, labels, nav, renderer }) {
   });
 
   return {
+    /** Map picker (clicks.js): a landmark's label or building. */
+    picker: {
+      own: ownerOf,
+      pick: pickAt,
+      open: (m, at) => pop.show(m, { at }),
+      close: () => pop.hide(false),
+      current: () => pop.open,
+      contains: (node) => pop.contains(node),
+    },
     // Search: the pins' landmarks (the others are found by their labels).
     searchEntries: items.filter((m) => m.pin).map((m) => ({ text: m.searchText, kind: "sight", cat: m.pin.spec.cat, x: m.x, y: m.y, alias: `${addressOf(m) || ""} sehenswuerdigkeit denkmal`, landmark: m.id })),
     /** Open the landmark a search result points at (by id, or by its label). */

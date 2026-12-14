@@ -1,0 +1,35 @@
+/* Follow mode (follow.js): the "Folgen?" bubble over a vehicle (the landmark
+   popover's shell, .lm-pop) and the chip while following. */
+.fl-pop { width: auto; min-width: 216px; max-width: min(300px, calc(100vw - 28px)); }
+.fl-pop .lm-close { display: none; }
+.fl-pop .lm-head { padding: 10px 12px 8px; }
+.fl-title { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font: 700 16px/1.15 var(--px-font-ui); }
+.fl-title .sp-line { min-width: 0; }
+.fl-dest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-arrow { color: var(--px-ink); }
+.fl-next { margin: 5px 0 0; font-size: 13px; line-height: 16px; color: var(--px-muted); }
+.fl-pop .lm-body { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px 18px; overflow: visible; }
+.fl-ask { font: 700 18px/1 var(--px-font-ui); }
+.fl-keys { display: flex; gap: 10px; }
+.fl-yes { --face: var(--px-on); --side: var(--px-on-side); }
+.fl-no { --face: var(--px-bus); --side: var(--px-bus-side); }
+
+/* The chip: top centre between the clock column and the minimap; under
+   the minimap where that gap is too narrow; above the bottom row on phones. */
+.follow-chip { --d: 7px; position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  max-width: calc(100vw - 840px); padding: 6px 8px 14px 12px; pointer-events: auto; }
+.follow-chip .fl-eye { color: var(--px-ink); }
+.follow-chip .fl-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.follow-chip .fl-title { font-size: 15px; white-space: nowrap; overflow: hidden; }
+.follow-chip .fl-sub { font-size: 13px; line-height: 16px; color: var(--px-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.follow-chip .fl-sub:empty { display: none; }
+.follow-chip .fl-rot { flex: none; height: 44px; padding: 0 10px; font: 600 14px var(--px-font-ui); white-space: nowrap; }
+@media (min-width: 600px) and (max-width: 1239px) {
+  .follow-chip { left: auto; right: 12px; top: 254px; transform: none; max-width: calc(100vw - 424px); }
+}
+@media (max-width: 599px) {
+  .follow-chip { left: 12px; right: 12px; top: auto; bottom: 92px; transform: none; max-width: none; }
+  .follow-chip .fl-text { flex: 1; }
+  .follow-chip .fl-rot { padding: 0 8px; font-size: 13px; }
+  body.search-active .follow-chip { display: none; }
+}

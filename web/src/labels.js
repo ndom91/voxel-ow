@@ -277,11 +277,27 @@ export function createLabels(meta, scene) {
       }
       if (ok !== p.shown) { p.shown = ok; p.el.classList.toggle("on", ok); }
       if (!ok) continue;
+      p.dx = left - Math.round(((anchor.x + 1) / 2) * W); // kept by track()
       const at = `${left},${top},${px}`;
       if (at === p.at) continue;
       p.at = at;
       p.el.style.transform = `translate(${left}px, ${top}px)`;
       p.ptr.style.left = `${px}px`;
+    }
+  }
+
+  // Between throttled layouts: the shown labels ride along with their
+  // anchors, keeping the side layout() picked (no collision checks).
+  function track(cam) {
+    const W = innerWidth, H = innerHeight;
+    for (const p of pois) {
+      if (!p.shown) continue;
+      anchor.copy(p.pos).project(cam);
+      const ax = Math.round(((anchor.x + 1) / 2) * W), ay = Math.round(((1 - anchor.y) / 2) * H);
+      const left = ax + p.dx, top = ay - p.h, at = `${left},${top},${-p.dx - PTR_W / 2}`;
+      if (at === p.at) continue;
+      p.at = at;
+      p.el.style.transform = `translate(${left}px, ${top}px)`;
     }
   }
 
@@ -291,12 +307,19 @@ export function createLabels(meta, scene) {
     // Streets are 16 font pixels tall. Below one screen px per font pixel
     // the pixel font turns to mush, so they're hidden.
     for (const o of streets) o.visible = o.userData.hWorld * pxPerUnit >= 16;
-    if (layoutDue) { layoutDue = false; layout(cam, pxPerUnit * U); }
+    if (!layoutDue) return;
+    const now = performance.now();
+    if (now - lastLayout >= minGap) { layoutDue = false; lastLayout = now; layout(cam, pxPerUnit * U); }
+    else track(cam);
   }
+  let minGap = 0, lastLayout = -Infinity;
 
   return {
     group, root, update, add,
     addObstacles(fn) { obstacles.push(fn); layoutDue = true; },
+    /** At most one full layout per ms (follow mode moves the view every
+     *  frame); in between, shown labels only move with their places. 0: off. */
+    throttle(ms) { minGap = ms; layoutDue = true; },
     /** The place label of meta.labels[k] (undefined for streets). */
     poi: (k) => byIndex.get(k),
     get visible() { return visible; },

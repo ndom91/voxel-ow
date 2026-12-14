@@ -73,6 +73,14 @@ const I18N = {
       next: "Nächster Bus: {line} nach {dest}, {time} Uhr ab {stop}",
       open: ". Ein Klick zeigt die Abfahrten dort.",
     },
+    follow: {
+      car: "Auto", ask: "Folgen?", yes: "Folgen", no: "Nicht folgen",
+      next: "Nächster Halt: {stop}", nextIn: "{stop} in {n} min", nextNow: "{stop}, gleich", atStop: "Hält an: {stop}",
+      chip: "Folge {name}", chipCar: "Folge Auto",
+      rotate: "Mitdrehen", rotateTitle: "Ansicht dreht mit dem Fahrzeug",
+      stop: "Nicht mehr folgen (Esc)",
+      ended: "Fahrt beendet", carGone: "Das Auto hat das Dorf verlassen",
+    },
     search: {
       placeholder: "Straße, Haltestelle oder Ort",
       aria: "Orte suchen", list: "Orte", title: "Suchen (/)",
@@ -219,6 +227,14 @@ const I18N = {
       none: "No departures soon",
       next: "Next bus: {line} to {dest} at {time} from {stop}",
       open: ". Click to see the departures there.",
+    },
+    follow: {
+      car: "Car", ask: "Follow?", yes: "Follow", no: "Don't follow",
+      next: "Next stop: {stop}", nextIn: "{stop} in {n} min", nextNow: "{stop}, now", atStop: "At {stop}",
+      chip: "Following {name}", chipCar: "Following car",
+      rotate: "Rotate with", rotateTitle: "Turn the view with the vehicle",
+      stop: "Stop following (Esc)",
+      ended: "Trip ended", carGone: "The car has left the village",
     },
     search: {
       placeholder: "Search a street, stop or place",

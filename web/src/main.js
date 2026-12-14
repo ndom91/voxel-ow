@@ -7,11 +7,13 @@ import { loadBuild } from "./core/data.js";
 import { on } from "./core/events.js";
 import { frameCount, invalidate, life, onFrame, renderRequested, rendered, runFrameHooks, signal } from "./core/frame.js";
 import { N, heightAt, heightRange, initGrid } from "./core/grid.js";
+import { createClicks } from "./clicks.js";
 import { createLabels, labelFontReady } from "./labels.js";
 import { setupBuses } from "./features/buses/index.js";
 import { setupTraffic } from "./features/traffic/index.js";
 import { setupProps } from "./features/props/index.js";
 import { setupLamps } from "./features/lamps.js";
+import { setupFollow } from "./features/follow.js";
 import { setupLandmarks } from "./features/landmarks/index.js";
 import { setupMatchday } from "./features/matchday.js";
 import { setupSnow } from "./features/snow.js";
@@ -115,6 +117,9 @@ async function main() {
     if (precip.obj.visible || precipShown) draw = true; // animated, plus one frame to clear it
     precipShown = precip.obj.visible;
     runFrameHooks(t);
+    // Follow mode moves the camera after the vehicles moved this frame; the
+    // shadow fit and the labels catch up before the draw.
+    if (nav.stepFollow(t)) { lighting.fit(nav.cam); labels.update(nav.cam, nav.pxPerUnit()); }
     if (draw || renderRequested()) renderNow();
     else terrain.idle(renderer); // uploads geometry of other LOD levels
   }
@@ -127,7 +132,9 @@ async function main() {
     }
   });
 
-  const ctx = { meta, view, L, scene, renderer, mat, geo: meta.geo, labels, lighting, lamps, clock, settings, weather, nav };
+  // Map clicks go to an ordered list of pickers (set below, after the features).
+  const clicks = createClicks(renderer.domElement);
+  const ctx = { meta, view, L, scene, renderer, mat, geo: meta.geo, labels, lighting, lamps, clock, settings, weather, nav, clicks };
   ctx.capture = () => { renderNow(); return renderer.domElement; }; // canvas readable until this task ends
   // One frame at `scale` × the pixel ratio (postcards), handed to draw(canvas)
   // in the same task; then the normal ratio is restored and redrawn before
@@ -156,6 +163,14 @@ async function main() {
   ctx.props = optional("props", () => setupProps(ctx)); // parked cars, benches, post boxes (close zoom)
   if (ctx.props) optional("parked-cars", () => ctx.traffic?.setObstacles(ctx.props.parked)); // walkers step round them
   ctx.landmarks = optional("landmarks", () => setupLandmarks(ctx)); // before the UI: search uses it
+  ctx.follow = optional("follow", () => setupFollow(ctx)); // follow a bus or car; before the UI (its chip is a HUD box)
+  // Who gets a click on the map, first hit wins: vehicles (buses, cars),
+  // then bus stops, then landmarks.
+  clicks.use([
+    ctx.follow?.picker,
+    ctx.buses?.stopPicker,
+    ctx.landmarks?.picker,
+  ]);
 
   // Stats: quads of the full-detail scene, MB of all LOD levels, load and
   // mesh time to the first frame's geometry; final once every level is in.
@@ -200,6 +215,9 @@ async function main() {
       setSnowCover: (c) => weather.setCover(c),
       invalidate, capture: ctx.capture, captureHi: ctx.captureHi, onFrame,
       get postcard() { return ctx.postcard; },
+      /** Follow a vehicle without the prompt: ("bus", tripId) | ("car", uid); -> started? follow.api: prompt, stop, state. */
+      follow: Object.assign((kind, id) => ctx.follow?.start(kind, id) ?? false, { get api() { return ctx.follow; } }),
+      traffic: ctx.traffic,
       dispose() { life.abort(); renderer.setAnimationLoop(null); renderer.dispose(); },
     };
   }
