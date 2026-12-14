@@ -525,6 +525,68 @@ def street_wall(bid: np.ndarray, k: int, ci: np.ndarray, cj: np.ndarray, s: np.n
     return out
 
 
+SOLAR_MIN_M2 = 4  # smallest panel block kept
+SOLAR_MAX_SHARE = 0.7  # a slope darker than this all over is in shade, not panelled
+# The DOP20 flight's sun (compass degrees): SW-facing roof cells are the
+# brightest (mean 191), NE-facing the darkest (104). Roof facing away from it
+# is dark and bluish all over, so panels are only looked for on the rest.
+DOP_SUN_AZ = 225
+
+
+def solar_cells(cols: np.ndarray, bright: np.ndarray, ci: np.ndarray, cj: np.ndarray,
+                top: np.ndarray, ang: float, res: float) -> np.ndarray:
+    """Which cells of a pitched roof are solar panels: clearly darker than
+    the rest of their own slope, blue-tinted, not facing away from the sun,
+    in solid blocks. Judged per slope because the shaded slope of a roof is
+    darker and bluer in the DOP all over; against the sunlit half it passed
+    as panels on half the houses."""
+    # The two slopes: the sign of the roof's height gradient across the
+    # footprint's short axis (grid i east, j north); flat ridge cells go by
+    # which side of the middle they are on.
+    sx, sy = -math.sin(ang), math.cos(ang)
+    i0, j0 = ci.min(), cj.min()
+    h = top[j0 : cj.max() + 1, i0 : ci.max() + 1].astype(float)
+    if min(h.shape) < 2:  # too thin for a panel block
+        return np.zeros(len(ci), bool)
+    li, lj = ci - i0, cj - j0  # the cells in h
+    gj, gi = np.gradient(h)
+    g = gi[lj, li] * sx + gj[lj, li] * sy
+    across = (ci - ci.mean()) * sx + (cj - cj.mean()) * sy
+    side = np.where(np.abs(g) > 0.25, g > 0, across > 0)
+
+    dark = np.zeros(len(ci), bool)
+    for s in (False, True):
+        on = side == s
+        if on.any():
+            dark[on] = bright[on] < 0.62 * np.median(bright[on])
+    # Not on cells facing away from the sun (downhill, smoothed over 1.5 m,
+    # as a compass vector: east = +i, north = +j); hipped and L-shaped roofs
+    # mix facings within one slope, so this is per cell.
+    sun = math.radians(DOP_SUN_AZ)
+    w = max(3, round(1.5 / res))
+    east = -ndi.uniform_filter(gi, w)[lj, li]
+    north = -ndi.uniform_filter(gj, w)[lj, li]
+    away = east * math.sin(sun) + north * math.cos(sun) < -0.3 * np.hypot(east, north)
+    dark &= ~away & (cols[:, 2] > cols[:, 0] - 4) & (bright < 110)
+    if not dark.any():
+        return dark
+
+    # Solid blocks only: a 2x2 opening drops specks and one-cell lines, then
+    # each blob must cover SOLAR_MIN_M2 and under SOLAR_MAX_SHARE of its slope.
+    grid = np.zeros(h.shape, bool)
+    grid[lj, li] = dark
+    grid = ndi.binary_opening(grid, np.ones((2, 2), bool))
+    blobs, nblob = ndi.label(grid)
+    lab = blobs[lj, li]
+    out = np.zeros(len(ci), bool)
+    for q in range(1, nblob + 1):
+        m = lab == q
+        slope = (side == side[m][0]).sum()
+        if m.sum() * res * res >= SOLAR_MIN_M2 and m.sum() < SOLAR_MAX_SHARE * slope:
+            out |= m
+    return out
+
+
 def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
     """Roof and wall colours, window/half-timbering/door flags, chimneys."""
     grid, pal, buildings, bid = src.grid, src.pal, src.buildings, src.bid
@@ -569,10 +631,7 @@ def style_buildings(src: Sources, L: Layers) -> BuildingStyle:
         style.overhang[k] = style.ridged[k] and area >= OVERHANG_MIN_M2
         rc = np.full(len(cells), base, np.uint8)
         if b.pitched and not church:
-            # Solar panels: clearly darker than the roof and blue-tinted.
-            solar = (bright < 0.62 * lit.mean()) & (cols[:, 2] > cols[:, 0] - 4) & (bright < 110)
-            if solar.sum() * res * res >= 4:
-                rc[solar] = pal["roof_solar"]
+            rc[solar_cells(cols, bright, ci, cj, top_v, ang, res)] = pal["roof_solar"]
         L.roof[cj, ci] = rc
 
         # Walls: OSM building type first, then LoD2 function, then location.
