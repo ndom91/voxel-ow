@@ -243,8 +243,22 @@ function compose(src, shape, info) {
   const sx = ph.x + ph.w - 24 - STAMP.cols * PX, sy = ph.y + 24;
   const st = drawStamp(g, sx, sy);
   const pm = postmark(info.postDate, info.time);
+  const px = Math.round(sx - 56 - pm.width / 2), py = Math.round(sy + st.h * 0.62 - pm.height / 2);
+  // At night the ink vanishes on the dark photo: a cream halo, one
+  // decoration pixel all round, under it.
+  if (info.night) {
+    const halo = document.createElement("canvas");
+    halo.width = pm.width + 2 * PX; halo.height = pm.height + 2 * PX;
+    const h = halo.getContext("2d");
+    for (let dy = 0; dy <= 2; dy++) for (let dx = 0; dx <= 2; dx++) h.drawImage(pm, dx * PX, dy * PX);
+    h.globalCompositeOperation = "source-in";
+    h.fillStyle = CREAM;
+    h.fillRect(0, 0, halo.width, halo.height);
+    g.globalAlpha = 0.55;
+    g.drawImage(halo, px - PX, py - PX);
+  }
   g.globalAlpha = 0.7;
-  g.drawImage(pm, Math.round(sx - 56 - pm.width / 2), Math.round(sy + st.h * 0.62 - pm.height / 2));
+  g.drawImage(pm, px, py);
   g.globalAlpha = 1;
 
   // Caption slab bottom left: greeting, then the site's address. It sits on
@@ -280,7 +294,7 @@ function compose(src, shape, info) {
 // ---- the modal
 
 export function setupPostcard(ctx, share, closeShare) {
-  const { clock, captureHi } = ctx;
+  const { clock, captureHi, lighting } = ctx;
   const modal = $("postcardModal");
   const box = modal.querySelector(".pc-box");
   const stage = $("pcStage");
@@ -309,6 +323,7 @@ export function setupPostcard(ctx, share, closeShare) {
       postDate: `${d}.${m}.${y}`,
       credits: t("postcard.attribution"),
       village: villageLabel(),
+      night: (lighting?.night ?? 0) > 0.5,
     };
   }
 

@@ -450,14 +450,16 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       const e = b.appear * b.appear * (3 - 2 * b.appear);
       b.pivot.scale.setScalar(Math.max(1e-3, e));
       b.pivot.visible = e > 0.001;
-      b.label.visible = b.pivot.visible && show && pxPerM > 2.2;
+      // The plate waits until the bus has mostly grown in (and goes first as it shrinks).
+      b.label.visible = e > 0.6 && show && pxPerM > 2.2;
       if (b.label.visible) {
         b.label.position.set(b.pivot.position.x, b.y + (model.sz + 1.2 * U) * e, b.pivot.position.z);
         b.label.scale.set(b.label.userData.px[0] / ppu, b.label.userData.px[1] / ppu, 1);
-        // Hold for 150 ms before switching, so the pill doesn't blink as
-        // the bus passes roof edges.
+        // Hold for 150 ms before switching, so the plate doesn't blink as the
+        // bus passes roof edges; a new or teleported bus (clock jump) takes it
+        // at once, or its plate showed through a house for the hold.
         const hid = occluded(b.label.position);
-        if (hid === b.hid) b.hidSince = null;
+        if (hid === b.hid || b.hid === undefined || jumped) { b.hid = hid; b.hidSince = null; }
         else {
           b.hidSince ??= t;
           if (t - b.hidSince >= 150) { b.hid = hid; b.hidSince = null; }

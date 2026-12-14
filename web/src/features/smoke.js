@@ -26,6 +26,9 @@ const STEP_M = 0.25; // positions snap to this, so the puffs move like voxels
 const MIN_PX_PER_M = 2;
 const CALM = { speed: 2, dir: 225 }; // without live wind
 const COLOR = 0xb4bbd8; // the board's lavender grey
+// While it snows or the ground is white, the pale puffs vanish among the flakes:
+// a darker, greyer lavender and 20% larger then.
+const COLOR_SNOW = 0x959cbf, SIZE_SNOW = 1.2;
 const MAX_PUFFS = 4;
 
 // 0..1 from a chimney's cell: which chimneys smoke first, and their phase.
@@ -54,13 +57,16 @@ export function setupSmoke({ meta, scene, weather, nav }) {
   scene.add(mesh);
 
   // Share of chimneys smoking (0..1) and puffs per chimney, from the weather.
-  let forced = null, share = 0, puffs = 3, drift = { x: 0, z: 0 };
+  let forced = null, share = 0, puffs = 3, drift = { x: 0, z: 0 }, grow = 1;
   function fromWeather() {
     const w = weather.active, cover = weather.cover;
     const temp = w?.temp;
     const cold = Number.isFinite(temp) && temp < COLD_C ? 0.3 + 0.2 * clamp((COLD_C - temp) / 10, 0, 1) : 0;
     share = forced ?? Math.min(1, Math.max(cold, cover > 0 ? 0.3 : 0) + 0.25 * cover);
     puffs = cover > 0.5 ? 4 : 3;
+    const snowy = w?.precip === "snow" || cover > 0.5;
+    mesh.material.color.setHex(snowy ? COLOR_SNOW : COLOR);
+    grow = snowy ? SIZE_SNOW : 1;
     // Downwind (the wind comes from w.wind.dir, degrees from north): grid i
     // is east and j north, world z = -j. Metres of drift at the top.
     const wind = w?.wind && Number.isFinite(w.wind.speed) && Number.isFinite(w.wind.dir) ? w.wind : CALM;
@@ -90,7 +96,7 @@ export function setupSmoke({ meta, scene, weather, nav }) {
       for (let q = 0; q < puffs; q++) {
         const age = (s + ch.phase + q / puffs) % 1;
         // Grows from 0.6 to 1 m over the first half, shrinks to nothing over the last 40%.
-        const size = (0.6 + 0.8 * Math.min(age, 0.5)) * (age > 0.6 ? (1 - age) / 0.4 : 1) * U;
+        const size = (0.6 + 0.8 * Math.min(age, 0.5)) * (age > 0.6 ? (1 - age) / 0.4 : 1) * grow * U;
         if (size < 0.05 * U) continue;
         p.set(snap(ch.pos.x + drift.x * age), ch.pos.y + snap(age * RISE_M * U) + size / 2, snap(ch.pos.z + drift.z * age));
         m4.makeScale(size, size, size).setPosition(p);

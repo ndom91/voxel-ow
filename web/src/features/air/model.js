@@ -97,6 +97,9 @@ function voxelGeometry(V, keep) {
 export function createPlaneMeshes(unit) {
   const V = planeVoxels();
   const lambert = new MeshLambertMaterial({ vertexColors: true, fog: false });
+  // At night the scene's dim light leaves the body black against the sky: a
+  // cool moonlit glow, scaled by night, keeps its silhouette.
+  const NIGHT_GLOW = new Color(0x3a4258);
   const body = new InstancedMesh(voxelGeometry(V, (c) => c !== STRIPE), lambert, MAX_PLANES);
   const stripe = new InstancedMesh(voxelGeometry(V, (c) => c === STRIPE), lambert, MAX_PLANES);
   stripe.instanceColor = new InstancedBufferAttribute(new Float32Array(MAX_PLANES * 3).fill(1), 3);
@@ -142,6 +145,7 @@ export function createPlaneMeshes(unit) {
       n++;
       used.add(k);
       const L = lights[k], night = p.lights.night;
+      lambert.emissive.copy(NIGHT_GLOW).multiplyScalar(night);
       for (let q = 0; q < 3; q++) {
         const s = L[q];
         const on = night > 0.02 && p.scale > 0.3 && (q < 2 || p.lights.strobe > 0);
