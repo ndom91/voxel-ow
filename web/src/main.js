@@ -117,7 +117,7 @@ async function main() {
     lighting.fit(nav.cam);
     labels.update(nav.cam, ppu);
     lamps?.update(lighting.lamps, ppu);
-    precip.update(t / 1000, w, nav.controls.target, innerWidth / ppu, lighting.night, renderer.getPixelRatio());
+    precip.update(t / 1000, w, nav.cam, nav.controls.target, ppu, lighting.night, renderer.getPixelRatio());
     if (precip.obj.visible || precipShown) draw = true; // animated, plus one frame to clear it
     precipShown = precip.obj.visible;
     runFrameHooks(t);
@@ -150,7 +150,7 @@ async function main() {
     const hi = Math.max(pr, Math.min(pr * scale, cap));
     const frameAt = (r) => {
       if (r !== renderer.getPixelRatio()) renderer.setPixelRatio(r);
-      precip.update(performance.now() / 1000, weather.active, nav.controls.target, innerWidth / nav.pxPerUnit(), lighting.night, r);
+      precip.update(performance.now() / 1000, weather.active, nav.cam, nav.controls.target, nav.pxPerUnit(), lighting.night, r);
       renderNow();
     };
     try {
