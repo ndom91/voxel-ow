@@ -41,7 +41,7 @@ import { busLabel, lineColor } from "./lines.js";
 import { busGlowGeometry, busMesh, busVoxels } from "./model.js";
 import { DWELL_MS, buildRoute, distanceAt, pointAt, pose, project, queue as queuePoses, shortDest, toCell } from "./route.js";
 import { cached } from "./cache.js";
-import { liveBoards, matchBoard, notices } from "./rmv.js";
+import { boardStatus, liveBoards, matchBoard, notices } from "./rmv.js";
 import { createStopPopover } from "./stop-popover.js";
 import { makeStop } from "./stops.js";
 
@@ -347,9 +347,10 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   }
 
   const boards = liveBoards(signal, () => { tabsDue(); pop.refresh(); });
+  const rmvEnabled = viaWorker && !import.meta.env.DEV;
   const boardFor = (st) => clock.live ? boards.get(st.station) : null;
   function syncBoard() {
-    const active = viaWorker && !import.meta.env.DEV && clock.live && !document.hidden && !pop.parked;
+    const active = rmvEnabled && clock.live && !document.hidden && !pop.parked;
     boards.select(active && pop.open ? pop.open.station : null);
   }
   // Apply predictions before filtering so a late bus stays on the board.
@@ -543,14 +544,16 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // The open popover's side of the street (st.side), its direction and the other side's.
   function stopInfo(st) {
     const now = clock.ms(), side = st.side, dir = directionOf(st, side, now), otherDir = directionOf(st, 1 - side, now);
-    if (!everOk) return { state: offline ? "offline" : "loading", rows: [], now, side, dir, otherDir };
     const board = boardFor(st);
     const rows = departures(st, now, side).slice(0, 5).map((x) => ({ ...x, via: viaFor(x, st),
       notices: notices(x.rmv?.notices || [], now, [x.line]) }));
     const alerts = notices(board?.notices || [], now, st.times.filter((x) => x.side === side).map((x) => x.line));
-    const rmv = board && (alerts.length || rows.some((x) => x.rmv)) ? board.fetchedAt : null;
+    const state = !everOk ? (offline ? "offline" : "loading") : rows.length ? "ok" : "none";
+    const rmvStatus = boardStatus({ live: clock.live, enabled: rmvEnabled, unavailable: boards.unavailable(st.station),
+      board, loading: state === "loading", rows, alerts });
+    const rmv = rmvStatus === "live" ? board.fetchedAt : null;
     const endOfDay = winTo != null && dayKey.format(winTo) !== dayKey.format(now);
-    return { state: rows.length ? "ok" : "none", rows, alerts, rmv, stale: offline, endOfDay, now, side, dir, otherDir };
+    return { state, rows, alerts, rmv, rmvStatus, stale: offline, endOfDay, now, side, dir, otherDir };
   }
   // While a stop's popover is open its name label is hidden: the card
   // already names it and sits right above it.

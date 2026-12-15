@@ -33,6 +33,16 @@ export function notices(messages, now, lines) {
   return [...new Set(applicable.map((m) => m.text))];
 }
 
+// The first render precedes the request. A missing snapshot during a lookup
+// (including refresh at expiry) isn't evidence of an outage.
+export function boardStatus({ live, enabled, unavailable, board, loading, rows, alerts }) {
+  if (!live) return "simulated";
+  if (!enabled) return "noRealtime";
+  if (unavailable) return "unavailable";
+  if (!board || loading) return "checking";
+  return alerts.length || rows.some((r) => r.rmv) ? "live" : "timetable";
+}
+
 // One pending request at a time. A clock switch, hidden tab or closed
 // popover aborts it. Existing snapshots remain usable only until expiry.
 export function liveBoards(signal, changed) {
@@ -48,19 +58,21 @@ export function liveBoards(signal, changed) {
     const due = boards.get(stop)?.expiresAt || retry.get(stop) || 0;
     if (stop && !pending && due <= now) {
       const controller = pending = new AbortController();
+      if (retry.delete(stop)) changed(); // show that the retry is in progress
       fetch("/api/bus/rmv?stop=" + stop, {
         cache: "no-store",
         signal: AbortSignal.any([controller.signal, signal, AbortSignal.timeout(9000)]),
       }).then(async (res) => {
+        if (controller.signal.aborted) return;
         if (res.status === 204) { retry.set(stop, Date.now() + 300e3); return; }
         if (!res.ok) throw new Error();
         const board = await res.json();
         if (!Array.isArray(board.rows) || !(board.expiresAt > Date.now())) throw new Error();
-        if (!controller.signal.aborted) { boards.set(stop, board); changed(); }
+        if (!controller.signal.aborted) boards.set(stop, board);
       }).catch(() => {
         if (!controller.signal.aborted) retry.set(stop, Date.now() + 120e3);
       }).finally(() => {
-        if (pending === controller) { pending = null; refresh(); }
+        if (pending === controller) { pending = null; refresh(); changed(); }
       });
     }
     const next = Math.min(...[...boards.values()].map((b) => b.expiresAt), stop && !pending ? due : Infinity);
@@ -79,5 +91,6 @@ export function liveBoards(signal, changed) {
       const board = boards.get(stop);
       return board?.expiresAt > Date.now() ? board : null;
     },
+    unavailable(stop) { return retry.get(stop) > Date.now(); },
   };
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker, { BusFeed } from "../worker/index.js";
 import { reserve } from "../worker/rmv.js";
-import { liveBoards, matchBoard, notices } from "../web/src/features/buses/rmv.js";
+import { boardStatus, liveBoards, matchBoard, notices } from "../web/src/features/buses/rmv.js";
 
 const start = Date.parse("2026-12-15T22:55Z");
 const dep = {
@@ -134,6 +134,49 @@ test("matching keeps the original trip, rejects ambiguity and never infers a can
   assert.equal(matchBoard([x], { rows: [{ ...row, cancelled: true }] })[0].dep, start);
   for (const rows of [[], [row, row], [{ ...row, direction: "Kaichen" }]]) assert.equal(matchBoard([x], { rows })[0], x);
   assert.equal(matchBoard([x, { ...x }], { rows: [row] })[0], x);
+});
+
+test("the stop footer distinguishes a pending check from a confirmed timetable and an outage", () => {
+  const trip = { line: "FB-71", direction: "Friedberg", dep: start };
+  const board = { rows: [{ ...trip, scheduled: start, expected: null }] };
+  const rows = matchBoard([trip], board);
+  const status = (opts) => boardStatus({ live: true, enabled: true, board, rows, alerts: [], ...opts });
+  assert.equal(status({ board: null }), "checking");
+  assert.equal(status({ loading: true }), "checking");
+  assert.equal(status({}), "live");
+  assert.equal(status({ rows: [trip] }), "timetable");
+  assert.equal(status({ rows: [], alerts: ["Diversion"] }), "live");
+  assert.equal(status({ board: null, unavailable: true }), "unavailable");
+  assert.equal(status({ live: false }), "simulated");
+  assert.equal(status({ enabled: false }), "noRealtime");
+});
+
+test("an open stop reports expiry, failed refresh and retry without extra requests", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start });
+  const life = new AbortController();
+  t.after(() => life.abort());
+  const requests = [], states = [];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  t.mock.method(globalThis, "fetch", () => new Promise((resolve) => requests.push(resolve)));
+  const boards = liveBoards(life.signal, () => {
+    states.push(boards.get("26053") ? "ready" : boards.unavailable("26053") ? "unavailable" : "checking");
+  });
+  boards.select("26053");
+  requests[0](Response.json({ rows: [], expiresAt: start + 120000 }));
+  await settle();
+  t.mock.timers.tick(120000);
+  assert.deepEqual(states, ["ready", "checking"]);
+  requests[1](new Response(null, { status: 503 }));
+  await settle();
+  assert.equal(states.at(-1), "unavailable");
+  t.mock.timers.tick(119999);
+  assert.equal(requests.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(states.at(-1), "checking");
+  requests[2](Response.json({ rows: [], expiresAt: Date.now() + 120000 }));
+  await settle();
+  assert.equal(states.at(-1), "ready");
+  assert.equal(requests.length, 3);
 });
 
 test("a closed board ignores late responses, reuses fresh data and never polls after close", async (t) => {

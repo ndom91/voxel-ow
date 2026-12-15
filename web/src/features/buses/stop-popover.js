@@ -122,7 +122,7 @@ export function createStopPopover(cam, data, onChange = () => {}) {
     const d = data(stop);
     const rows = d.rows.slice(0, 5);
     const minute = Math.floor(d.now / 60e3);
-    const sig = JSON.stringify([lang(), stop.id, d.side, d.state, d.stale, d.endOfDay, minute, d.rmv, d.alerts,
+    const sig = JSON.stringify([lang(), stop.id, d.side, d.state, d.stale, d.endOfDay, minute, d.rmv, d.rmvStatus, d.alerts,
       rows.map((r) => [r.tripId, r.line, r.dest, r.via, r.dep, r.cancelled, r.notices])]);
     const headKey = JSON.stringify([stop.id, lang(), d.side, d.dir, d.otherDir]);
     if (head.dataset.stop !== headKey) {
@@ -167,16 +167,22 @@ export function createStopPopover(cam, data, onChange = () => {}) {
     const source = link("https://transitous.org/", "Transitous");
     source.title = t("stop.source");
     footer.replaceChildren(source);
-    if (d.rmv) {
-      const time = fmtHM(d.rmv), checked = t("stop.checked", { time });
+    const status = t("stop." + d.rmvStatus);
+    if (d.rmvStatus === "simulated" || d.rmvStatus === "noRealtime") {
+      footer.append(el("span", { textContent: status }));
+    } else {
       const logo = link("https://www.rmv.de/", "");
       logo.append(iconEl("brand/rmv", "sp-logo"));
-      logo.setAttribute("aria-label", checked);
-      logo.title = checked;
-      footer.append(el("span", { className: "sp-rmv" }, logo,
-        el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), t("stop.live")),
-        el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time)));
-    } else footer.append(el("span", { textContent: t("stop.noRealtime") }));
+      const group = el("span", { className: "sp-rmv" }, logo);
+      if (d.rmv) {
+        const time = fmtHM(d.rmv), checked = t("stop.checked", { time });
+        logo.title = checked;
+        group.append(el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), status),
+          el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time));
+      } else group.append(status);
+      logo.setAttribute("aria-label", logo.title || "RMV");
+      footer.append(group);
+    }
     const focused = document.activeElement?.closest("details")?.dataset.trip;
     if (!departures.parentNode) body.append(departures, footer);
     departures.replaceChildren(...kids);
