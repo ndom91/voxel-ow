@@ -10,7 +10,9 @@
 //   own(node) -> hit | null    a map label of this picker's under the press
 //                              (labels sit in front of everything, so any
 //                              picker's label beats every ray pick)
-//   pick(x, y) -> hit | null   what this picker finds at client pixel (x, y)
+//   pick(x, y, pad) -> hit | null   what this picker finds at client pixel
+//                              (x, y), counting near misses within pad CSS px
+//                              (0: exact; omitted: the mouse's HIT_PX)
 //   open(hit, [x, y])          show it
 //   close()                    the click went elsewhere on the map
 //   current() -> any           what it has open now (null: nothing)
@@ -20,6 +22,10 @@ import { emit } from "./core/events.js";
 import { signal } from "./core/frame.js";
 
 const CLICK_PX = { mouse: 5, pen: 8, touch: 12 }; // more movement than this is a drag
+/** Near misses that still hit, in CSS px beyond a thing's outline: fingers
+ *  are blunt. Exact hits on any picker are tried first, so a padded vehicle
+ *  never steals a tap that lands squarely on a stop. */
+export const HIT_PX = { mouse: 8, pen: 12, touch: 20 };
 const CLICK_MS = 700;
 
 export function createClicks(canvas) {
@@ -64,9 +70,12 @@ export function createClicks(canvas) {
     }
     if (p.button > 0) return; // right/middle click: pan, leave things as they are
     let win = p.own;
-    if (!win) for (const pk of pickers) {
-      const hit = pk.pick(e.clientX, e.clientY);
-      if (hit) { win = [pk, hit]; break; }
+    for (const pad of [0, HIT_PX[e.pointerType] ?? HIT_PX.mouse]) {
+      for (const pk of pickers) {
+        if (win) break;
+        const hit = pk.pick(e.clientX, e.clientY, pad);
+        if (hit) win = [pk, hit];
+      }
     }
     for (const pk of pickers) if (pk !== win?.[0]) pk.close();
     win?.[0].open(win[1], [e.clientX, e.clientY]);

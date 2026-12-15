@@ -34,12 +34,13 @@
 //   pixels and move less than one per frame). Off screen the simulation
 //   steps at 10 Hz. The instance buffers are written only right before a
 //   frame is drawn (or a car is picked), not on every step.
-import { AdditiveBlending, Color, Group, InstancedMesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
+import { AdditiveBlending, Color, Group, InstancedMesh, Matrix4, MeshBasicMaterial, Object3D, Vector3 } from "three";
 import { on } from "../../core/events.js";
 import { invalidate, onBeforeDraw, onFrame } from "../../core/frame.js";
 import { RES, U, heightAt, wx, wz } from "../../core/grid.js";
 import { voxelMaterial } from "../../render/material.js";
 import { replaceOnce } from "../../render/patch.js";
+import { nearBox } from "../landmarks/pick.js";
 import { CAR_L, CAR_W } from "../props/place.js";
 import { PEAK_CARS, PEAK_PEDS, targets } from "./density.js";
 import { buildGraph, endNode, nearestSegment, pickWeighted, pointOn, sampleRoute, segmentIndex, startNode, tangent, walksOffRoads } from "./graph.js";
@@ -234,7 +235,7 @@ export function setupTraffic(ctx) {
   // last 20 overlaps for ?debug (debugHits()).
   let carHits = { same: 0, oncoming: 0, crossing: 0 }, forcedWaitMax = 0, speedSum = 0, speedT = 0, guardHoldMax = 0, oncomingMinGapM = Infinity;
   const carSeen = new Map(), lastHits = [];
-  const v3 = new Vector3(), dummy = new Object3D();
+  const v3 = new Vector3(), dummy = new Object3D(), pickM = new Matrix4();
   const P = [0, 0], A = [0, 0], B = [0, 0], T0 = [0, 0], T1 = [0, 0];
   const approach = new Map(), inBox = new Map(), buckets = new Map();
 
@@ -1556,7 +1557,7 @@ export function setupTraffic(ctx) {
     /** Debug: forced cars still waiting after 2 s, and whom for. */
     debugForced: () => forcedLog.slice(),
     /** Follow mode: the car a ray (three Raycaster) hits, nearest first: its
-     *  instance, or within slop world units of its middle (cars are a few
+     *  instance, or within slop world units of its outline (cars are a few
      *  pixels when zoomed out) -> { id, t } (id: the car's uid). */
     pickCar(rc, slop) {
       flushInstances();
@@ -1567,15 +1568,16 @@ export function setupTraffic(ctx) {
         const c = instCar[h.instanceId];
         if (c && c.appear > 0.5 && (!best || h.distance < best.t)) best = { id: c.uid, t: h.distance };
       }
-      if (best) return best;
-      const r = Math.max(slop, 1.2 * U);
-      for (const c of instCar) {
-        if (c.appear <= 0.5) continue;
-        v3.set(wx(c.i), c.y + 0.75 * U, wz(c.j));
-        if (rc.ray.distanceToPoint(v3) > r) continue;
-        const t = v3.sub(rc.ray.origin).dot(rc.ray.direction);
-        if (!best || t < best.t) best = { id: c.uid, t };
-      }
+      if (best || !(slop > 0)) return best;
+      if (!carMesh.geometry.boundingBox) carMesh.geometry.computeBoundingBox();
+      carMesh.updateMatrixWorld();
+      instCar.forEach((c, k) => {
+        if (!c || c.appear <= 0.5) return;
+        carMesh.getMatrixAt(k, pickM); // returns nothing in three 0.170
+        pickM.premultiply(carMesh.matrixWorld);
+        const t = nearBox(rc.ray, carMesh.geometry.boundingBox, pickM, slop);
+        if (t != null && (!best || t < best.t)) best = { id: c.uid, t };
+      });
       return best;
     },
     /** Follow mode: car uid -> { i, j (grid cells), y (world), heading

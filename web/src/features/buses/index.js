@@ -28,13 +28,14 @@
 // between all visitors and rides out short Transitous outages (an answer it
 // marks stale shows as offline too); the file:// preview asks Transitous
 // directly.
-import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
+import { AdditiveBlending, Box3, Group, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3 } from "three";
 import { TZ, fmtHM } from "../../core/clock.js";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame, signal } from "../../core/frame.js";
 import { N, U, heightAt, inGrid as inGridCell, toWorld } from "../../core/grid.js";
 import { escapeHtml, rgbCss } from "../../core/util.js";
-import { createOccluder, createPicker } from "../landmarks/pick.js";
+import { HIT_PX } from "../../clicks.js";
+import { createOccluder, createPicker, nearBox } from "../landmarks/pick.js";
 import { t } from "../../ui/i18n.js";
 import { onEscape } from "../../ui/keys.js";
 import { busLabel, lineColor } from "./lines.js";
@@ -195,7 +196,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     m.rig.traverse((o) => { o.userData.platform = pl; });
     group.add(m.rig);
     stopRigs.push(m.rig);
-    Object.assign(pl, { rig: m.rig, steleTop: m.steleTop, sparkles: m.sparkles, placed: true });
+    Object.assign(pl, { rig: m.rig, steleTop: m.steleTop, sparkles: m.sparkles, placed: true, box: null });
     stopsPlaced = true;
   }
   for (const pl of platforms) placeStop(pl, roadNear(pl.i, pl.j));
@@ -644,15 +645,27 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   const ownerOf = (node) => labelOwner.get(node?.closest?.(".poi")) || null;
 
   // Steles and shelters: a ray against just their meshes.
-  const rc = new Raycaster(), ndc2 = new Vector2(), tmp = new Vector3();
-  function pickStop(x, y) {
+  const rc = new Raycaster(), ndc2 = new Vector2(), tmp = new Vector3(), padBox = new Box3();
+  // pad: CSS px around a stop's stele, shelter and kerb that still count
+  // (clicks.js); the nearest such stop along the ray wins.
+  function pickStop(x, y, pad = HIT_PX.mouse) {
     if (!group.visible) return null;
     const r = canvas.getBoundingClientRect();
     ndc2.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     nav.cam.updateMatrixWorld();
     rc.setFromCamera(ndc2, nav.cam);
-    const hit = rc.intersectObjects(stopRigs, true)[0];
-    const pl = hit?.object.userData.platform;
+    let pl = rc.intersectObjects(stopRigs, true)[0]?.object.userData.platform;
+    if (!pl && pad > 0) {
+      const grow = pad / nav.pxPerUnit();
+      let best = Infinity;
+      for (const q of platforms) {
+        if (!q.rig) continue;
+        q.box ??= new Box3().setFromObject(q.rig);
+        const p = rc.ray.intersectBox(padBox.copy(q.box).expandByScalar(grow), tmp);
+        const t = p ? p.distanceTo(rc.ray.origin) : Infinity;
+        if (t < best) { best = t; pl = q; }
+      }
+    }
     if (!pl) return null;
     pl.rig.localToWorld(tmp.set(...pl.steleTop));
     return { st: pl.stop, side: pl.q, anchor: anchorAbove(tmp.x + N / 2, N / 2 - tmp.z, tmp.y) };
@@ -714,8 +727,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     catchNext,
     /** Each stop's sides: direction text (tests). */
     sides: () => stops.map((st) => ({ stop: st.name, dirs: [0, 1].map((q) => directionOf(st, q, clock.ms())), labelSide: st.labelSide ?? null, open: pop.open === st ? st.side : null })),
-    /** The stop whose stele/shelter is under client pixel (x, y), or null (tests). */
-    pickStop: (x, y) => pickStop(x, y)?.st.name ?? null,
+    /** The stop whose stele/shelter is under client pixel (x, y), counting pad px around it, or null (tests). */
+    pickStop: (x, y, pad) => pickStop(x, y, pad)?.st.name ?? null,
     /** Client pixel of a platform's stele top (tests). */
     steleAt: (k) => { const pl = platforms[k]; if (!pl?.rig) return null; pl.rig.localToWorld(tmp.set(...pl.steleTop)).project(nav.cam); return [((tmp.x + 1) / 2) * innerWidth, ((1 - tmp.y) / 2) * innerHeight]; },
     /** The 3D stops: grid position and whether each is placed (tests). */
@@ -746,17 +759,18 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       return true;
     },
     /** The bus a ray (three Raycaster) hits, nearest first: its mesh, or
-     *  within slop world units of its middle (small on screen) -> { id, t }. */
+     *  within slop world units of its outline -> { id, t }. */
     pickBus(rc, slop) {
       if (!group.visible || !model) return null;
       let best = null;
       for (const [id, b] of buses) {
         if (b.appear < 0.5 || !b.pivot.visible) continue;
         b.pivot.updateMatrixWorld(true);
-        let t = rc.intersectObject(b.pivot.children[0], false)[0]?.distance;
-        if (t == null) {
-          tmp.set(b.pivot.position.x, b.y + model.sz / 2, b.pivot.position.z);
-          if (rc.ray.distanceToPoint(tmp) <= Math.max(slop, model.sy / 2)) t = tmp.sub(rc.ray.origin).dot(rc.ray.direction);
+        const mesh = b.pivot.children[0];
+        let t = rc.intersectObject(mesh, false)[0]?.distance;
+        if (t == null && slop > 0) {
+          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          t = nearBox(rc.ray, mesh.geometry.boundingBox, mesh.matrixWorld, slop);
         }
         if (t != null && (!best || t < best.t)) best = { id, t };
       }

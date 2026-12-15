@@ -20,6 +20,10 @@
 }
 .poi.on { visibility: visible; }
 .poi.on.clickable { pointer-events: auto; cursor: pointer; }
+/* Fingers: an invisible 8 px margin that still takes the tap. */
+@media (pointer: coarse) {
+  .poi.on.clickable::after { content: ""; position: absolute; inset: -8px; }
+}
 .poi.clickable:focus { outline: none; }
 .poi.clickable:focus-visible .poi-box { outline: 3px solid var(--px-active, #f1d98a); outline-offset: 2px; }
 

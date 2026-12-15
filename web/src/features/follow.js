@@ -34,13 +34,13 @@ import { onEscape } from "../ui/keys.js";
 import { wire } from "../ui/sound.js";
 import { badgeColor } from "./buses/lines.js";
 import { busVoxels } from "./buses/model.js";
+import { HIT_PX } from "../clicks.js";
 import { createPicker } from "./landmarks/pick.js";
 import { createPopover } from "./landmarks/popover.js";
 import { VOXEL_M, carVoxels } from "./traffic/models.js";
 
 const PROMPT_MS = 8000; // the prompt closes itself after this
 const HOVER_MS = 100; // vehicle hover re-pick interval
-const SLOP_PX = 10; // a vehicle counts as hit within this of its middle: at least 20 px across
 const LABEL_GAP_MS = 250; // map label layout while following: 4 Hz
 const CHIP_MS = 250; // chip text refresh
 
@@ -148,7 +148,8 @@ export function setupFollow(ctx) {
     if (!grid || n !== gridModels) { grid = createPicker(L, models); gridModels = n; }
     return grid;
   }
-  function pick(x, y) {
+  // pad: CSS px beyond a vehicle's outline that still count (clicks.js).
+  function pick(x, y, pad = HIT_PX.mouse) {
     const r = canvas.getBoundingClientRect();
     ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     nav.cam.updateMatrixWorld();
@@ -156,7 +157,7 @@ export function setupFollow(ctx) {
     // A bus's plate draws on top of everything, so a click on it wins outright.
     const plate = buses?.visible ? buses.pickPlate(rc) : null;
     if (plate) return { kind: "bus", id: plate };
-    const slop = SLOP_PX / nav.pxPerUnit();
+    const slop = pad / nav.pxPerUnit();
     let hit = null;
     const b = buses?.visible ? buses.pickBus(rc, slop) : null;
     if (b) hit = { kind: "bus", id: b.id, t: b.t };

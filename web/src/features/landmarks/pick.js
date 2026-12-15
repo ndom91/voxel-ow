@@ -85,6 +85,22 @@ export function createPicker(L, models) {
   return { cellTop, cast };
 }
 
+/** Distance along ray to a box-shaped thing (box: a Box3 in its geometry's
+ *  frame, m: its world matrix) when the ray passes within pad world units of
+ *  it, taken as a capsule along its long horizontal axis -> t or null. */
+const segA = new Vector3(), segB = new Vector3(), onRay = new Vector3(), mid = new Vector3(), size = new Vector3();
+export function nearBox(ray, box, m, pad) {
+  box.getCenter(mid);
+  box.getSize(size);
+  const r = Math.min(size.x, size.z) / 2, half = Math.max(size.x, size.z) / 2 - r;
+  const [ax, az] = size.x >= size.z ? [half, 0] : [0, half];
+  segA.set(mid.x - ax, mid.y, mid.z - az).applyMatrix4(m);
+  segB.set(mid.x + ax, mid.y, mid.z + az).applyMatrix4(m);
+  const reach = r * m.getMaxScaleOnAxis() + pad;
+  if (ray.distanceSqToSegment(segA, segB, onRay) > reach * reach) return null;
+  return onRay.distanceTo(ray.origin);
+}
+
 /** occluded(p): is a column (house, tree, the church) between cam and world
  *  point p, more than slack world units in front of it? picker: createPicker. */
 export function createOccluder(picker, cam, slack = 0.5) {

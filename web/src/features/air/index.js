@@ -198,14 +198,15 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
   const drawn = () => nav.pxPerUnit() * U >= MIN_PX_PER_M;
   /** The plane under client pixel (x, y): a ray against each plane's
    *  bounding sphere, enlarged to at least PICK_MIN_PX on screen; the
-   *  nearest along the ray wins. -> { pass, hex } or null. */
-  function pickPlane(x, y) {
+   *  nearest along the ray wins; pad (clicks.js, CSS px) raises that minimum
+   *  for blunter pointers. -> { pass, hex } or null. */
+  function pickPlane(x, y, pad = 0) {
     if (!active.length || !drawn()) return null;
     const r = canvas.getBoundingClientRect();
     ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     nav.cam.updateMatrixWorld();
     rc.setFromCamera(ndc, nav.cam);
-    const rad = Math.max((SPAN_M / 2) * U, PICK_MIN_PX / nav.pxPerUnit());
+    const rad = Math.max((SPAN_M / 2) * U, Math.max(PICK_MIN_PX, pad) / nav.pxPerUnit());
     let best = null, bd = Infinity;
     for (const p of active) {
       if (p.s <= 0) continue;
