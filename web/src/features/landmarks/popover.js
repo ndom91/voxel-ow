@@ -81,7 +81,9 @@ function dragToClose(pop, grips, isSheet, onClose) {
 /** onChange() runs after it opens, switches or closes. opts (defaults: the
  *  landmark popover): render(head, body, item), className, id, labelledBy,
  *  closeKeys ([aria, title] i18n keys), anchor(item) -> {x, y, z, mask?}
- *  in grid cells, sheet (a bottom sheet on mobile instead of following). */
+ *  in grid cells, sheet (a bottom sheet on mobile instead of following),
+ *  gap (CSS px between the anchor and the box; 40, so the card never
+ *  covers the thing it is about). */
 export function createPopover(cam, onChange, opts = {}) {
   const render = opts.render || renderInto;
   const anchorOf = opts.anchor || ((m) => m);
@@ -194,7 +196,7 @@ export function createPopover(cam, onChange, opts = {}) {
     if (f) for (const [i, j] of [[f.i, f.j], [f.i + f.w, f.j], [f.i, f.j + f.h], [f.i + f.w, f.j + f.h]]) half = Math.max(half, Math.abs(toScreen(i, a.z, j)[0] - ax));
     return half;
   }
-  const M = 14, GAP = 16, PAD = 8; // screen margin, gap to the anchor, room around HUD boxes
+  const M = 14, GAP = opts.gap ?? 40, PAD = 8; // screen margin, gap to the anchor, room around HUD boxes
   const clampL = (l) => clamp(l, M, Math.max(M, innerWidth - popW - M));
   const clampT = (t) => clamp(t, M, Math.max(M, innerHeight - popH - M));
   const hits = (l, t, r) => l < r.right + PAD && l + popW > r.left - PAD && t < r.bottom + PAD && t + popH > r.top - PAD;

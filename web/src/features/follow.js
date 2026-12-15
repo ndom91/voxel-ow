@@ -206,7 +206,7 @@ export function setupFollow(ctx) {
   const pop = createPopover(nav.cam, () => {
     invalidate();
     if (prompt && !pop.open) closePrompt(); // another popover took over
-  }, { render, anchor: anchorOf, className: "lm-pop fl-pop", id: "flPop", labelledBy: "flTitle" });
+  }, { render, anchor: anchorOf, className: "lm-pop fl-pop", id: "flPop", labelledBy: "flTitle", gap: 16 }); // a bubble right over the marker
   pop.el.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.target.closest("button")) return; // a focused key does its own
     e.preventDefault();
