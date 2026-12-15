@@ -196,6 +196,10 @@ LEAF_SHADES = {"_d2": 0.92, "_d1": 0.96, "_l1": 1.04, "_l2": 1.08, "_l3": 1.12, 
 RIDGED_ROOFS = ("terracotta", "redbrown", "orange", "brown", "anthracite", "grey", "slate")
 
 
+# TSG 1896 crest paint (crest.py).
+CREST_COLORS = {"blue": (36, 78, 168), "gold": (236, 204, 92), "white": (236, 238, 234), "black": (34, 36, 40)}
+
+
 def make_palette() -> Palette:
     p = Palette()
     # Index 0 must be "nothing"; the viewer treats it as empty.
@@ -325,6 +329,10 @@ def make_palette() -> Palette:
         p.add(f"roof_{name}_ridge", tuple(int(v * 0.8) for v in p.colors[p[f"roof_{name}"]]))
     # Later additions (last, so the indices above stay put)
     p.add("spruce_top", (62, 108, 92))  # a spruce's top metre: lighter and a little cooler, a tip that reads in woods
+    # The club crest painted on the home pitch (crest.py); "_s" is the shade on a mowing stripe.
+    for name, c in CREST_COLORS.items():
+        p.add(f"crest_{name}", c)
+        p.add(f"crest_{name}_s", tuple(round(v * 0.9) for v in c))
     return p
 
 

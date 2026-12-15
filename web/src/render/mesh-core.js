@@ -69,6 +69,7 @@ export function snowClasser(P) {
   const c = new Uint8Array(256).fill(SNOW.cap);
   for (const [name, idx] of Object.entries(P)) {
     if (/^(field|fieldstripe)_/.test(name)) c[idx] = SNOW.ground;
+    else if (/^crest_/.test(name)) c[idx] = SNOW.pitch; // the club crest painted on the home pitch
     else if (/_ridge$/.test(name)) c[idx] = SNOW.ridge;
     // Deciduous crowns: only the light top bands (_l3.._l8) get a dusting.
     else if (/^leaf\d/.test(name)) c[idx] = /_l[3-8]$/.test(name) ? SNOW.crown : SNOW.none;

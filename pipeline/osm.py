@@ -11,6 +11,7 @@ from functools import cached_property
 import numpy as np
 from PIL import Image, ImageDraw
 
+import crest
 from common import RAW, TO_UTM, Grid, Palette, min_area_rect
 
 OSM = RAW / "osm/ow.json"
@@ -342,6 +343,9 @@ def rasterize(features: list[Feature], grid: Grid, pal: Palette, village: np.nda
         for ln in pitch_lines(centre, L, W, ang, grid.res):
             R.line(ln, "pitch_line", grid.res)
     ground = R.array()
+    for centre, L, W, ang, t in pitches:
+        if t.get("lit") == "yes":  # the home pitch (see build.place_props)
+            crest.paint(ground, pal, centre, ang, grid.res)
 
     # ---- fields: crop colour from the orthophoto, stripes along the long axis
     if fid:
