@@ -526,7 +526,18 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     const endOfDay = winTo != null && dayKey.format(winTo) !== dayKey.format(now);
     return { state: rows.length ? "ok" : "none", rows, stale: offline, endOfDay, now, side, dir, otherDir };
   }
-  const pop = createStopPopover(nav.cam, stopInfo, invalidate);
+  // While a stop's popover is open its name label is hidden: the card
+  // already names it and sits right above it.
+  let badgeHidden = null;
+  function popChanged() {
+    invalidate();
+    const st = pop.open || null;
+    if (st === badgeHidden) return;
+    if (badgeHidden?.mark) labels.setHidden(badgeHidden.mark, false);
+    if (st?.mark) labels.setHidden(st.mark, true);
+    badgeHidden = st;
+  }
+  const pop = createStopPopover(nav.cam, stopInfo, popChanged);
   const anchorAbove = (i, j, z) => ({ x: i, y: j, z });
   const platformAnchor = (st) => anchorAbove(st.i, st.j, ground(st.i, st.j) + 3.5 * U);
   // how.side: 0 / 1 (or "north" / "south"); default: the platform nearest

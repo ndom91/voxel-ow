@@ -273,6 +273,15 @@ export function createLabels(meta, scene) {
     p.el.firstChild.append(p.tab);
     setEnd(p);
   }
+  /** Hide a place label (handle or meta.labels index) whatever the layout
+   *  says, e.g. while a popover about it is open; on = false shows it again. */
+  function setHidden(x, on = true) {
+    const p = handle(x);
+    if (!p || Boolean(p.hidden) === on) return;
+    p.hidden = on;
+    layoutDue = true;
+    invalidate();
+  }
   meta.labels.forEach((lab, k) => { if (lab.kind !== "street") byIndex.set(k, add(lab)); });
 
   const relayout = () => { layoutDue = true; };
@@ -312,7 +321,7 @@ export function createLabels(meta, scene) {
     };
     const placed = [];
     for (const p of sorted) {
-      let left = 0, top = 0, px = 0, ok = zoomOk(p.spec.kind, pxPerM) && p.w > 0;
+      let left = 0, top = 0, px = 0, ok = !p.hidden && zoomOk(p.spec.kind, pxPerM) && p.w > 0;
       if (ok) {
         anchor.copy(p.pos).project(cam);
         ok = Math.abs(anchor.z) <= 1;
@@ -378,7 +387,7 @@ export function createLabels(meta, scene) {
   let minGap = 0, lastLayout = -Infinity;
 
   return {
-    group, root, update, add, setClickable, setTab,
+    group, root, update, add, setClickable, setTab, setHidden,
     /** At most one full layout per ms (follow mode moves the view every
      *  frame); in between, shown labels only move with their places. 0: off. */
     throttle(ms) { minGap = ms; layoutDue = true; },
