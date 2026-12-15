@@ -58,11 +58,11 @@
 .stop-pop.as-sheet .lm-body { padding-bottom: 22px; }
 @media (prefers-reduced-motion: reduce) { .stop-pop.as-sheet { animation: none; } }
 
-/* RMV passenger information. Both logo sizes are integer multiples of 50×12. */
-.sp-rmv { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.sp-rmv a { display: flex; }
-.sp-logo { background: white; padding: 2px 4px; }
-.sp-logo svg { width: 50px; height: 12px; }
+/* Keep both source logos at their native pixel grid. */
+.sp-sources, .sp-update { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sp-sources a { display: flex; }
+.sp-logo { padding: 2px 4px; }
+.sp-logo svg { width: auto; height: 12px; }
 .sp-live { display: inline-flex; gap: 4px; align-items: center; color: var(--px-ink); background: var(--px-on); padding: 1px 5px;
   font: 400 18.6667px/14px var(--px-font-num); letter-spacing: 1px; text-transform: uppercase; }
 summary.sp-row { cursor: pointer; list-style: none; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 7px; }

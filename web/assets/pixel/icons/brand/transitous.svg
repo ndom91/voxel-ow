@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="24" viewBox="0 0 70 12" shape-rendering="crispEdges">
+  <!-- The three routes form the T, with the last stop dotting the i. -->
+  <path fill="#38aff4" d="M0 1h14v1H0z"/>
+  <path fill="#fb195a" d="M0 0h4v1h1v1h1v10H4V2H3V1H0z"/>
+  <path fill="#ffbf00" d="M7 2h33v1H8v9H6V3h1z"/>
+  <path fill="#233047" d="M9 0h3v4H9zM3 5h6v3H3zM38 1h3v3h-3z"/>
+  <path fill="#fff" d="M10 1h1v2h-1zM4 6h4v1H4zM39 2h1v1h-1z"/>
+  <g fill="#233047" fill-rule="evenodd">
+    <path d="M10 5h1v1h1V5h3v1h-2v1h-1v1h-1v4h-1z"/>
+    <path d="M17 5h4v1h1v6h-1v-1h-1v1h-3v-1h-1V9h1V8h4V6h-4zM17 9v2h3v-1h1V9z"/>
+    <path d="M24 5h1v1h1V5h3v1h1v6h-1V6h-3v1h-1v5h-1z"/>
+    <path d="M33 5h4v1h-4v2h3v1h1v2h-1v1h-4v-1h4V9h-3V8h-1V6h1z"/>
+    <path d="M39 5h1v7h-1zM43 3h1v2h3v1h-3v5h3v1h-3v-1h-1V6h-1V5h1z"/>
+    <path d="M50 5h4v1h1v5h-1v1h-4v-1h-1V6h1zM50 6v5h4V6z"/>
+    <path d="M57 5h1v6h3v-1h1V5h1v7h-1v-1h-1v1h-3v-1h-1z"/>
+    <path d="M66 5h4v1h-4v2h3v1h1v2h-1v1h-4v-1h4V9h-3V8h-1V6h1z"/>
+  </g>
+</svg>

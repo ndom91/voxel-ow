@@ -164,25 +164,25 @@ export function createStopPopover(cam, data, onChange = () => {}) {
       kids.push(el("p", { className: `sp-msg ${d.state}`, textContent: emptyText(d) }));
     }
     if (d.alerts?.length) kids.unshift(...d.alerts.map(notice));
-    const source = link("https://transitous.org/", "Transitous");
+    const source = link("https://transitous.org/", "");
+    source.setAttribute("aria-label", "Transitous");
+    source.append(iconEl("brand/transitous", "sp-logo"));
     source.title = t("stop.source");
-    footer.replaceChildren(source);
+    const sources = el("span", { className: "sp-sources" }, source);
     const status = t("stop." + d.rmvStatus);
-    if (d.rmvStatus === "simulated" || d.rmvStatus === "noRealtime") {
-      footer.append(el("span", { textContent: status }));
-    } else {
+    const update = el("span", { className: "sp-update" });
+    if (d.rmvStatus !== "simulated" && d.rmvStatus !== "noRealtime") {
       const logo = link("https://www.rmv.de/", "");
       logo.append(iconEl("brand/rmv", "sp-logo"));
-      const group = el("span", { className: "sp-rmv" }, logo);
-      if (d.rmv) {
-        const time = fmtHM(d.rmv), checked = t("stop.checked", { time });
-        logo.title = checked;
-        group.prepend(el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time),
-          el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), status));
-      } else group.append(status);
-      logo.setAttribute("aria-label", logo.title || "RMV");
-      footer.append(group);
+      logo.setAttribute("aria-label", "RMV");
+      sources.prepend(logo);
     }
+    if (d.rmv) {
+      const time = fmtHM(d.rmv), checked = t("stop.checked", { time });
+      update.append(el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time),
+        el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), status));
+    } else update.textContent = status;
+    footer.replaceChildren(sources, update);
     const focused = document.activeElement?.closest("details")?.dataset.trip;
     if (!departures.parentNode) body.append(departures, footer);
     departures.replaceChildren(...kids);
