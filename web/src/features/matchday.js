@@ -6,7 +6,7 @@ import { TZ } from "../core/clock.js";
 import { on } from "../core/events.js";
 import { every, invalidate, onFrame } from "../core/frame.js";
 import { N, U, inGrid, toWorld } from "../core/grid.js";
-import { RAD } from "../core/util.js";
+import { RAD, smooth } from "../core/util.js";
 import { glowTexture } from "../render/sprites.js";
 import { FlapBoard } from "./flapboard.js";
 
@@ -77,6 +77,24 @@ function boardRig(pitch, board, L) {
   return rig;
 }
 
+// Milliseconds and brightness, following the four bursts in neon-bulb.mp3.
+// The first sputter almost dies out, then each dip gets shallower.
+const IGNITION = [
+  [0, 0.05], [45, 0.45], [115, 0.4], [155, 0.06], [390, 0.06],
+  [420, 0.95], [455, 0.9], [490, 0.22], [540, 0.22],
+  [575, 0.9], [610, 0.85], [645, 0.58], [705, 1],
+];
+
+function ignitionLevel(ms) {
+  for (let i = 1; i < IGNITION.length; i++) {
+    const [end, to] = IGNITION[i];
+    if (ms >= end) continue;
+    const [start, from] = IGNITION[i - 1];
+    return from + (to - from) * smooth(start, end, ms);
+  }
+  return 1;
+}
+
 // Floodlights: glowing heads, halos and spotlights aimed at the centre spot.
 // Spotlights with physical falloff (decay 2), a finite reach and a cone just
 // wide enough for the pitch plus a margin, so the village around the ground
@@ -87,6 +105,9 @@ function boardRig(pitch, board, L) {
 // pitch). Shading only: the visible heads stay on the masts.
 function floodlights(pitch, masts, lights) {
   const halo = glowTexture([[0, "rgba(255,250,225,1)"], [0.25, "rgba(255,240,190,0.55)"], [1, "rgba(255,230,170,0)"]]);
+  const headMat = new MeshBasicMaterial({ color: 0xfff6d8, fog: false });
+  const glowMat = new SpriteMaterial({ map: halo, blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false });
+  const spots = [];
   const aim = new Object3D();
   toWorld(pitch.x, pitch.y, pitch.z, aim.position);
   lights.add(aim);
@@ -102,10 +123,10 @@ function floodlights(pitch, masts, lights) {
   const toAim = new Vector3(), toCorner = new Vector3();
   for (const [i, j, z] of masts) {
     const pos = toWorld(i + 0.5, j + 0.5, z + 1);
-    const head = new Mesh(new BoxGeometry(2.2 * U, 1.3 * U, 1.3 * U), new MeshBasicMaterial({ color: 0xfff6d8, fog: false }));
+    const head = new Mesh(new BoxGeometry(2.2 * U, 1.3 * U, 1.3 * U), headMat);
     head.position.copy(pos);
     head.lookAt(aim.position);
-    const glow = new Sprite(new SpriteMaterial({ map: halo, blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+    const glow = new Sprite(glowMat);
     glow.position.copy(pos);
     glow.scale.set(14 * U, 14 * U, 1);
     const src = aim.position.clone().lerp(pos, BACK);
@@ -124,11 +145,17 @@ function floodlights(pitch, masts, lights) {
     spot.castShadow = false;
     spot.position.copy(src);
     spot.target = aim;
+    spots.push({ spot, intensity: spot.intensity });
     lights.add(head, glow, spot);
   }
+  return (level) => {
+    headMat.color.setHex(0xfff6d8).multiplyScalar(level);
+    glowMat.opacity = level;
+    for (const { spot, intensity } of spots) spot.intensity = intensity * level;
+  };
 }
 
-export function setupMatchday({ scene, renderer, meta, view, L, clock }) {
+export function setupMatchday({ scene, renderer, meta, view, L, clock, settings }) {
   const { pitch, fixtures } = meta;
   const group = new Group();
   scene.add(group);
@@ -136,29 +163,46 @@ export function setupMatchday({ scene, renderer, meta, view, L, clock }) {
   const lights = new Group();
   lights.visible = false;
   group.add(lights);
+  let setBrightness;
   if (pitch) {
     group.add(boardRig(pitch, board, L));
-    floodlights(pitch, meta.floodlights, lights);
+    setBrightness = floodlights(pitch, meta.floodlights, lights);
   }
 
-  let manual = null; // floodlight setting: null = by the fixtures, true/false = forced
+  let mode = settings.values.floodlights, ignitionStart = null;
   let live = false;
   function refresh() {
     const now = clock.now();
     const state = matchState(fixtures, now);
     live = Boolean(state.live);
-    const on = manual ?? Boolean(state.live);
+    const on = mode === "auto" ? live : mode === "on";
     const lightsChanged = on !== lights.visible;
     lights.visible = on;
     if (board.set(boardLines(state, fixtures?.team, now)) || lightsChanged) invalidate();
   }
   refresh();
   on("clock", refresh);
-  // "auto" (by the fixtures), "on" or "off".
-  on("settings", (s) => { manual = s.floodlights === "on" ? true : s.floodlights === "off" ? false : null; refresh(); });
+  on("settings", (s) => {
+    if (mode === s.floodlights) return;
+    mode = s.floodlights;
+    if (mode === "on" && setBrightness && !view?.instant && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      ignitionStart = performance.now();
+    } else if (ignitionStart !== null) {
+      ignitionStart = null;
+      setBrightness(1);
+    }
+    refresh();
+  });
   // Floodlights and board follow the clock; at 50x a second is under a minute.
   every(1000, refresh);
-  onFrame((t) => { if (board.tick(t)) invalidate(); });
+  onFrame((t) => {
+    if (board.tick(t)) invalidate();
+    if (ignitionStart === null) return;
+    const level = ignitionLevel(t - ignitionStart);
+    setBrightness(level);
+    if (level === 1) ignitionStart = null;
+    invalidate();
+  });
   return {
     refresh,
     /** A home game is on (45 min before kickoff to 2h15 after), by the fixtures. */

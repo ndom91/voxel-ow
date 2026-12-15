@@ -15,17 +15,30 @@ const NAMES = ["hi75-medium", "hi75-soft", "hi75-knob", "hi75-space"];
 // Volume 0.35, pitch varied ±4 % per sample.
 const opts = () => ({ volume: 0.35, playbackRate: 0.96 + Math.random() * 0.08 });
 let muted = false, loaded = false;
+let neonBulb;
 
 // The samples load on the first interaction, not at page load.
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
   for (const n of NAMES) load(n);
+  neonBulb = new Audio("/sounds/neon-bulb.mp3");
+  neonBulb.volume = 0.35;
 }
 addEventListener("pointerdown", ensureLoaded, { capture: true, once: true, signal });
 addEventListener("keydown", ensureLoaded, { capture: true, once: true, signal });
 
-export function setMuted(m) { muted = Boolean(m); }
+export function setMuted(m) {
+  muted = Boolean(m);
+  if (muted) neonBulb?.pause();
+}
+
+export function playFloodlightsOn() {
+  if (muted) return;
+  ensureLoaded();
+  neonBulb.currentTime = 0;
+  neonBulb.play().catch(() => {}); // Playback may be blocked by the browser.
+}
 
 /** Press and release, for keyboard shortcuts and keyboard clicks. */
 export function tap(name) {

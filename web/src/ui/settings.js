@@ -6,7 +6,7 @@ import { emit, on } from "../core/events.js";
 import { $, el } from "./dom.js";
 import { icon, iconEl } from "./icons.js";
 import { t } from "./i18n.js";
-import { tap, wire } from "./sound.js";
+import { playFloodlightsOn, tap, wire } from "./sound.js";
 
 const STORE = "ow-viewer-settings";
 const DEFAULTS = { labels: true, floodlights: "auto", buses: true, minimap: true, daynight: true, weather: true, planes: true, sound: true, hints: true };
@@ -77,8 +77,11 @@ export function setupSettingsPanel(settings, trafficAvailable) {
 
   function act(id) {
     const s = settings.values;
-    if (id === "floodlights") settings.set({ floodlights: FLOOD_MODES[(FLOOD_MODES.indexOf(s.floodlights) + 1) % FLOOD_MODES.length] });
-    else if (id !== "buses" || trafficAvailable) settings.set({ [id]: !s[id] });
+    if (id === "floodlights") {
+      const mode = FLOOD_MODES[(FLOOD_MODES.indexOf(s.floodlights) + 1) % FLOOD_MODES.length];
+      settings.set({ floodlights: mode });
+      if (mode === "on") playFloodlightsOn();
+    } else if (id !== "buses" || trafficAvailable) settings.set({ [id]: !s[id] });
   }
   // Keyboard shortcut: the key shows the press (when visible) and clicks.
   function press(id) {
