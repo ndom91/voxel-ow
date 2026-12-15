@@ -218,8 +218,11 @@ dl.keys dd { margin: 0; }
 /* Help: mouse or touch controls, by the primary pointer. */
 .touch-only { display: none; }
 @media (pointer: coarse) { .mouse-only { display: none; } .touch-only { display: revert; } }
-.credits { margin: 0; padding-left: 16px; }
-.credits li { margin: 3px 0; }
+/* Help → Daten: "label  source" rows, small, then the GitHub key. */
+.credits { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12px; line-height: 15px; }
+.credits dt { font-weight: 600; white-space: nowrap; }
+.credits dd { margin: 0; color: var(--px-muted); }
+.gh-link { display: flex; align-items: center; justify-content: center; gap: 8px; height: 36px; margin: 12px 0 6px; font-weight: 600; text-decoration: none; }
 .stats { font-size: 12px; color: var(--px-muted); word-break: break-word; }
 .toast { --d: 7px; position: absolute; right: 0; bottom: 22px; padding: 8px 12px; font-weight: 600; white-space: nowrap; }
 

@@ -35,7 +35,12 @@ function renderHelp(meta, stats) {
   const items = String(meta.attribution || "").split(" · ").filter(Boolean)
     .map((a) => Object.entries(terms).reduce((s, [de, tr]) => s.split(de).join(tr), a))
     .concat(["transit", "weather", "air", "fixtures", "wiki", "sounds", "fonts"].map((k) => t(`credits.${k}`)));
-  $("credits").replaceChildren(...items.map((s) => Object.assign(document.createElement("li"), { textContent: s })));
+  // Each item is "Label: source", shown as a two-column list.
+  const cell = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  $("credits").replaceChildren(...items.flatMap((s) => {
+    const [label, ...rest] = s.split(": ");
+    return rest.length ? [cell("dt", label), cell("dd", rest.join(": "))] : [cell("dt", ""), cell("dd", s)];
+  }));
   $("buildStats").textContent = t("help.stats", {
     ...stats, res: fmtNum(stats.res, stats.res < 1 ? 1 : 0), buildings: fmtNum(stats.buildings), quads: fmtNum(stats.quads),
     mb: fmtNum(stats.mb), total: fmtNum(stats.total, 1), mesh: fmtNum(stats.mesh, 1),
