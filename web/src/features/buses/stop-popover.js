@@ -177,8 +177,8 @@ export function createStopPopover(cam, data, onChange = () => {}) {
       if (d.rmv) {
         const time = fmtHM(d.rmv), checked = t("stop.checked", { time });
         logo.title = checked;
-        group.append(el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), status),
-          el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time));
+        group.prepend(el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time),
+          el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), status));
       } else group.append(status);
       logo.setAttribute("aria-label", logo.title || "RMV");
       footer.append(group);
