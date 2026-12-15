@@ -7,12 +7,15 @@
 // most once a minute and 3 times a session; never again once the user has
 // opened two popovers by clicking things on the map. Not while following a
 // vehicle, during a flight, with a popover open or the tab hidden, nor with
-// Settings -> Hinweise off. A pass takes the things in view nearest the
-// screen centre (at most 6), in random order about half a second apart.
+// Settings -> Hinweise off, nor zoomed out further than 2.5 px/m (the home
+// view is about 1.2: stops are specks there). A pass takes the things in
+// view (48 px in from the edges) nearest the screen centre (at most 6), in
+// random order about half a second apart.
 // With reduced motion it's a 600 ms static highlight instead (labels in
 // hover yellow, landmark hover shells).
 import { CanvasTexture, Group, NearestFilter, SRGBColorSpace, Sprite, SpriteMaterial, Vector3 } from "three";
 import { every, invalidate, onFrame, signal } from "../core/frame.js";
+import { U } from "../core/grid.js";
 
 const FIRST_MS = 3000; // first pass this long after the splash is gone
 const IDLE_MS = 20e3; // later passes after this long without input...
@@ -20,6 +23,8 @@ const GAP_MS = 60e3; // ...and at most one per this
 const PER_SESSION = 3;
 const LEARN_OPENS = 2; // map popovers opened by clicks before hints stop for good
 const MAX_ITEMS = 6; // things per pass
+const MIN_PX_PER_M = 2.5; // no passes zoomed out further than this
+const EDGE_PX = 48; // a thing's anchor must be this far in from the screen edges
 // Things start in random order, ITEM_MS + up to ITEM_JITTER_MS apart, so
 // neighbouring stops never twinkle together; a thing's own sparkles are
 // SPARK_MS + up to SPARK_JITTER_MS apart. Each sparkle frame lasts FRAME_MS.
@@ -86,12 +91,15 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
   for (const type of ["pointerdown", "pointermove", "wheel", "keydown", "touchstart"]) addEventListener(type, input, { capture: true, passive: true, signal });
   addEventListener("ow:ready", (e) => { firstAt = performance.now() + (SPLASH_GONE[e.detail?.mode] ?? 2400) + FIRST_MS; }, { once: true, signal });
 
-  // Screen position (CSS px) of world point p, or null off screen.
+  // Screen position (CSS px) of world point p, or null off screen (or
+  // within margin px of its edges).
   const v = new Vector3();
-  function screen(p) {
+  function screen(p, margin = 0) {
     v.copy(p).project(nav.cam);
-    if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1 || Math.abs(v.z) > 1) return null;
-    return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight];
+    if (Math.abs(v.z) > 1) return null;
+    const x = ((v.x + 1) / 2) * innerWidth, y = ((1 - v.y) / 2) * innerHeight;
+    if (x < margin || y < margin || x > innerWidth - margin || y > innerHeight - margin) return null;
+    return [x, y];
   }
 
   // The things in view, nearest the screen centre first.
@@ -103,7 +111,7 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
     ];
     const out = [];
     for (const x of all) {
-      const at = screen(x.anchor);
+      const at = screen(x.anchor, EDGE_PX);
       const labels = x.labels.filter(shown);
       const sparkles = x.sparkles.filter((p) => screen(p));
       // Labels only light up with reduced motion; otherwise it's sparkles or nothing.
@@ -140,15 +148,15 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
     return items.length;
   }
 
-  // Due? Checked twice a second; a pass that found nothing in view waits for
-  // the next quiet spell.
+  // Due? Checked twice a second; zoomed out, or a pass that found nothing in
+  // view, waits for the next quiet spell.
   every(500, () => {
     const now = performance.now();
     if (firstAt == null || now < firstAt || !settings.values.hints || learned() || count() >= PER_SESSION) return;
     const first = lastPass === -Infinity && now - firstAt < IDLE_MS;
     if (!first && (now - lastInput < IDLE_MS || now - lastPass < GAP_MS)) return;
     if (blocked()) return;
-    if (!run()) { lastInput = now; return; }
+    if (nav.pxPerUnit() * U < MIN_PX_PER_M || !run()) { lastInput = now; return; }
     lastPass = now;
     write(sessionStorage, SESSION_KEY, String(count() + 1));
   });
