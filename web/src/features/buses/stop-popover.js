@@ -62,10 +62,11 @@ function drawLed(cv, { line, dest, right }) {
   g.fillText(d, x0, base);
   g.fillText(right, cols - 1 - wr, base);
   const px = g.getImageData(0, 0, cols, rows).data;
-  const dpr = Math.max(1, Math.round(devicePixelRatio || 1));
-  // Dots with a 1 device px gap on HiDPI screens; on 1x the gap would eat
-  // half the light, so the dots touch there.
-  const P = LED_PITCH * dpr, dot = dpr > 1 ? P - 1 : P;
+  // Round the pitch so 150% scaling gets 3 device pixels per LED.
+  const P = Math.round(LED_PITCH * Math.max(1, devicePixelRatio || 1));
+  // On small LEDs a fractional gap dims the edges without losing too
+  // much light (a full pixel gap at 1x would leave only 1 of 4 pixels lit).
+  const dot = P - (P < 4 ? P * 0.2 : 1);
   cv.width = cols * P; cv.height = rows * P;
   cv.style.width = `${cols * LED_PITCH}px`;
   const o = cv.getContext("2d");

@@ -27,7 +27,7 @@
 .sp-departures { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 0; scrollbar-width: thin; scrollbar-color: var(--px-muted) transparent; }
 
 /* The next bus: an amber LED strip in a dark housing. */
-.sp-led canvas { display: block; box-sizing: content-box; padding: 4px; border: 2px solid var(--px-ink); background: #16110a; image-rendering: pixelated; }
+.sp-led canvas { display: block; box-sizing: content-box; padding: 4px; border: 2px solid var(--px-ink); background: #16110a; }
 
 .sp-line { flex: none; box-sizing: border-box; min-width: 58px; padding: 2px 5px 0; border: 2px solid var(--px-ink); color: var(--px-icon-on-tile); text-align: center;
   font: 400 18.6667px/16px var(--px-font-num); letter-spacing: 1px; }
