@@ -361,7 +361,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
         <button type="button" role="radio" class="key key-sm num" data-speed="25">25×</button>
         <button type="button" role="radio" class="key key-sm num" data-speed="50">50×</button>
       </div>
-      <div class="sec-label" id="weatherLabel" data-i18n="clock.weather"></div>
+      <div class="sec-label weather-heading">
+        <span id="weatherLabel" data-i18n="clock.weather"></span>
+        <span id="weatherNow" class="weather-now" hidden></span>
+      </div>
       <div class="radio-row" role="radiogroup" aria-labelledby="weatherLabel">
         <button type="button" role="radio" class="key key-sm" data-weather="auto" data-i18n="clock.weatherAuto" data-i18n-title="clock.weatherAutoTitle"></button>
         <button type="button" role="radio" class="key key-sm" data-weather="clear" data-i18n="clock.weatherClear"></button>
@@ -369,7 +372,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
         <button type="button" role="radio" class="key key-sm" data-weather="snow" data-i18n="clock.weatherSnow"></button>
       </div>
       <button type="button" class="key key-sm jump snow-key" id="snowCover" aria-pressed="false" data-i18n-title="clock.snowCoverTitle"><span data-icon="x/snowflake"></span><span class="txt" data-i18n="clock.snowCover"></span></button>
-      <p id="weatherNow" class="weather-now" hidden></p>
       <div class="sec-label" data-i18n="clock.jump"></div>
       <div class="jump-col">
         <button type="button" class="key key-sm jump" id="jumpGame"><span data-icon="dorfuhr/home-game"></span><span class="txt" data-i18n="clock.jumpGame"></span><span class="chev-r" data-icon="ui/chevron-right"></span></button>

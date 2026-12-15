@@ -96,6 +96,7 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667
 
 /* Dorfuhr */
 .dorfuhr { width: 100%; padding-bottom: 10px; }
+.dorfuhr .sec-label { margin-top: 18px; }
 /* The column may not reach the search: the Dorfuhr scrolls on short screens. */
 /* Desktop: the left column stops above the search slab; the Dorfuhr is the part that shrinks and scrolls. */
 @media (min-width: 600px) {
@@ -108,7 +109,8 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667
 .radio-row .key.num { font-size: 22px; }
 .dorfuhr .radio-row:first-of-type { margin-bottom: 8px; }
 .snow-key { width: 100%; margin: 10px 0 6px; }
-.weather-now { margin: 8px 2px 0; font-size: 16px; line-height: 20px; color: var(--px-muted); overflow-wrap: anywhere; }
+.weather-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.weather-now { font: 500 14px/16px var(--px-font-ui); letter-spacing: normal; text-transform: none; text-align: right; overflow-wrap: anywhere; }
 .sunken { box-sizing: border-box; background: var(--px-paper); border: 2px solid var(--px-ink); box-shadow: inset 0 3px 0 var(--px-paper-inset); border-radius: 0; color: var(--px-ink); }
 .dt-field { position: relative; display: flex; align-items: center; height: 48px; margin-bottom: 12px; }
 .dt-field input { flex: 1; min-width: 0; height: 100%; box-sizing: border-box; padding: 3px 44px 0 12px; border: 0; background: transparent; font-size: 28px; outline: none; color-scheme: light; }
