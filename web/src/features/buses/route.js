@@ -49,8 +49,9 @@ export function project(route, x, y, from, near) {
 }
 
 /** Trip leg (MOTIS trip endpoint) -> route in grid cells with the stops
- *  projected onto it and a dwell at every stop, or null. */
-export function buildRoute(leg, geo) {
+ *  projected onto it and a dwell at every stop, or null. For modelled stops
+ *  platformCells maps the full directional stopId to the platform's [i, j]. */
+export function buildRoute(leg, geo, platformCells) {
   const g = leg.legGeometry;
   const ll = decodePolyline(g.points, g.precision || 7);
   const n = ll.length;
@@ -66,7 +67,7 @@ export function buildRoute(leg, geo) {
   for (const st of stops) {
     const arr = Date.parse(st.arrival || st.departure), dep = Date.parse(st.departure || st.arrival);
     if (!Number.isFinite(arr) || !Number.isFinite(dep)) continue;
-    const [x, y] = toCell(geo, st.lat, st.lon);
+    const [x, y] = platformCells?.get(st.stopId) ?? toCell(geo, st.lat, st.lon);
     const p = project(route, x, y, seg, 40 * U);
     seg = p.seg;
     lastS = Math.max(lastS, p.s);

@@ -141,10 +141,13 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // road-side of the platform point, at least 2.6 m from the line. The stop
   // faces the road; the shelter is left out where a building stands on the
   // pavement behind.
-  const platforms = stops.flatMap((st) => [[st.lat, st.lon], st.p2].map(([lat, lon], q) => {
-    const [i, j] = toCell(geo, lat, lon);
-    return { stop: st, q, i, j, rig: null, placed: false };
-  }));
+  const platforms = stops.flatMap((st) => st.pads.map(([i, j], q) => ({
+    stop: st, q, i, j, rig: null, placed: false,
+  })));
+  // Use the same OSM points for the bus's dwell and the platform it serves.
+  const platformCells = new Map(stops.flatMap((st) => [
+    [st.id, st.pads[0]], [st.id.replace(/:1:1$/, ":2:2"), st.pads[1]],
+  ]));
   const stopRigs = [];
   const isBuilding = (i, j) => { i = Math.floor(i); j = Math.floor(j); return inGridCell(i, j) && L.top[j * N + i] > L.terr[j * N + i] + 1; };
   let stopsPlaced = false;
@@ -273,7 +276,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     lastTripT = performance.now();
     cached(`trip|${id}`, TRIP_TTL_MS, () => getJSON(tripUrl(id), compactLeg))
       .then(({ v: leg }) => {
-        const route = leg && buildRoute(leg, geo);
+        const route = leg && buildRoute(leg, geo, platformCells);
         if (!route) throw new Error(`trip ${id}: no usable shape`);
         Object.assign(tr, { state: "ok", route, line: leg.routeShortName || tr.line, dest: shortDest(leg.headsign || tr.dest) });
         for (const pl of platforms) if (!pl.placed) placeStop(pl, roadFromRoute(pl, route));
