@@ -11,6 +11,7 @@
 // they read in the diorama.
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshLambertMaterial } from "three";
 import { U } from "../../core/grid.js";
+import { highlightMaterial, voxelShell } from "../../render/highlight.js";
 import { GLOW_LAMP } from "../../render/mesher.js";
 import { lineColor } from "./lines.js";
 import { busMesh } from "./model.js";
@@ -103,19 +104,20 @@ function geometries() {
   if (cache) return cache;
   cache = [true, false].map((shelter) => {
     const v = stopVoxels(shelter);
-    return { solid: busMesh(v), glass: v.panes.length ? paneGeometry(v.panes) : null, v };
+    return { solid: busMesh(v), glass: v.panes.length ? paneGeometry(v.panes) : null, shell: voxelShell(v), v };
   });
   return cache;
 }
 const glassMat = new MeshLambertMaterial({ color: 0xb4d2e0, transparent: true, opacity: 0.32, depthWrite: false, side: DoubleSide });
+const hoverMat = highlightMaterial();
 
 /** A stop's 3D model: a Group whose origin is the kerb's road face at the
  *  middle of the platform, at ground height; it faces local +X along the
- *  road and +Z away from it (rotate it about Y). -> { rig, meshes (solid
- *  parts, for picking), steleTop and sparkles (the hint points; local
+ *  road and +Z away from it (rotate it about Y). -> { rig, model (for
+ *  picking), highlight, steleTop and sparkles (the hint points; local
  *  positions, metres-scaled), len (m) }. */
 export function makeStop(mat, shelter) {
-  const { solid, glass, v } = geometries()[shelter ? 0 : 1];
+  const { solid, glass, shell, v } = geometries()[shelter ? 0 : 1];
   const sc = U / S; // world units per stop voxel
   const rig = new Group();
   const inner = new Group();
@@ -124,14 +126,18 @@ export function makeStop(mat, shelter) {
   const body = new Mesh(solid, mat);
   body.castShadow = body.receiveShadow = true;
   inner.add(body);
-  const meshes = [body];
   if (glass) {
     const g = new Mesh(glass, glassMat);
     g.renderOrder = 1;
     inner.add(g);
-    meshes.push(g);
   }
-  rig.add(inner);
+  const highlight = new Mesh(shell, hoverMat);
+  highlight.scale.setScalar(sc);
+  // voxelShell centres both footprint axes and starts at the volume's base.
+  highlight.position.set(0, -Z0 * sc, (v.sy / 2) * sc);
+  highlight.renderOrder = 3;
+  highlight.visible = false;
+  rig.add(inner, highlight);
   const local = ([x, y, z]) => [(x - v.sx / 2) * sc, (z - Z0) * sc, y * sc];
-  return { rig, meshes, steleTop: local(v.stele), sparkles: v.sparkles.map(local), len: v.sx / S, depth: v.sy / S, steleAt: (v.stele[0] - v.sx / 2) / S };
+  return { rig, model: inner, highlight, steleTop: local(v.stele), sparkles: v.sparkles.map(local), len: v.sx / S, depth: v.sy / S, steleAt: (v.stele[0] - v.sx / 2) / S };
 }

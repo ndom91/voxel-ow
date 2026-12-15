@@ -148,9 +148,9 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   const platformCells = new Map(stops.flatMap((st) => [
     [st.id, st.pads[0]], [st.id.replace(/:1:1$/, ":2:2"), st.pads[1]],
   ]));
-  const stopRigs = [];
+  const stopModels = [];
   const isBuilding = (i, j) => { i = Math.floor(i); j = Math.floor(j); return inGridCell(i, j) && L.top[j * N + i] > L.terr[j * N + i] + 1; };
-  let stopsPlaced = false;
+  let stopsPlaced = false, pickDue = false;
   // Nearest drivable road to (i, j): { qi, qj (nearest point), ti, tj (unit
   // direction), kerb (cells from the centre line) } or null. The buses run
   // on the through roads, so side streets count 8 m further away (a
@@ -191,16 +191,17 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     const at = (x, y) => [ki + xi * x * U + ni * y * U, kj + xj * x * U + nj * y * U];
     let shelter = true;
     for (let x = -1.75; x <= 1.75 && shelter; x += 0.5) for (let y = 0.6; y <= 2.4; y += 0.45) if (isBuilding(...at(x, y))) { shelter = false; break; }
-    if (pl.rig) { group.remove(pl.rig); stopRigs.splice(stopRigs.indexOf(pl.rig), 1); }
+    if (pl.rig) { group.remove(pl.rig); stopModels.splice(stopModels.indexOf(pl.model), 1); }
     const m = makeStop(mat, shelter);
     m.rig.rotation.y = Math.atan2(xj, xi);
     toWorld(ki, kj, Math.max(ground(ki, kj), ground(...at(0, 1.2))), m.rig.position);
-    m.rig.userData.platform = pl;
-    m.rig.traverse((o) => { o.userData.platform = pl; });
+    m.model.traverse((o) => { o.userData.platform = pl; });
     group.add(m.rig);
-    stopRigs.push(m.rig);
-    Object.assign(pl, { rig: m.rig, steleTop: m.steleTop, sparkles: m.sparkles, placed: true, box: null });
+    m.rig.updateMatrixWorld(true);
+    stopModels.push(m.model);
+    Object.assign(pl, { rig: m.rig, model: m.model, highlight: m.highlight, steleTop: m.steleTop, sparkles: m.sparkles, placed: true, box: null });
     stopsPlaced = true;
+    pickDue = true;
   }
   for (const pl of platforms) placeStop(pl, roadNear(pl.i, pl.j));
 
@@ -611,6 +612,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // and drags that start on them go on to the map, like landmark labels.
   const canvas = renderer.domElement;
   const labelOwner = new Map();
+  let labelHover = null;
   const forward = (e) => { canvas.dispatchEvent(new e.constructor(e.type, e)); if (e.type === "wheel") e.preventDefault(); };
   (meta.labels || []).forEach((lab, k) => {
     if (lab.kind !== "bus") return;
@@ -629,6 +631,13 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     });
     st.labelSide = nearestSide(st, lab.x, lab.y);
     st.labelAnchor = anchorAbove(lab.x, lab.y, lab.z);
+    const pl = platforms.find((p) => p.stop === st && p.q === st.labelSide);
+    el.addEventListener("pointerenter", (e) => {
+      if (e.pointerType === "mouse" && !e.buttons) { labelHover = pl; pickDue = true; }
+    });
+    el.addEventListener("pointerleave", () => {
+      if (labelHover === pl) { labelHover = null; pickDue = true; }
+    });
     labelOwner.set(el, { st, anchor: st.labelAnchor, side: st.labelSide });
     st.mark = mark;
   });
@@ -662,24 +671,28 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   const rc = new Raycaster(), ndc2 = new Vector2(), tmp = new Vector3(), padBox = new Box3();
   // pad: CSS px around a stop's stele, shelter and kerb that still count
   // (clicks.js); the nearest such stop along the ray wins.
-  function pickStop(x, y, pad = HIT_PX.mouse) {
+  function pickPlatform(x, y, pad = HIT_PX.mouse) {
     if (!group.visible) return null;
     const r = canvas.getBoundingClientRect();
     ndc2.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     nav.cam.updateMatrixWorld();
     rc.setFromCamera(ndc2, nav.cam);
-    let pl = rc.intersectObjects(stopRigs, true)[0]?.object.userData.platform;
+    let pl = rc.intersectObjects(stopModels, true)[0]?.object.userData.platform;
     if (!pl && pad > 0) {
       const grow = pad / nav.pxPerUnit();
       let best = Infinity;
       for (const q of platforms) {
         if (!q.rig) continue;
-        q.box ??= new Box3().setFromObject(q.rig);
+        q.box ??= new Box3().setFromObject(q.model);
         const p = rc.ray.intersectBox(padBox.copy(q.box).expandByScalar(grow), tmp);
         const t = p ? p.distanceTo(rc.ray.origin) : Infinity;
         if (t < best) { best = t; pl = q; }
       }
     }
+    return pl;
+  }
+  function pickStop(x, y, pad) {
+    const pl = pickPlatform(x, y, pad);
     if (!pl) return null;
     pl.rig.localToWorld(tmp.set(...pl.steleTop));
     return { st: pl.stop, side: pl.q, anchor: anchorAbove(tmp.x + N / 2, N / 2 - tmp.z, tmp.y) };
@@ -688,22 +701,33 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // Clicks come through the ordered map pickers (clicks.js, main.js): a
   // stop's label, stele or shelter opens its side; a click elsewhere
   // closes the popover.
-  let ptr = null, pickDue = false;
+  let ptr = null, hoveredShell = null;
+  function setHover(shell) {
+    if (shell === hoveredShell) return;
+    if (hoveredShell) hoveredShell.visible = false;
+    hoveredShell = shell;
+    if (shell) shell.visible = true;
+    clicks?.hover("stop", Boolean(shell));
+    invalidate();
+  }
   canvas.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "mouse" && !e.buttons) { ptr = [e.clientX, e.clientY]; pickDue = true; }
+    ptr = e.pointerType === "mouse" && !e.buttons ? [e.clientX, e.clientY] : null;
+    pickDue = true;
   });
-  canvas.addEventListener("pointerleave", () => { ptr = null; clicks?.hover("stop", false); });
+  canvas.addEventListener("pointerleave", () => { ptr = null; pickDue = true; });
   on("view", () => { pickDue = true; });
   onEscape(() => { if (!pop.open) return false; pop.hide(true); return true; }, 0);
   onFrame(() => {
-    if (ptr && !clicks?.pressing && pickDue) {
+    if (clicks?.pressing) { setHover(null); pickDue = true; }
+    else if (pickDue) {
       pickDue = false;
-      clicks?.hover("stop", Boolean(pickStop(ptr[0], ptr[1])));
+      const pl = group.visible && (labelHover || (ptr && pickPlatform(ptr[0], ptr[1])));
+      setHover(pl?.highlight ?? null);
     }
     if (pop.open) pop.place();
   });
 
-  on("settings", (s) => { group.visible = s.buses; if (!s.buses) pop.hide(false); });
+  on("settings", (s) => { group.visible = s.buses; pickDue = true; if (!s.buses) pop.hide(false); });
   on("clock", (why) => { if (why === "jump") refresh(); });
   onFrame((t) => { if (group.visible && tick(t, nav.cam)) invalidate(); updateTabs(t); });
   fetchStoptimes();
