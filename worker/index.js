@@ -73,8 +73,13 @@ function trimAircraft(a) {
   };
 }
 async function positions(env) {
-  const r = await upstream(`https://api.adsb.lol/v2/point/${CENTRE.lat}/${CENTRE.lon}/${RADIUS_NM}`, env.ADSBLOL_KEY ? { "x-api-key": env.ADSBLOL_KEY } : {});
-  if (!r.ok) throw Object.assign(new Error(`adsb.lol ${r.status}`), { status: r.status, retryAfter: Number(r.headers.get("Retry-After")) || 0 });
+  const headers = env.ADSBLOL_KEY ? { "x-api-key": env.ADSBLOL_KEY } : {};
+  const r = await upstream(`https://api.adsb.lol/v2/point/${CENTRE.lat}/${CENTRE.lon}/${RADIUS_NM}`, headers, { signal: AbortSignal.timeout(10000) });
+  if (!r.ok) {
+    const after = r.headers.get("Retry-After");
+    const seconds = Number.isFinite(Number(after)) ? Number(after) : Math.ceil((Date.parse(after) - Date.now()) / 1000);
+    throw Object.assign(new Error(`adsb.lol ${r.status}`), { status: r.status, retryAfter: seconds || 0 });
+  }
   const d = await r.json();
   const ac = (d.ac || d.aircraft || [])
     .map(trimAircraft)
@@ -173,6 +178,7 @@ export class AirFeed {
     this.failed = false; // the last call to adsb.lol failed
     this.inflight = null;
     this.blockedUntil = 0; // after a 429, until its Retry-After
+    this.lastHold = null;
   }
   get budget() { return Number(this.env.AIR_BUDGET) || (this.env.ADSBLOL_KEY ? 950 : 450); }
   // Requests spent in the current epoch-aligned day; kept in storage, so a
@@ -185,9 +191,37 @@ export class AirFeed {
   // A burst up front, then the rest of the budget accrues evenly: a few
   // hours of viewing get 30 s updates, a tab open all day slows down, and
   // the day's total never passes the budget.
-  allowed(now, u) {
+  holdReason(now, u) {
+    if (now < this.blockedUntil) return "cooldown";
+    if (u.n >= this.budget) return "budget_exhausted";
     const burst = Math.min(BURST, this.budget), dayPart = (now - u.day * DAY_MS) / DAY_MS;
-    return now >= this.blockedUntil && u.n < Math.min(this.budget, burst + (this.budget - burst) * dayPart);
+    return u.n >= burst + (this.budget - burst) * dayPart ? "budget_paced" : null;
+  }
+  logContext(now, used) {
+    const age = this.last ? now - this.last.fetchedAt : null;
+    return {
+      upstream: "adsb.lol", budgetLeft: Math.max(0, this.budget - used),
+      lastSuccessAgeSeconds: age == null ? null : Math.floor(age / 1000),
+      feedCacheUsable: age != null && age < STALE_MS,
+    };
+  }
+  async refresh(u) {
+    const used = u.n + 1;
+    await this.storage.put("used", { day: u.day, n: used }); // a failed call counts too
+    try {
+      this.last = { ...(await positions(this.env)), fetchedAt: Date.now() };
+      if (this.failed) console.info({ event: "air.recovered", ...this.logContext(Date.now(), used) });
+      this.failed = false;
+    } catch (e) {
+      this.failed = true;
+      const now = Date.now(), status = num(e?.status);
+      const retryAfterSeconds = status === 429 ? Math.max(60, e.retryAfter || 0) : null;
+      if (retryAfterSeconds) this.blockedUntil = now + retryAfterSeconds * 1000;
+      // Only log allowlisted fields. Fetch errors and response bodies may contain secrets.
+      const reason = status ? "http" : e?.name === "TimeoutError" ? "timeout"
+        : e instanceof SyntaxError ? "invalid_json" : "network";
+      console.warn({ event: "air.upstream_error", reason, status, retryAfterSeconds, ...this.logContext(now, used) });
+    }
   }
   reply(u, stale) {
     return json({ ...this.last, stale, budgetLeft: Math.max(0, this.budget - u.n) });
@@ -195,17 +229,14 @@ export class AirFeed {
   async fetch() {
     let now = Date.now(), u = await this.used(now);
     if (this.last && now - this.last.fetchedAt < MIN_INTERVAL_MS) return this.reply(u, false);
-    if (!this.inflight && this.allowed(now, u)) {
-      this.inflight = (async () => {
-        await this.storage.put("used", { day: u.day, n: u.n + 1 }); // counted first: a failed call counts too
-        try {
-          this.last = { ...(await positions(this.env)), fetchedAt: Date.now() };
-          this.failed = false;
-        } catch (e) {
-          this.failed = true;
-          if (e.status === 429) this.blockedUntil = Date.now() + Math.max(60, e.retryAfter) * 1000;
-        }
-      })().finally(() => { this.inflight = null; });
+    if (!this.inflight) {
+      const hold = this.holdReason(now, u);
+      // Log budget holds once per pause. The 429 already announced its cooldown.
+      if (hold && hold !== "cooldown" && hold !== this.lastHold) {
+        console.info({ event: "air." + hold, ...this.logContext(now, u.n) });
+      }
+      this.lastHold = hold;
+      if (!hold) this.inflight = this.refresh(u).finally(() => { this.inflight = null; });
     }
     await this.inflight;
     now = Date.now(); u = await this.used(now);
