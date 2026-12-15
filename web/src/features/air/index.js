@@ -6,8 +6,8 @@
 // (compressed: 3 km -> 650 m), timed so the pass is mid-scene when the
 // real aircraft is abeam the village. The pass flies at a compressed height
 // (120 m + 60 m * log2(1 + km), 120..320 m) and crosses the scene in
-// 35-45 s instead of the real 7-15 s. At most two fly at once; the rest
-// wait their turn (up to 2 min, then they're dropped).
+// 48-65 s instead of the real 7-15 s. At most two fly at once; the rest
+// join in progress if a slot opens before their pass ends.
 //
 // A click (planes are the first map picker: planes -> vehicles -> stops ->
 // landmarks, clicks.js) opens the popover with the live data, the route and type from adsbdb and
@@ -25,24 +25,20 @@ import { toCell } from "../buses/route.js";
 import { cached, peek, put } from "./cache.js";
 import { airlineColor } from "./data.js";
 import { MAX_PLANES, SPAN_M, createPlaneMeshes } from "./model.js";
+import { HALF_PATH_M, passTiming, snapshotAge } from "./schedule.js";
 import { createPlanePopover, flightNo } from "./popover.js";
 
 const POLL_MS = 30e3;
 const MAX_VISIBLE = 2;
 const NEAR_M = 3000; // real cross-track distance that earns a pass
 const OFFSET_M = 650; // ... drawn at most this far from the centre
-const HALF_PATH_M = 1250; // a pass starts and ends this far from its midpoint (outside the 1.6 km square)
 const QUEUE_WAIT_MS = 120e3;
-// Seconds to cross the 1.6 km scene: CROSS_S at 450 kt, slower planes longer (by sqrt), clamped.
-const CROSS_S = 55, CROSS_MIN_S = 48, CROSS_MAX_S = 65;
-const LOOKAHEAD_S = 150; // schedule once the real aircraft is this close to abeam
 const MIN_PX_PER_M = 0.75; // planes hidden when zoomed out further
 const CONTRAIL_FT = 7600 / 0.3048; // above FL250
 const TRAIL_S = 6; // contrail length in seconds of flight
 const TRAIL_STEP_M = 4;
 const PICK_MIN_PX = 13; // pick sphere radius on screen at least (26 px across)
 
-const kt = (v) => v * 0.514444; // knots -> m/s
 const heightM = (ft) => clamp(120 + 60 * Math.log2(1 + Math.max(0, ft) * 0.0003048), 120, 320);
 const getJSON = async (url) => {
   const r = await fetch(url, { credentials: "omit" });
@@ -109,21 +105,19 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
     const ri = (pi - N / 2) * RES, rj = (pj - N / 2) * RES;
     return { di, dj, along: ri * di + rj * dj, cross: rj * di - ri * dj };
   }
-  function consider(a, now, force) {
+  function consider(a, now, force, elapsed) {
     if (seen.has(a.hex) || a.gs == null || a.gs < 60) return false;
     const g = geometry(a);
-    if (Math.abs(g.cross) > NEAR_M || g.along > HALF_PATH_M) return false;
-    const eta = -g.along / kt(a.gs); // s until abeam
-    if (!force && eta > LOOKAHEAD_S) return false;
-    const crossS = clamp(CROSS_S * Math.sqrt(450 / a.gs), CROSS_MIN_S, CROSS_MAX_S);
-    const v = 1600 / crossS; // visual m/s
+    if (Math.abs(g.cross) > NEAR_M) return false;
+    const timing = passTiming(g.along, a, elapsed, force);
+    if (!timing) return false;
     const offset = clamp(g.cross * (OFFSET_M / NEAR_M), -OFFSET_M, OFFSET_M) / RES; // cells
     const mid = [N / 2 - g.dj * offset, N / 2 + g.di * offset];
     const half = HALF_PATH_M / RES;
-    const want = force ? now : now + Math.max(0, eta - HALF_PATH_M / v) * 1000;
+    const want = now + timing.delay;
     const pl = { hex: a.hex, callsign: a.flight || null, live: a, route: undefined, ac: undefined, photo: undefined, gone: false, anchor: null };
     const pass = {
-      hex: a.hex, pl, want, forced: force, slot: -1, start: 0, dur: ((2 * HALF_PATH_M) / v) * 1000,
+      hex: a.hex, pl, want, forced: force, slot: -1, start: 0, dur: timing.dur,
       from: [mid[0] - g.di * half, mid[1] - g.dj * half], dir: [g.di, g.dj], len: 2 * half,
       y: groundY + heightM(a.alt) * U, contrail: a.alt > CONTRAIL_FT, color: airlineColor(a.flight),
       yaw: Math.atan2(g.dj, g.di), pos: new Vector3(), s: 0, onScreen: false, left: false,
@@ -134,7 +128,7 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
     loadMeta(pl);
     return true;
   }
-  function ingest(list, force = false) {
+  function ingest(list, force = false, elapsed = 0) {
     const now = clockMs();
     for (const [hex, t] of seen) if (now - t > 30 * 60e3) seen.delete(hex);
     const added = [];
@@ -143,7 +137,7 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
       live.set(a.hex, a);
       const p = [...active, ...queue].find((x) => x.hex === a.hex);
       if (p) { p.pl.live = a; if (pop.open === p.pl) pop.refresh(); }
-      else if (consider(a, now, force)) added.push(a.hex);
+      else if (consider(a, now, force, elapsed)) added.push(a.hex);
     }
     return added;
   }
@@ -157,7 +151,7 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
       polls++;
       stale = Boolean(d.stale);
       lastError = null;
-      if (canPoll()) ingest(d.ac);
+      if (canPoll()) ingest(d.ac, false, snapshotAge(d, Date.now()));
     } catch (e) {
       lastError = String(e?.message || e);
     } finally { polling = false; }
@@ -258,12 +252,12 @@ export function setupAir({ scene, geo, clock, settings, lighting, nav, renderer,
   onFrame((t) => {
     if (!active.length && !queue.length) { if (pop.open) pop.place(); return; }
     const now = clockMs();
-    queue = queue.filter((p) => now - p.want < QUEUE_WAIT_MS);
+    queue = queue.filter((p) => now - p.want < (p.forced ? QUEUE_WAIT_MS : p.dur));
     while (active.length < MAX_VISIBLE && queue.length && queue[0].want <= now) {
       const p = queue.shift();
       const used = new Set(active.map((x) => x.slot));
       p.slot = [...Array(MAX_PLANES).keys()].find((k) => !used.has(k));
-      p.start = now;
+      p.start = p.forced ? now : p.want;
       active.push(p);
     }
     if (!active.length) { if (pop.open) pop.place(); return; }

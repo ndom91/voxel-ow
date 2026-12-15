@@ -26,14 +26,20 @@ const serveBuildData = {
 };
 
 // Dev only: /api/* through the deploy's Worker (worker/index.js), run in
-// Node (no edge cache, no Durable Objects: upstreams are called directly),
-// so the planes and buses work without wrangler.
+// Node. Share the aircraft feed across tabs, with process-local storage
+// in place of SQLite. The bus middleware still calls Transitous directly.
 const serveApi = {
   name: "ow-api",
   configureServer(server) {
+    const data = new Map();
+    const kv = { get: (k) => data.get(k), put: (k, v) => data.set(k, v) };
+    const ctx = { storage: { kv }, waitUntil() {} };
+    let air;
     server.middlewares.use("/api", async (req, res) => {
-      const worker = (await import(pathToFileURL(resolve(import.meta.dirname, "worker/index.js")).href)).default;
-      const r = await worker.fetch(new Request(`http://${req.headers.host}${req.originalUrl}`, { method: req.method }), {}, { waitUntil() {} });
+      const { default: worker, AirFeed } = await import(pathToFileURL(resolve(import.meta.dirname, "worker/index.js")).href);
+      air ??= new AirFeed(ctx, {});
+      const env = { AIR: { getByName: () => air } };
+      const r = await worker.fetch(new Request(`http://${req.headers.host}${req.originalUrl}`, { method: req.method }), env, ctx);
       res.statusCode = r.status;
       r.headers.forEach((v, k) => res.setHeader(k, v));
       res.end(Buffer.from(await r.arrayBuffer()));

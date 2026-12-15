@@ -15,31 +15,20 @@
 // No client parameters reach an upstream URL except a strictly validated
 // callsign, hex, stop id, time or trip id, so this is no open proxy. Nothing
 // about the visitor (IP, headers, cookies) is passed on. Answers are kept in
-// the edge cache (Cache API, per data centre): positions for 15 s, bus
+// the edge cache (Cache API, per data centre): positions for up to 60 s, bus
 // stoptimes for 60 s, RMV boards for up to 30 s, the rest for a day.
 //
-// Positions come from one Durable Object (AirFeed, binding AIR), the only
-// caller of adsb.lol for every data centre: one fetch at a time (requests
-// arriving meanwhile wait for it), at most every 30 s, within a daily
-// budget: 120 at once, the rest accruing evenly through the day, so a few
-// hours of viewing get 30 s updates and a tab open all day just slows down.
-// adsb.lol allows 500 requests a day per IP without a key (Workers share
-// their outgoing IPs with other Cloudflare customers, so that can't be
-// counted on), 1,000 with a free adhoc key; the day is a fixed 24 h bucket
-// from the Unix epoch, and over quota is a 429 with Retry-After. Budget:
-// 450, or 950 with an ADSBLOL_KEY secret (`wrangler secret put
-// ADSBLOL_KEY`, sent as x-api-key); AIR_BUDGET overrides it. Answers up to
-// 10 min old are served while the budget holds back (as is) or adsb.lol
-// fails (marked stale); after that a 502 with a small JSON error. Without
-// the binding (the Vite dev middleware) positions are fetched directly.
-// adsb.fi is not used: its open data is for personal, non-commercial use only.
+// AirFeed coordinates all data centres. Only a request can start a refresh.
+// One attempt per 4 min (2 min with ADSBLOL_KEY), including failures, gives
+// at most 360 (720) calls/day. The independent daily budget also accounts
+// for calls before a deploy. Shared outbound IPs can still hit a 429.
 
 import { rmvBoard, rmvStop } from "./rmv.js";
 
 const CENTRE = { lat: 50.297, lon: 8.752 };
 const RADIUS_NM = 16; // ~30 km: the scheduler wants tracks that will pass within ~3 km
 const UA = "voxel-woellstadt.de/1.0 (+https://voxel-woellstadt.de/)";
-const TTL = { positions: 15, positionsStale: 600, meta: 86400, miss: 6 * 3600, stoptimes: 60 };
+const TTL = { positions: 60, positionsStale: 600, meta: 86400, miss: 6 * 3600, stoptimes: 60 };
 
 const json = (body, status = 200, maxAge = 0, extra = {}) => new Response(JSON.stringify(body), {
   status,
@@ -81,7 +70,9 @@ async function positions(env) {
     throw Object.assign(new Error(`adsb.lol ${r.status}`), { status: r.status, retryAfter: seconds || 0 });
   }
   const d = await r.json();
-  const ac = (d.ac || d.aircraft || [])
+  const list = d?.ac ?? d?.aircraft;
+  if (!Array.isArray(list)) throw new SyntaxError("Invalid positions response");
+  const ac = list
     .map(trimAircraft)
     .filter((a) => /^[0-9a-f]{6}$/.test(a.hex) && a.lat != null && a.lon != null && a.track != null && a.alt != null && a.alt > 0 && (a.age ?? 0) < 60);
   return { now: typeof d.now === "number" ? (d.now > 1e12 ? d.now : d.now * 1000) : Date.now(), ac };
@@ -138,11 +129,10 @@ async function photo(hex) {
 // no query; or `path`, a canonical form built from validated parameters),
 // so only our own routes are ever stored. Answers marked stale are kept for
 // at most a minute.
-async function withCache(req, ctx, ttl, load, { staleTtl = 0, missTtl = ttl, path = null } = {}) {
+async function withCache(req, ctx, ttl, load, { missTtl = ttl, path = null } = {}) {
   const cache = globalThis.caches?.default;
   const url = new URL(req.url);
   const key = new Request(url.origin + (path || url.pathname), { method: "GET" });
-  const staleKey = new Request(`${key.url}?stale`, { method: "GET" });
   if (cache) {
     const hit = await cache.match(key);
     if (hit) return hit;
@@ -153,105 +143,140 @@ async function withCache(req, ctx, ttl, load, { staleTtl = 0, missTtl = ttl, pat
     if (body.known === false) maxAge = missTtl;
     else if (body.stale) maxAge = Math.min(ttl, 60);
     const res = json(body, 200, maxAge);
-    if (cache) {
-      ctx.waitUntil(cache.put(key, res.clone()));
-      if (staleTtl) ctx.waitUntil(cache.put(staleKey, json(body, 200, staleTtl)));
-    }
+    if (cache) ctx.waitUntil(cache.put(key, res.clone()));
     return res;
   } catch (e) {
-    const old = staleTtl && cache ? await cache.match(staleKey) : null;
-    if (old) return json({ ...(await old.json()), stale: true }, 200, 0);
     return json({ error: "upstream", detail: String(e?.message || e).slice(0, 80) }, 502);
   }
 }
 
 // ---- the global positions feed (Durable Object, see the top)
 const DAY_MS = 86400e3;
-const MIN_INTERVAL_MS = 30e3;
-const BURST = 120; // requests usable at once (an hour at 30 s); the rest accrue through the day
+const BURST = 120; // only relevant for a reduced AIR_BUDGET
 const STALE_MS = TTL.positionsStale * 1000;
+const airExpiry = (snapshot) => Math.min(snapshot.now, snapshot.fetchedAt) + STALE_MS;
+
 export class AirFeed {
   constructor(state, env) {
-    this.storage = state.storage;
+    this.state = state;
+    this.kv = state.storage.kv; // synchronous KV on the existing SQLite-backed object
     this.env = env;
-    this.last = null; // { now, ac, fetchedAt }
-    this.failed = false; // the last call to adsb.lol failed
+    this.interval = (env.ADSBLOL_KEY ? 2 : 4) * 60000;
+    this.budget = Number(env.AIR_BUDGET) || (env.ADSBLOL_KEY ? 950 : 450);
+    this.last = this.kv.get("snapshot");
     this.inflight = null;
-    this.blockedUntil = 0; // after a 429, until its Retry-After
     this.lastHold = null;
   }
-  get budget() { return Number(this.env.AIR_BUDGET) || (this.env.ADSBLOL_KEY ? 950 : 450); }
-  // Requests spent in the current epoch-aligned day; kept in storage, so a
-  // restart of the object doesn't forget them.
-  async used(now) {
+  usage(now) {
+    // Read the previous deployment's {day, n} too. Only the count resets
+    // at UTC midnight, never the spacing between attempts or Retry-After.
+    const u = this.kv.get("used") || {};
     const day = Math.floor(now / DAY_MS);
-    const u = await this.storage.get("used");
-    return u?.day === day ? u : { day, n: 0 };
+    return u.day === day ? u : { ...u, day, n: 0 };
   }
-  // A burst up front, then the rest of the budget accrues evenly: a few
-  // hours of viewing get 30 s updates, a tab open all day slows down, and
-  // the day's total never passes the budget.
   holdReason(now, u) {
-    if (now < this.blockedUntil) return "cooldown";
+    if (now < u.nextAt) return "cooldown";
     if (u.n >= this.budget) return "budget_exhausted";
     const burst = Math.min(BURST, this.budget), dayPart = (now - u.day * DAY_MS) / DAY_MS;
     return u.n >= burst + (this.budget - burst) * dayPart ? "budget_paced" : null;
   }
+  usable(now) {
+    return this.last != null && now < airExpiry(this.last);
+  }
   logContext(now, used) {
-    const age = this.last ? now - this.last.fetchedAt : null;
     return {
       upstream: "adsb.lol", budgetLeft: Math.max(0, this.budget - used),
-      lastSuccessAgeSeconds: age == null ? null : Math.floor(age / 1000),
-      feedCacheUsable: age != null && age < STALE_MS,
+      lastSuccessAgeSeconds: this.last ? Math.floor((now - this.last.fetchedAt) / 1000) : null,
+      feedCacheUsable: this.usable(now),
     };
   }
   async refresh(u) {
-    const used = u.n + 1;
-    await this.storage.put("used", { day: u.day, n: used }); // a failed call counts too
+    let snapshot;
     try {
-      this.last = { ...(await positions(this.env)), fetchedAt: Date.now() };
-      if (this.failed) console.info({ event: "air.recovered", ...this.logContext(Date.now(), used) });
-      this.failed = false;
+      snapshot = { ...(await positions(this.env)), fetchedAt: Date.now() };
+      if (airExpiry(snapshot) <= snapshot.fetchedAt) throw new RangeError("Expired positions");
     } catch (e) {
-      this.failed = true;
       const now = Date.now(), status = num(e?.status);
-      const retryAfterSeconds = status === 429 ? Math.max(60, e.retryAfter || 0) : null;
-      if (retryAfterSeconds) this.blockedUntil = now + retryAfterSeconds * 1000;
+      const failures = Math.min(6, (u.failures || 0) + 1);
+      const backoff = Math.min(3600, this.interval / 1000 * 2 ** (failures - 1));
+      const retryAfterSeconds = Math.max(backoff, e?.retryAfter || 0);
+      this.kv.put("used", { ...u, failures, nextAt: now + retryAfterSeconds * 1000 });
       // Only log allowlisted fields. Fetch errors and response bodies may contain secrets.
       const reason = status ? "http" : e?.name === "TimeoutError" ? "timeout"
-        : e instanceof SyntaxError ? "invalid_json" : "network";
-      console.warn({ event: "air.upstream_error", reason, status, retryAfterSeconds, ...this.logContext(now, used) });
+        : e instanceof SyntaxError ? "invalid_json" : e instanceof RangeError ? "expired" : "network";
+      console.warn({ event: "air.upstream_error", reason, status, retryAfterSeconds, ...this.logContext(now, u.n) });
+      return;
+    }
+    this.kv.put("snapshot", snapshot);
+    this.last = snapshot;
+    if (u.failures) {
+      this.kv.put("used", { ...u, failures: 0 });
+      console.info({ event: "air.recovered", ...this.logContext(Date.now(), u.n) });
     }
   }
-  reply(u, stale) {
-    return json({ ...this.last, stale, budgetLeft: Math.max(0, this.budget - u.n) });
-  }
   async fetch() {
-    let now = Date.now(), u = await this.used(now);
-    if (this.last && now - this.last.fetchedAt < MIN_INTERVAL_MS) return this.reply(u, false);
+    let now = Date.now(), u = this.usage(now);
     if (!this.inflight) {
       const hold = this.holdReason(now, u);
-      // Log budget holds once per pause. The 429 already announced its cooldown.
       if (hold && hold !== "cooldown" && hold !== this.lastHold) {
         console.info({ event: "air." + hold, ...this.logContext(now, u.n) });
       }
       this.lastHold = hold;
-      if (!hold) this.inflight = this.refresh(u).finally(() => { this.inflight = null; });
+      if (!hold) {
+        // No await before reserving. Eviction or an interrupted fetch still
+        // spends this slot; simultaneous misses share exactly one promise.
+        u = { ...u, n: u.n + 1, nextAt: now + this.interval };
+        this.kv.put("used", u);
+        this.inflight = this.refresh(u).finally(() => { this.inflight = null; });
+        if (this.usable(now)) this.state.waitUntil(this.inflight);
+      }
     }
-    await this.inflight;
-    now = Date.now(); u = await this.used(now);
-    // Older answers (the budget pacing, or adsb.lol failing) for up to 10 min.
-    if (this.last && now - this.last.fetchedAt < STALE_MS) return this.reply(u, this.failed || now < this.blockedUntil);
-    return json({ error: "upstream", budgetLeft: Math.max(0, this.budget - u.n) }, 502);
+    if (!this.usable(now) && this.inflight) {
+      await this.inflight;
+      now = Date.now();
+      u = this.usage(now);
+    }
+    const budgetLeft = Math.max(0, this.budget - u.n);
+    if (!this.usable(now)) return json({ error: "upstream", budgetLeft }, 502);
+    const stale = Boolean(this.inflight || u.failures || now >= u.nextAt || now - this.last.fetchedAt >= this.interval);
+    // Let the edge cache a fallback during backoff, but never while we
+    // are replacing it. The next poll should see the completed refresh.
+    return json({ ...this.last, stale, budgetLeft, refreshAt: this.inflight ? now : u.nextAt });
   }
 }
 
-// Positions: through the feed object when there is one, else directly.
-async function feed(env) {
-  if (!env.AIR) return { ...(await positions(env)), fetchedAt: Date.now() };
-  const r = await env.AIR.get(env.AIR.idFromName("feed")).fetch("https://air.internal/positions");
-  if (!r.ok) throw new Error(`feed ${r.status}`);
-  return r.json();
+// The browser polls every 30 s. Cache only at the edge, never past the
+// next refresh or the original snapshot's expiry. A stale response must
+// not hide the background result from the next poll.
+async function airPositions(req, env, ctx) {
+  const cache = globalThis.caches?.default;
+  const key = new Request(new URL("/api/air/positions", req.url));
+  const fallback = new Request(key.url + "?stale");
+  const hit = await cache?.match(key);
+  if (hit) {
+    const body = await hit.json();
+    if (Date.now() < Math.min(body.refreshAt, airExpiry(body))) return json(body);
+  }
+  try {
+    const r = await env.AIR.getByName("feed").fetch("https://air.internal/positions");
+    if (!r.ok) throw new Error("feed unavailable");
+    const body = await r.json();
+    const now = Date.now();
+    const remaining = Math.floor((airExpiry(body) - now) / 1000);
+    const ttl = Math.min(TTL.positions, remaining, Math.floor((body.refreshAt - now) / 1000));
+    if (cache && ttl > 0) {
+      ctx.waitUntil(cache.put(key, json(body, 200, ttl)));
+      ctx.waitUntil(cache.put(fallback, json(body, 200, remaining)));
+    }
+    return json(body);
+  } catch {
+    const old = await cache?.match(fallback);
+    if (old) {
+      const body = await old.json();
+      if (Date.now() < airExpiry(body)) return json({ ...body, stale: true });
+    }
+    return json({ error: "upstream", detail: "feed 502" }, 502);
+  }
 }
 
 // ---- buses: Transitous (MOTIS) stoptimes and trips for the village stops,
@@ -442,7 +467,7 @@ async function handle(req, env, ctx) {
   if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "method" }, 405, 0, { Allow: "GET, HEAD" });
   const p = url.pathname;
   if (p === "/api/bus/rmv") return rmv(req, env, ctx, url);
-  if (p === "/api/air/positions") return withCache(req, ctx, TTL.positions, () => feed(env), { staleTtl: TTL.positionsStale });
+  if (p === "/api/air/positions") return airPositions(req, env, ctx);
   if (p.startsWith("/api/bus/")) {
     const q = busQuery(url, Date.now());
     if (!q) return json({ error: "bad request" }, 400);
