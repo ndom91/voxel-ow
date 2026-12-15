@@ -12,7 +12,10 @@
   "assets": { "directory": "./web/dist", "run_worker_first": ["/api/*"] },
   "routes": [{ "pattern": "voxel-woellstadt.de", "custom_domain": true }],
   // AirFeed (worker/index.js): the one global caller of adsb.lol.
-  // BusFeed: the one caller of Transitous, with its answers stored.
+  // BusFeed: separate "feed" (Transitous) and "rmv" (RMV_ACCESS_ID) instances.
+  "ratelimits": [
+    { "name": "RMV_LIMIT", "namespace_id": "26053", "simple": { "limit": 30, "period": 60 } }
+  ],
   "durable_objects": {
     "bindings": [
       { "name": "AIR", "class_name": "AirFeed" },

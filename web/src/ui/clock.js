@@ -38,7 +38,8 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
       const b = $("clockBadge");
       b.className = `badge ${clock.live ? "live" : "sim"}`;
       if (clock.live) b.replaceChildren(iconEl("ui/live-dot"), t("clock.badgeLive"));
-      else b.replaceChildren(clock.speed > 1 ? `${t("clock.badgeCustom")} ${clock.speed}×` : t("clock.badgeCustom"));
+      else b.replaceChildren(el("span", { className: "clock-mode", textContent: t("clock.badgeCustom") }),
+        el("span", { className: clock.speed === 1 ? "normal-speed" : "", textContent: `${clock.speed}×` }));
       chip.setAttribute("aria-label", t("clock.aria", { mode: t(clock.live ? "clock.ariaLive" : "clock.ariaCustom") }));
     }
     // Live weather only applies to the live clock; a Wetter override to any.

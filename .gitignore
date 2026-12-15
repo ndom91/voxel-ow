@@ -9,3 +9,7 @@ web/dist/
 .DS_Store
 .wrangler/
 data/local_fixes.json
+
+# Local Worker secrets
+.dev.vars*
+.env*

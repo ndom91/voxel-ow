@@ -34,7 +34,7 @@ function renderHelp(meta, stats) {
   const terms = t("credits.terms");
   const items = String(meta.attribution || "").split(" · ").filter(Boolean)
     .map((a) => Object.entries(terms).reduce((s, [de, tr]) => s.split(de).join(tr), a))
-    .concat(["transit", "weather", "air", "fixtures", "wiki", "sounds", "fonts"].map((k) => t(`credits.${k}`)));
+    .concat(["transit", "rmv", "weather", "air", "fixtures", "wiki", "sounds", "fonts"].map((k) => t(`credits.${k}`)));
   // Each item is "Label: source", shown as a two-column list.
   const cell = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
   $("credits").replaceChildren(...items.flatMap((s) => {

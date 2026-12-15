@@ -154,6 +154,7 @@ const I18N = {
       keyReset: "Ansicht zurücksetzen", keyHelp: "diese Hilfe", keyEsc: "Fenster schließen",
       data: "Daten",
       source: "Quellcode auf GitHub",
+      rmv: "Fahrplanauskunft beim RMV",
       build: "Modell",
       stats: "{name}: {n}×{n} Zellen à {res} m · {buildings} Gebäude · {quads} Quads ({mb} MB) · Ladezeit {total} s (Meshing {mesh} s)",
     },
@@ -161,6 +162,7 @@ const I18N = {
       // meta.attribution (from the build) comes first; it's German already.
       terms: { "©": "(c)" }, // the pixel UI writes (c)
       transit: "Fahrplan: Transitous, DELFI",
+      rmv: "Abfahrtsinfos: Rhein-Main-Verkehrsverbund (RMV)",
       air: "Flugzeuge: adsb.lol (ODbL), adsbdb (Routen: David Taylor, Jim Mason), Fotos von airport-data.com",
       weather: "Wetter: Open-Meteo",
       fixtures: "Spielplan: fussball.de",
@@ -181,6 +183,9 @@ const I18N = {
       via: "über {stop}", tomorrow: "morgen",
       in: "in {n} min", now: "jetzt", ledNow: "jetzt", cancelled: "fällt aus",
       source: "Fahrplandaten", noRealtime: "ohne Echtzeit",
+      checked: "RMV-Abruf {time}", live: "Live", planned: "Plan {time}", platform: "Steig {name}",
+      uncertain: "Verspätung unklar", partial: "Teilausfall", redirected: "Geänderter Fahrtverlauf",
+      onward: "Weitere Haltestellen", skipped: "entfällt",
       towards: "Richtung {dir}", otherSide: "Gegenseite", otherSideTitle: "Abfahrten von der anderen Straßenseite",
     },
     air: {
@@ -327,6 +332,7 @@ const I18N = {
       keyReset: "reset view", keyHelp: "this help", keyEsc: "close panels",
       data: "Data",
       source: "Source code on GitHub",
+      rmv: "Journey planner at RMV",
       build: "Build",
       stats: "{name}: {n}×{n} @ {res} m · {buildings} buildings · {quads} quads ({mb} MB) · built in {total} s (mesh {mesh} s)",
     },
@@ -334,6 +340,7 @@ const I18N = {
       // Applied to meta.attribution, which the build writes in German.
       terms: { "Geodaten": "Geodata", "Karte": "Map data", "OpenStreetMap-Mitwirkende": "OpenStreetMap contributors", "©": "(c)" },
       transit: "Timetable: Transitous, DELFI",
+      rmv: "Departures: Rhein-Main-Verkehrsverbund (RMV)",
       air: "Planes: adsb.lol (ODbL), adsbdb (routes: David Taylor, Jim Mason), photos from airport-data.com",
       weather: "Weather: Open-Meteo",
       fixtures: "Fixtures: fussball.de",
@@ -354,6 +361,9 @@ const I18N = {
       via: "via {stop}", tomorrow: "tomorrow",
       in: "in {n} min", now: "now", ledNow: "now", cancelled: "cancelled",
       source: "Timetable data", noRealtime: "no realtime",
+      checked: "RMV checked {time}", live: "Live", planned: "Sched. {time}", platform: "Bay {name}",
+      uncertain: "Delay uncertain", partial: "Partly cancelled", redirected: "Route changed",
+      onward: "Onward stops", skipped: "Skipped",
       towards: "towards {dir}", otherSide: "Other side", otherSideTitle: "Departures from the other side of the street",
     },
     air: {

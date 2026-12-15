@@ -18,7 +18,7 @@ Every house, tree and street in this little Wetterau village comes from official
 
 **→ Trees one by one.** Each crown is placed from the surface model, with its own species: round leafy crowns, apple orchards, spruces and birches.
 
-**→ Live buses.** FB-40, FB-70 and FB-71 drive their timetabled routes from Transitous, stop at 3D RMV stops, and show departures on boards by the road.
+**→ Village buses.** FB-40, FB-70 and FB-71 drive their timetabled routes from Transitous. Open a stop on the live clock for onward stops, service notices and predicted departures when RMV supplies them.
 
 **→ Matchday.** A split-flap board at the Sportplatz shows the next home game, and the floodlights come on from 45 minutes before kickoff.
 
@@ -58,6 +58,10 @@ The build also writes `web/preview_ow_0.5m.html`, a single ~5 MB file with the v
 
 **Handy keys:** `T` clock, `/` search, `M` minimap, `F` floodlights, `L` labels, `?` help.
 
+### Optional RMV updates
+
+Put `RMV_ACCESS_ID=your-key` in the project root's ignored `.dev.vars` and run `pnpm cf:dev` after building the village data. Open a stop with the clock set to Live. Plain `pnpm dev`, the standalone preview and simulated time use Transitous alone. See [RMV setup, limits and attribution](docs/rmv.md) before enabling the Worker in production.
+
 ## How it's built
 
 **→ Pipeline** (`pipeline/`, Python). Quantises terrain, buildings, roofs, OSM ground, trees and props into a 3200 × 3200 column grid with a shared colour palette. Houses that sit askew to the grid get their own small rotated grids, so their walls stay straight.
@@ -71,6 +75,7 @@ The build also writes `web/preview_ow_0.5m.html`, a single ~5 MB file with the v
 - **Geodata:** © Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0): LoD2 buildings, DGM1, DOM1, DOP20.
 - **Map data:** © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.
 - **Bus timetables:** [Transitous](https://transitous.org) (MOTIS), from DELFI open data.
+- **Departure updates:** [Rhein-Main-Verkehrsverbund (RMV)](https://www.rmv.de/).
 - **Weather:** [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 - **Fixtures:** transcribed from [fussball.de](https://www.fussball.de).
 - **Landmark texts:** German Wikipedia (CC BY-SA 4.0), Wikidata (CC0), photos from Wikimedia Commons under their own licences.

@@ -330,8 +330,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
       <span class="clock-main">
         <span class="clock-top"><span id="clockTime" class="num">--:--</span><span id="clockBadge" class="badge"></span></span>
         <span class="clock-sub"><span id="clockDate"></span><span id="clockDateLong"></span><span id="weatherTemp"></span><span id="weatherText"></span></span>
+        <span class="mini-key chev" aria-hidden="true"><span data-icon="ui/chevron-down"></span></span>
       </span>
-      <span class="mini-key chev" aria-hidden="true"><span data-icon="ui/chevron-down"></span></span>
     </button>
     <section id="clockPanel" class="slab panel dorfuhr sheet" role="dialog" aria-labelledby="dorfuhrTitle" data-hud hidden>
       <div class="sheet-handle" aria-hidden="true"></div>
@@ -479,7 +479,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ec; }
         </dl>
         <h3 class="sec-label" data-i18n="help.data"></h3>
         <dl id="credits" class="credits"></dl>
-        <a class="key key-sm gh-link" href="https://github.com/ndom91/voxel-ow" target="_blank" rel="noopener"><span data-icon="x/github"></span><span data-i18n="help.source"></span></a>
+        <div class="source-links">
+          <a class="key key-sm gh-link" href="https://github.com/ndom91/voxel-ow" target="_blank" rel="noopener" data-i18n-aria="help.source" data-i18n-title="help.source"><span data-icon="x/github"></span><span data-i18n="help.source"></span><span class="gh-short">GitHub</span></a>
+          <a class="key key-sm rmv-link" href="https://www.rmv.de/" target="_blank" rel="noopener" data-i18n-aria="help.rmv" data-i18n-title="help.rmv"><span data-icon="brand/rmv"></span></a>
+        </div>
         <h3 class="sec-label" data-i18n="help.build"></h3>
         <p id="buildStats" class="stats"></p>
       </section>

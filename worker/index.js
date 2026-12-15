@@ -10,12 +10,13 @@
 //   GET /api/air/photo/:hex         one photo with photographer and page (airport-data.com)
 //   GET /api/bus/stoptimes?stop=&time=   departures at a village stop (Transitous)
 //   GET /api/bus/trip?id=           one trip's stops and route shape (Transitous)
+//   GET /api/bus/rmv?stop=         live board and notices for one station (RMV)
 //
 // No client parameters reach an upstream URL except a strictly validated
 // callsign, hex, stop id, time or trip id, so this is no open proxy. Nothing
 // about the visitor (IP, headers, cookies) is passed on. Answers are kept in
 // the edge cache (Cache API, per data centre): positions for 15 s, bus
-// stoptimes for 60 s, the rest for a day.
+// stoptimes for 60 s, RMV boards for up to 30 s, the rest for a day.
 //
 // Positions come from one Durable Object (AirFeed, binding AIR), the only
 // caller of adsb.lol for every data centre: one fetch at a time (requests
@@ -32,6 +33,8 @@
 // fails (marked stale); after that a 502 with a small JSON error. Without
 // the binding (the Vite dev middleware) positions are fetched directly.
 // adsb.fi is not used: its open data is for personal, non-commercial use only.
+
+import { rmvBoard, rmvStop } from "./rmv.js";
 
 const CENTRE = { lat: 50.297, lon: 8.752 };
 const RADIUS_NM = 16; // ~30 km: the scheduler wants tracks that will pass within ~3 km
@@ -319,7 +322,14 @@ export class BusFeed {
     this.downUntil = 0; // after a 5xx, timeout or network error
   }
   async fetch(req) {
-    const q = busQuery(new URL(req.url), Date.now());
+    const url = new URL(req.url);
+    if (url.pathname === "/api/bus/rmv") {
+      const stop = rmvStop(url);
+      if (!stop || !this.env.RMV_ACCESS_ID) return json({}, 400);
+      const board = await rmvBoard(this, stop);
+      return board ? json(board) : json({}, 503);
+    }
+    const q = busQuery(url, Date.now());
     if (!q) return json({ error: "bad request" }, 400);
     const e = await this.storage.get(q.key); // { t, v }
     if (e && Date.now() - e.t < q.fresh) return busAnswer(e, false);
@@ -375,10 +385,31 @@ async function bus(env, q) {
   return r.json();
 }
 
+// Separate from withCache: keep the original expiry, never serve stale
+// predictions or expose an upstream error (accessId is a query parameter).
+async function rmv(req, env, ctx, url) {
+  const stop = rmvStop(url);
+  if (!stop || req.method !== "GET") return json({ error: "bad request" }, 400);
+  if (!env.BUS || !env.RMV_ACCESS_ID) return new Response(null, { status: 204 });
+  const ip = req.headers.get("CF-Connecting-IP");
+  if (ip && env.RMV_LIMIT && !(await env.RMV_LIMIT.limit({ key: ip })).success) return json({}, 429);
+  const path = "/api/bus/rmv?stop=" + stop;
+  const key = new Request(url.origin + path), cache = globalThis.caches?.default;
+  const hit = await cache?.match(key);
+  if (hit) return json(await hit.json());
+  const res = await env.BUS.getByName("rmv").fetch("https://bus.internal" + path);
+  if (!res.ok) return json({}, 503);
+  const board = await res.json();
+  const ttl = Math.min(30, Math.floor((board.expiresAt - Date.now()) / 1000));
+  if (cache && ttl > 0) ctx.waitUntil(cache.put(key, json(board, 200, ttl)));
+  return json(board);
+}
+
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
   if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "method" }, 405, 0, { Allow: "GET, HEAD" });
   const p = url.pathname;
+  if (p === "/api/bus/rmv") return rmv(req, env, ctx, url);
   if (p === "/api/air/positions") return withCache(req, ctx, TTL.positions, () => feed(env), { staleTtl: TTL.positionsStale });
   if (p.startsWith("/api/bus/")) {
     const q = busQuery(url, Date.now());

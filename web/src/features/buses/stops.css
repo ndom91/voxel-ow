@@ -19,9 +19,9 @@
 .sp-dir { margin-top: 2px; font: 600 14px/1.2 var(--px-font-ui); }
 /* The other side of the street: a small keycap under the band. */
 .sp-flipbar { padding: 8px 14px 12px; background: var(--px-cream); border-top: 2px solid var(--px-ink); }
-.sp-flip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 10px 4px; font: 600 14px/1.2 var(--px-font-ui); text-align: left; cursor: pointer; }
+.sp-flip { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 5px 10px 4px; font: 600 14px/1.2 var(--px-font-ui); cursor: pointer; }
 .sp-flip .ico { flex: none; line-height: 0; }
-.sp-flip span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-flip span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .stop-pop .lm-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--px-muted) transparent; }
 
@@ -43,7 +43,8 @@
 
 .sp-msg { margin: 4px 0 6px; padding: 10px 12px; border: 2px dashed var(--px-cream-side); font-size: 14px; }
 .sp-note { margin: 8px 0 0; font-size: 12px; color: var(--px-muted); }
-.sp-foot { margin: 10px 0 0; padding-top: 8px; border-top: 2px solid var(--px-cream-side); font-size: 12px; line-height: 1.4; color: var(--px-muted); }
+.sp-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px;
+  margin: 10px 0 0; padding-top: 8px; border-top: 2px solid var(--px-cream-side); font-size: 12px; line-height: 1.4; color: var(--px-muted); }
 
 /* Mobile: a bottom sheet like the HUD's (no scrim: the map stays usable). */
 .stop-pop.as-sheet { left: 0; right: 0; bottom: 0; top: auto; z-index: 20; width: auto; max-width: none; max-height: calc(100dvh - 72px);
@@ -55,3 +56,22 @@
 .stop-pop.as-sheet .sp-band { min-height: 62px; }
 .stop-pop.as-sheet .lm-body { padding-bottom: 22px; }
 @media (prefers-reduced-motion: reduce) { .stop-pop.as-sheet { animation: none; } }
+
+/* RMV passenger information. Both logo sizes are integer multiples of 50×12. */
+.sp-rmv { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sp-rmv a { display: flex; }
+.sp-logo { background: white; padding: 2px 4px; }
+.sp-logo svg { width: 50px; height: 12px; }
+.sp-live { display: inline-flex; gap: 4px; align-items: center; color: var(--px-ink); background: var(--px-on); padding: 1px 5px;
+  font: 400 18.6667px/14px var(--px-font-num); letter-spacing: 1px; text-transform: uppercase; }
+summary.sp-row { cursor: pointer; list-style: none; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 7px; }
+.sp-rows:has(details) div.sp-row { padding-right: 14px; gap: 7px; }
+summary.sp-row::-webkit-details-marker { display: none; }
+summary.sp-row:hover .sp-dest b { text-decoration: underline; }
+summary.sp-row .ico svg { width: 7px; height: 7px; }
+details[open] > .sp-row .ico { transform: rotate(180deg); }
+.sp-onward { list-style: none; padding: 0 0 4px 12px; margin: 0 0 6px 6px; border-left: 2px solid #007f3b; }
+.sp-onward li { position: relative; display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; }
+.sp-onward li::before { content: ""; position: absolute; top: 8px; left: -16px; width: 6px; height: 6px; background: #007f3b; }
+.sp-onward .skipped span { text-decoration: line-through; }
+.sp-alert { margin: 0 0 7px; padding: 5px 8px; border-left: 4px solid #9a401d; background: #ffe4ae; font-size: 13px; overflow-wrap: anywhere; }

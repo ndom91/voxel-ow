@@ -80,7 +80,7 @@ function drawLed(cv, { line, dest, right }) {
 
 // Right-hand side of the LED strip: minutes under an hour, else the time.
 function ledRight(r, now) {
-  if (r.cancelled) return "--";
+  if (r.cancelled || r.rmv?.uncertain) return "--";
   const m = minutes(r.dep, now);
   if (m < 1) return t("stop.ledNow");
   return m < 60 ? `${m} min` : fmtHM(r.dep);
@@ -94,6 +94,12 @@ function emptyText(d) {
 
 // Small line under a row's time: "in 4 min" when soon, else "tomorrow".
 function rowNote(r, now, soon) {
+  if (!r.cancelled && r.rmv?.uncertain) return t("stop.uncertain");
+  if (!r.cancelled && r.rmv?.expected != null) {
+    const delta = Math.round((r.dep - r.scheduled) / 60000);
+    if (delta) return t("stop.planned", { time: fmtHM(r.scheduled) }) + ` (${delta > 0 ? "+" : ""}${delta})`;
+    return t("stop.live");
+  }
   if (soon || r.cancelled) return whenText(r, now);
   return nextDay(r.dep, now) ? t("stop.tomorrow") : "";
 }
@@ -112,14 +118,19 @@ export function createStopPopover(cam, data, onChange = () => {}) {
     const d = data(stop);
     const rows = d.rows.slice(0, 5);
     const minute = Math.floor(d.now / 60e3);
-    const sig = JSON.stringify([lang(), stop.id, d.side, d.state, d.stale, d.endOfDay, minute, rows.map((r) => [r.line, r.dest, r.via, r.dep, r.cancelled])]);
+    const live = Boolean(d.rmv && (d.alerts.length || rows.some(({ rmv: r, notices }) =>
+      r && (r.expected != null || r.cancelled || r.partial || r.redirected || r.uncertain || r.platform || notices.length
+        || r.onward.some((s) => s.cancelled || s.expected != null)))));
+    const sig = JSON.stringify([lang(), stop.id, d.side, d.state, d.stale, d.endOfDay, minute, d.rmv, d.alerts,
+      rows.map((r) => [r.tripId, r.line, r.dest, r.via, r.dep, r.cancelled, r.notices])]);
     const headKey = JSON.stringify([stop.id, lang(), d.side, d.dir, d.otherDir]);
     if (head.dataset.stop !== headKey) {
       head.dataset.stop = headKey;
       const hadFocus = head.contains(document.activeElement);
       // The pixel fonts have no arrows: icons.js draws the →.
-      const flip = el("button", { type: "button", className: "key key-sm sp-flip" }, iconEl("x/arrow"),
-        el("span", { textContent: d.otherDir ? `${t("stop.otherSide")} · ${d.otherDir}` : t("stop.otherSide") }));
+      const flip = el("button", { type: "button", className: "key key-sm sp-flip" },
+        el("span", { textContent: d.otherDir ? `${t("stop.otherSide")} · ${d.otherDir}` : t("stop.otherSide") }),
+        iconEl("x/arrow"));
       flip.title = t("stop.otherSideTitle");
       flip.addEventListener("click", () => { stop.side = 1 - stop.side; pop.refresh(); });
       wire(flip, "hi75-soft");
@@ -137,29 +148,66 @@ export function createStopPopover(cam, data, onChange = () => {}) {
     const kids = [];
     ledCv = null;
     if (d.state === "ok" && rows.length) {
-      const first = rows[0];
+      const first = rows.find((r) => !r.cancelled) || rows[0];
       ledSpec = { line: first.line, dest: first.dest, right: ledRight(first, d.now) };
       // The popover measures itself before this canvas is painted.
       ledCv = el("canvas", { className: "sp-led-cv", style: `height: ${LED_ROWS * LED_PITCH}px` });
       ledCv.setAttribute("role", "img");
       ledCv.setAttribute("aria-label", `${first.line} ${first.dest}, ${fmtHM(first.dep)}`);
-      kids.push(el("div", { className: "sp-led" }, ledCv), el("ol", { className: "sp-rows" }, ...rows.map((r) => row(r, d.now))));
+      const expanded = new Set([...body.querySelectorAll("details[open]")].map((e) => e.dataset.trip));
+      kids.push(el("div", { className: "sp-led" }, ledCv),
+        el("ol", { className: "sp-rows" }, ...rows.map((r) => row(r, d.now, expanded.has(r.tripId)))));
       if (d.stale) kids.push(el("p", { className: "sp-note", textContent: t("stop.stale") }));
     } else {
       kids.push(el("p", { className: `sp-msg ${d.state}`, textContent: emptyText(d) }));
     }
-    kids.push(el("p", { className: "sp-foot" }, `${t("stop.source")} · `, link("https://transitous.org/", "Transitous"), el("span", { className: "sp-nort", textContent: ` · ${t("stop.noRealtime")}` })));
+    if (d.alerts?.length) kids.unshift(...d.alerts.map(notice));
+    const source = link("https://transitous.org/", "Transitous");
+    source.title = t("stop.source");
+    const footer = el("p", { className: "sp-foot" }, source);
+    if (d.rmv) {
+      const time = fmtHM(d.rmv), checked = t("stop.checked", { time });
+      const logo = link("https://www.rmv.de/", "");
+      logo.append(iconEl("brand/rmv", "sp-logo"));
+      logo.setAttribute("aria-label", checked);
+      logo.title = checked;
+      footer.append(el("span", { className: "sp-rmv" }, logo,
+        live ? el("span", { className: "sp-live" }, iconEl("ui/live-dot"), t("stop.live")) : t("stop.noRealtime"),
+        el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time)));
+    } else footer.append(el("span", { textContent: t("stop.noRealtime") }));
+    kids.push(footer);
+    const focused = document.activeElement?.closest("details")?.dataset.trip;
     body.replaceChildren(...kids);
+    if (focused) [...body.querySelectorAll("details")].find((e) => e.dataset.trip === focused)?.firstElementChild.focus({ preventScroll: true });
     if (ledCv) requestAnimationFrame(() => paintLed());
   }
-  function row(r, now) {
+  const notice = (textContent) => el("p", { className: "sp-alert", textContent });
+  function row(r, now, expanded) {
     const soon = !r.cancelled && minutes(r.dep, now) < SOON_MIN;
     const note = rowNote(r, now, soon);
-    return el("li", { className: `sp-row${r.cancelled ? " cancelled" : ""}` },
+    const info = r.rmv, stops = !r.cancelled && info?.onward.length;
+    const summary = el(stops ? "summary" : "div", { className: `sp-row${r.cancelled ? " cancelled" : ""}` },
       el("span", { className: "sp-line num", textContent: r.line, style: `background:${badgeColor(r.line)}` }),
       el("span", { className: "sp-dest" }, el("b", { textContent: r.dest }), r.via ? el("small", { textContent: t("stop.via", { stop: r.via }) }) : null),
       el("span", { className: "sp-time" }, el("span", { className: "num", textContent: fmtHM(r.dep) }), note ? el("small", { className: soon ? "soon" : "", textContent: note }) : null),
+      stops ? iconEl("ui/chevron-down") : null,
     );
+    const li = el("li");
+    if (stops) {
+      summary.title = t("stop.onward");
+      const details = el("details", { open: expanded }, summary,
+        el("ol", { className: "sp-onward", ariaLabel: t("stop.onward") }, ...info.onward.map((s) =>
+          el("li", { className: s.cancelled ? "skipped" : "" }, el("span", { textContent: s.name }),
+            el("b", { textContent: s.cancelled ? t("stop.skipped") : fmtHM(s.expected ?? s.at) })))));
+      details.dataset.trip = r.tripId;
+      details.addEventListener("toggle", () => { if (details.isConnected) pop.refresh(); });
+      li.append(details);
+    } else li.append(summary);
+    if (info?.platform) li.append(notice(t("stop.platform", { name: info.platform })));
+    if (info?.partial) li.append(notice(t("stop.partial")));
+    if (info?.redirected) li.append(notice(t("stop.redirected")));
+    li.append(...r.notices.map(notice));
+    return li;
   }
   function paintLed() {
     if (!ledCv || !ledCv.isConnected) return;

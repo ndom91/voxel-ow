@@ -69,17 +69,18 @@ kbd.mini-key { min-width: 24px; height: 22px; padding: 0 4px; font-size: 18.6667
 /* ---- clock slab */
 .clock-slab { display: flex; align-items: center; gap: 14px; height: 96px; padding: 0 14px 0 10px; text-align: left; cursor: pointer; }
 .clock-slab .wappen { width: 64px; height: 72px; image-rendering: pixelated; flex: none; }
-.clock-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.clock-top { display: flex; align-items: center; gap: 12px; }
-#clockTime { font-size: 60px; line-height: 44px; height: 44px; min-width: 2.6ch; letter-spacing: .5px; }
+.clock-main { --chev-size: 30px; position: relative; container-type: inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.clock-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+#clockTime { flex: none; font-size: 60px; line-height: 44px; height: 44px; letter-spacing: .5px; }
+#clockBadge .normal-speed { display: none; }
 .badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; box-sizing: border-box; padding: 0 6px; border: 2px solid var(--px-ink); font: 18.6667px/1 var(--px-font-num); letter-spacing: 1px; white-space: nowrap; }
 .badge.live { background: var(--px-on); }
 .badge.live .ico svg { width: 6px; height: 6px; }
 .badge.sim { background: var(--px-active); }
-.clock-sub { font-size: 16px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.clock-sub { margin-right: calc(var(--chev-size) + 10px); font-size: 16px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 #clockDateLong, #clockDate { display: none; }
 .clock-sub:not(.has-weather) #clockDateLong, .clock-sub.has-weather #clockDate { display: inline; }
-.clock-slab .chev { width: 30px; height: 30px; flex: none; align-self: center; box-shadow: 0 4px 0 -2px var(--px-cream-side), 0 4px 0 0 var(--px-ink); transition: transform 60ms steps(2); }
+.clock-slab .chev { position: absolute; right: 0; bottom: 4px; width: var(--chev-size); height: var(--chev-size); box-shadow: 0 4px 0 -2px var(--px-cream-side), 0 4px 0 0 var(--px-ink); transition: transform 60ms steps(2); }
 .clock-slab[aria-expanded="true"] .chev { background: var(--px-active); box-shadow: 0 1px 0 -2px var(--px-active-side), 0 1px 0 0 var(--px-ink); transform: translateY(3px); }
 .clock-slab[aria-expanded="true"] .chev svg { transform: scaleY(-1); }
 
@@ -222,7 +223,14 @@ dl.keys dd { margin: 0; }
 .credits { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12px; line-height: 15px; }
 .credits dt { font-weight: 600; white-space: nowrap; }
 .credits dd { margin: 0; color: var(--px-muted); }
-.gh-link { display: flex; align-items: center; justify-content: center; gap: 8px; height: 36px; margin: 12px 0 6px; font-weight: 600; text-decoration: none; }
+.source-links { container-type: inline-size; display: grid; grid-template-columns: 1fr 116px; gap: 10px; margin: 12px 0 6px; }
+.source-links a { display: flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 4px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.source-links .rmv-link { --face: white; }
+.gh-short { display: none; }
+@container (width < 328px) {
+  .gh-link [data-i18n] { display: none; }
+  .gh-short { display: inline; }
+}
 .stats { font-size: 12px; color: var(--px-muted); word-break: break-word; }
 .toast { --d: 7px; position: absolute; right: 0; bottom: 22px; padding: 8px 12px; font-weight: 600; white-space: nowrap; }
 
@@ -287,7 +295,7 @@ dl.keys dd { margin: 0; }
   .tl { width: auto; right: 136px; gap: 12px; }
   .clock-slab { height: 64px; gap: 10px; padding: 0 8px 0 8px; }
   .clock-slab .wappen { width: 32px; height: 36px; }
-  .clock-main { gap: 3px; }
+  .clock-main { --chev-size: 22px; gap: 3px; }
   .clock-top { gap: 8px; }
   #clockTime { font-size: 40px; line-height: 30px; height: 30px; }
   .badge { height: 20px; padding: 0 4px; }
@@ -295,7 +303,6 @@ dl.keys dd { margin: 0; }
   .clock-sub:not(.has-weather) #clockDateLong { display: none; }
   .clock-sub:not(.has-weather) #clockDate { display: inline; }
   #weatherText { display: none; }
-  .clock-slab .chev { width: 30px; height: 30px; }
 
   /* 59 px: with its 7 px extrusion the left column ends level with the
      minimap (132 px + its 10 px extrusion). */
@@ -348,6 +355,18 @@ dl.keys dd { margin: 0; }
   .pc-modal { padding: 8px; }
   .pc-box { padding: 10px 10px 16px; }
   .pc-box .panel-head { gap: 8px; }
+}
+
+/* Keep the time clear of the badge on narrow phones. */
+@container (width < 184px) {
+  #clockBadge .clock-mode { display: none; }
+  #clockBadge .normal-speed { display: inline; }
+}
+@container (width < 130px) {
+  .clock-top { gap: 4px; }
+  #clockTime { font-size: 32px; }
+  #clockBadge { gap: 3px; padding: 0 3px; }
+  #weatherTemp { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,7 +1,6 @@
 // Timetable-driven buses from Transitous (MOTIS,
-// https://api.transitous.org, no key, CORS *). The village buses carry no
-// realtime data, so "live" means: where the timetable says each bus is right
-// now, moved along the trip's route shape.
+// https://api.transitous.org, no key, CORS *). An open stop on the live
+// clock can also get RMV updates. Motion follows the original timetable.
 //
 // Buses cast shadows; the shadow map is only redrawn on demand, so while
 // buses move on screen it's refreshed at most 4 times a second.
@@ -42,6 +41,7 @@ import { busLabel, lineColor } from "./lines.js";
 import { busGlowGeometry, busMesh, busVoxels } from "./model.js";
 import { DWELL_MS, buildRoute, distanceAt, pointAt, pose, project, queue as queuePoses, shortDest, toCell } from "./route.js";
 import { cached } from "./cache.js";
+import { liveBoards, matchBoard, notices } from "./rmv.js";
 import { createStopPopover } from "./stop-popover.js";
 import { makeStop } from "./stops.js";
 
@@ -98,6 +98,7 @@ function toTimes(res) {
     side: sideOf(x.place?.stopId),
     town: townOf(x.headsign || x.tripTo?.name),
     line: x.routeShortName || x.displayName || "Bus",
+    direction: x.headsign || x.tripTo?.name,
     dest: shortDest(x.headsign || x.tripTo?.name),
     dep: x.place?.departure ? Date.parse(x.place.departure) : null,
     at: Date.parse(x.place?.departure || x.place?.arrival),
@@ -130,7 +131,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   const stops = STOPS.map((s) => {
     const [i, j] = toCell(geo, s.lat, s.lon);
     // side: the popover's platform (0 = :1:1, 1 = :2:2).
-    return { ...s, i, j, pads: [[i, j], toCell(geo, s.p2[0], s.p2[1])], times: [], side: 0 };
+    return { ...s, station: s.id.split(":")[2], i, j, pads: [[i, j], toCell(geo, s.p2[0], s.p2[1])], times: [], side: 0 };
   });
   const nearestSide = (st, i, j) => (Math.hypot(i - st.pads[0][0], j - st.pads[0][1]) <= Math.hypot(i - st.pads[1][0], j - st.pads[1][1]) ? 0 : 1);
 
@@ -320,7 +321,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     const from = Math.floor((now - LOOKBACK_MS) / BUCKET_MS) * BUCKET_MS;
     const time = new Date(from).toISOString();
     const results = await Promise.allSettled(stops.map((st) =>
-      cached(`st|${st.id}|${time}`, STOPTIMES_TTL_MS, () => getJSON(stoptimesUrl(st.id, time), toTimes))));
+      cached(`st2|${st.id}|${time}`, STOPTIMES_TTL_MS, () => getJSON(stoptimesUrl(st.id, time), toTimes))));
     let ok = 0, stale = false;
     results.forEach((r, q) => {
       if (r.status !== "fulfilled") return;
@@ -341,9 +342,20 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     pop.refresh();
   }
 
-  // Upcoming departures at a stop, from one side of the street (0 / 1) or both.
+  const boards = liveBoards(signal, () => { tabsDue(); pop.refresh(); });
+  const boardFor = (st) => clock.live ? boards.get(st.station) : null;
+  function syncBoard() {
+    const active = viaWorker && !import.meta.env.DEV && clock.live && !document.hidden && !pop.parked;
+    boards.select(active && pop.open ? pop.open.station : null);
+  }
+  // Apply predictions before filtering so a late bus stays on the board.
   function departures(st, now, side = null) {
-    return st.times.filter((x) => x.dep != null && x.dep >= now - 30e3 && (side == null || x.side === side)).sort((a, b) => a.dep - b.dep);
+    const board = boardFor(st);
+    if (board && (st.overlay?.board !== board || st.overlay.times !== st.times)) {
+      st.overlay = { board, times: st.times, rows: matchBoard(st.times, board) };
+    }
+    const rows = board ? st.overlay.rows : st.times;
+    return rows.filter((x) => x.dep != null && x.dep >= now - 30e3 && (side == null || x.side === side)).sort((a, b) => a.dep - b.dep);
   }
   // "Friedberg / Bad Nauheim": the two towns a side's departures head for
   // most often (not the village itself: a few trips end at the Rathaus),
@@ -513,6 +525,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   // The first stop the trip makes after leaving the village ("über ..."),
   // if its route is loaded and that isn't where it ends anyway.
   function viaFor(x, st) {
+    const next = x.rmv?.onward.find((s) => !s.cancelled && !s.name.includes("Ober-Wöllstadt"));
+    if (next) return shortDest(next.name) === x.dest ? null : shortDest(next.name);
     const K = trips.get(x.tripId)?.route?.knots;
     if (!K) return null;
     const base = st.id.replace(/:\d+:\d+$/, "");
@@ -526,15 +540,20 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   function stopInfo(st) {
     const now = clock.ms(), side = st.side, dir = directionOf(st, side, now), otherDir = directionOf(st, 1 - side, now);
     if (!everOk) return { state: offline ? "offline" : "loading", rows: [], now, side, dir, otherDir };
-    const rows = departures(st, now, side).slice(0, 5).map((x) => ({ line: x.line, dest: x.dest, via: viaFor(x, st), dep: x.dep, cancelled: x.cancelled }));
+    const board = boardFor(st);
+    const rows = departures(st, now, side).slice(0, 5).map((x) => ({ ...x, via: viaFor(x, st),
+      notices: notices(x.rmv?.notices || [], now, [x.line]) }));
+    const alerts = notices(board?.notices || [], now, st.times.filter((x) => x.side === side).map((x) => x.line));
+    const rmv = board && (alerts.length || rows.some((x) => x.rmv)) ? board.fetchedAt : null;
     const endOfDay = winTo != null && dayKey.format(winTo) !== dayKey.format(now);
-    return { state: rows.length ? "ok" : "none", rows, stale: offline, endOfDay, now, side, dir, otherDir };
+    return { state: rows.length ? "ok" : "none", rows, alerts, rmv, stale: offline, endOfDay, now, side, dir, otherDir };
   }
   // While a stop's popover is open its name label is hidden: the card
   // already names it and sits right above it.
   let badgeHidden = null;
   function popChanged() {
     invalidate();
+    syncBoard();
     const st = pop.open || null;
     if (st === badgeHidden) return;
     if (badgeHidden?.mark) labels.setHidden(badgeHidden.mark, false);
@@ -542,6 +561,8 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     badgeHidden = st;
   }
   const pop = createStopPopover(nav.cam, stopInfo, popChanged);
+  on("clock", syncBoard);
+  document.addEventListener("visibilitychange", syncBoard, { signal });
   const anchorAbove = (i, j, z) => ({ x: i, y: j, z });
   const platformAnchor = (st) => anchorAbove(st.i, st.j, ground(st.i, st.j) + 3.5 * U);
   // how.side: 0 / 1 (or "north" / "south"); default: the platform nearest
@@ -582,8 +603,9 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     // when the shape is loaded (trips load 15 min ahead), else the dwell
     // buildRoute centres on the minute-granular time, at the platform.
     const route = trips.get(d.tripId)?.route;
-    const knot = route?.knots.find((k) => Math.abs(k.dep - d.dep) < 60e3 && k.name?.includes(st.name));
-    const arr = knot ? knot.arr : d.dep - DWELL_MS / 2;
+    const scheduled = d.scheduled ?? d.dep;
+    const knot = route?.knots.find((k) => Math.abs(k.dep - scheduled) < 60e3 && k.name?.includes(st.name));
+    const arr = knot ? knot.arr : scheduled - DWELL_MS / 2;
     const pl = platforms.find((p) => p.stop === st && p.q === d.side) || platforms.find((p) => p.stop === st);
     const [ci, cj] = knot ? pointAt(route, knot.s) : [pl.i, pl.j];
     if (clock.speed !== 1) clock.setSpeed(1);
@@ -724,7 +746,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
       const pl = group.visible && (labelHover || (ptr && pickPlatform(ptr[0], ptr[1])));
       setHover(pl?.highlight ?? null);
     }
-    if (pop.open) pop.place();
+    if (pop.open) { pop.place(); syncBoard(); }
   });
 
   on("settings", (s) => { group.visible = s.buses; pickDue = true; if (!s.buses) pop.hide(false); });
