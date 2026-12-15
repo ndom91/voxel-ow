@@ -1,6 +1,6 @@
 # RMV in the village bus viewer
 
-The viewer uses Transitous for the timetable, 3D bus movement and simulated clock. With RMV enabled, riders can expand a departure for onward stops and see delays, cancellations, platform changes and service notices when available. The pixel logo indicates a matched RMV source. **Live** appears only for predictions or service updates. A fresh request alone says nothing about a particular bus running on time.
+The viewer uses Transitous for the timetable, 3D bus movement and simulated clock. With RMV enabled, riders can expand a departure for onward stops and see delays, cancellations, platform changes and service notices when available. The RMV logo and **Live** badge in the footer mean a fresh RMV response matches a displayed departure or supplies a relevant alert. The timestamp shows when RMV was checked. Individual departures keep their scheduled times unless RMV supplies a prediction.
 
 ## Setup
 

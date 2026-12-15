@@ -118,9 +118,6 @@ export function createStopPopover(cam, data, onChange = () => {}) {
     const d = data(stop);
     const rows = d.rows.slice(0, 5);
     const minute = Math.floor(d.now / 60e3);
-    const live = Boolean(d.rmv && (d.alerts.length || rows.some(({ rmv: r, notices }) =>
-      r && (r.expected != null || r.cancelled || r.partial || r.redirected || r.uncertain || r.platform || notices.length
-        || r.onward.some((s) => s.cancelled || s.expected != null)))));
     const sig = JSON.stringify([lang(), stop.id, d.side, d.state, d.stale, d.endOfDay, minute, d.rmv, d.alerts,
       rows.map((r) => [r.tripId, r.line, r.dest, r.via, r.dep, r.cancelled, r.notices])]);
     const headKey = JSON.stringify([stop.id, lang(), d.side, d.dir, d.otherDir]);
@@ -172,7 +169,7 @@ export function createStopPopover(cam, data, onChange = () => {}) {
       logo.setAttribute("aria-label", checked);
       logo.title = checked;
       footer.append(el("span", { className: "sp-rmv" }, logo,
-        live ? el("span", { className: "sp-live" }, iconEl("ui/live-dot"), t("stop.live")) : t("stop.noRealtime"),
+        el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), t("stop.live")),
         el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time)));
     } else footer.append(el("span", { textContent: t("stop.noRealtime") }));
     kids.push(footer);
