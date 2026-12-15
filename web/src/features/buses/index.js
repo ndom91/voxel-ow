@@ -32,9 +32,9 @@ import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Raycaster, Vector2, V
 import { TZ, fmtHM } from "../../core/clock.js";
 import { on } from "../../core/events.js";
 import { invalidate, onFrame, signal } from "../../core/frame.js";
-import { N, U, gridI, gridJ, heightAt, inGrid as inGridCell, toWorld } from "../../core/grid.js";
+import { N, U, heightAt, inGrid as inGridCell, toWorld } from "../../core/grid.js";
 import { escapeHtml, rgbCss } from "../../core/util.js";
-import { createPicker } from "../landmarks/pick.js";
+import { createOccluder, createPicker } from "../landmarks/pick.js";
 import { t } from "../../ui/i18n.js";
 import { onEscape } from "../../ui/keys.js";
 import { busLabel, lineColor } from "./lines.js";
@@ -401,19 +401,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
   const ndc = new Vector3();
   // Is a house (or tree, or the church) between the camera and world point p?
   // The pill draws on top, so it's hidden instead when its anchor is covered.
-  const picker = createPicker(L, meta.models || []);
-  const occRay = new Raycaster(), occNdc = new Vector2(), ro = new Vector3(), rd = new Vector3();
-  function occluded(p) {
-    ndc.copy(p).project(nav.cam);
-    occNdc.set(ndc.x, ndc.y);
-    occRay.setFromCamera(occNdc, nav.cam);
-    const { origin, direction } = occRay.ray;
-    const along = ndc.copy(p).sub(origin).dot(direction);
-    ro.set(gridI(origin.x), gridJ(origin.z), origin.y);
-    rd.set(direction.x, -direction.z, direction.y);
-    const hit = picker.cast(ro, rd);
-    return Boolean(hit) && hit.t < along - 0.5;
-  }
+  const occluded = createOccluder(createPicker(L, meta.models || []), nav.cam);
   const inGrid = (i, j) => i > margin && j > margin && i < N - margin && j < N - margin;
 
   // One frame; true when anything visible changed.

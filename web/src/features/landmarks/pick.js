@@ -1,7 +1,8 @@
 // Picking without the chunk meshes: a ray is marched cell by cell through
 // the column grid (2D DDA, testing each cell's ground/building column, its
 // floating canopy/eave segment and the hand-built models' column extents).
-import { N } from "../../core/grid.js";
+import { Raycaster, Vector2, Vector3 } from "three";
+import { gridI, gridJ, N } from "../../core/grid.js";
 import { clamp } from "../../core/util.js";
 
 /** Footprint {i, j, w, h, rle} -> {i, j, w, h, bits}; runs alternate empty /
@@ -82,4 +83,21 @@ export function createPicker(L, models) {
     return null;
   }
   return { cellTop, cast };
+}
+
+/** occluded(p): is a column (house, tree, the church) between cam and world
+ *  point p, more than slack world units in front of it? picker: createPicker. */
+export function createOccluder(picker, cam, slack = 0.5) {
+  const ray = new Raycaster(), ndc = new Vector2(), v = new Vector3(), o = new Vector3(), d = new Vector3();
+  return function occluded(p) {
+    v.copy(p).project(cam);
+    ndc.set(v.x, v.y);
+    ray.setFromCamera(ndc, cam);
+    const { origin, direction } = ray.ray;
+    const along = v.copy(p).sub(origin).dot(direction);
+    o.set(gridI(origin.x), gridJ(origin.z), origin.y);
+    d.set(direction.x, -direction.z, direction.y);
+    const hit = picker.cast(o, d);
+    return Boolean(hit) && hit.t < along - slack;
+  };
 }

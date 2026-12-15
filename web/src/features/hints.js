@@ -10,12 +10,14 @@
 // Settings -> Hinweise off, nor zoomed out further than 2.5 px/m (the home
 // view is about 1.2: stops are specks there). A pass takes the things in
 // view (48 px in from the edges) nearest the screen centre (at most 6), in
-// random order about half a second apart.
+// random order about half a second apart, sparkling only on the points no
+// house, tree or the church hides.
 // With reduced motion it's a 600 ms static highlight instead (labels in
 // hover yellow, landmark hover shells).
 import { CanvasTexture, Group, NearestFilter, SRGBColorSpace, Sprite, SpriteMaterial, Vector3 } from "three";
 import { every, invalidate, onFrame, signal } from "../core/frame.js";
 import { U } from "../core/grid.js";
+import { createOccluder, createPicker } from "./landmarks/pick.js";
 
 const FIRST_MS = 3000; // first pass this long after the splash is gone
 const IDLE_MS = 20e3; // later passes after this long without input...
@@ -72,7 +74,7 @@ function shuffled(list) {
 }
 
 /** -> { watch(pickers), run(), state() } */
-export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
+export function setupHints({ meta, L, scene, nav, settings, buses, landmarks, follow }) {
   const frames = SPARKLE.map(sparkleMaterial);
   const group = new Group();
   group.renderOrder = 20;
@@ -102,6 +104,10 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
     return [x, y];
   }
 
+  // Made on the first pass, not at load.
+  let occluder = null;
+  const occluded = (p) => (occluder ??= createOccluder(createPicker(L, meta.models || []), nav.cam))(p);
+
   // The things in view, nearest the screen centre first.
   function gather() {
     const shown = (el) => el?.classList.contains("on") && el.offsetParent !== null;
@@ -113,7 +119,7 @@ export function setupHints({ scene, nav, settings, buses, landmarks, follow }) {
     for (const x of all) {
       const at = screen(x.anchor, EDGE_PX);
       const labels = x.labels.filter(shown);
-      const sparkles = x.sparkles.filter((p) => screen(p));
+      const sparkles = x.sparkles.filter((p) => screen(p) && !occluded(p));
       // Labels only light up with reduced motion; otherwise it's sparkles or nothing.
       if (!at || !(sparkles.length || (reduced() && labels.length))) continue;
       out.push({ ...x, labels, sparkles, d: Math.hypot(at[0] - innerWidth / 2, at[1] - innerHeight / 2) });
