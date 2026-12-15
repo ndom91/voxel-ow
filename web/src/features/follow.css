@@ -26,12 +26,12 @@
 .follow-chip .fl-sub { font-size: 13px; line-height: 16px; color: var(--px-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .follow-chip .fl-sub:empty { display: none; }
 .follow-chip .fl-rot { flex: none; height: 44px; padding: 0 10px; font: 600 14px var(--px-font-ui); white-space: nowrap; }
+/* Under the minimap: text on top, keys below, and narrow enough that its
+   left edge stays well clear of the screen centre, where the followed
+   vehicle and its plate are (one long row reached it at about 1170 px). */
 @media (min-width: 600px) and (max-width: 1239px) {
-  .follow-chip { left: auto; right: 12px; top: 254px; transform: none; max-width: calc(100vw - 424px); }
-}
-/* Too narrow for one row beside the clock column: text on top, keys below. */
-@media (min-width: 600px) and (max-width: 979px) {
-  .follow-chip { flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
+  .follow-chip { left: auto; right: 12px; top: 254px; transform: none; max-width: min(360px, max(220px, 50vw - 120px));
+    flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
   .follow-chip .fl-text { flex: 1 1 calc(100% - 40px); }
 }
 @media (max-width: 599px) {
