@@ -322,6 +322,11 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     const time = new Date(from).toISOString();
     const results = await Promise.allSettled(stops.map((st) =>
       cached(`st2|${st.id}|${time}`, STOPTIMES_TTL_MS, () => getJSON(stoptimesUrl(st.id, time), toTimes))));
+    // A clock jump queues a refresh. Don't let a late response for another
+    // time window replace the current departures and their RMV matches.
+    fetching = false;
+    const current = clock.ms();
+    if (current < from || current > now + HORIZON_S * 1e3) return;
     let ok = 0, stale = false;
     results.forEach((r, q) => {
       if (r.status !== "fulfilled") return;
@@ -336,7 +341,6 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     for (const [id, tr] of trips) {
       if (tr.route && !buses.has(id) && (tr.route.t1 < now - 2 * 3600e3 || tr.route.t0 > now + 6 * 3600e3)) trips.delete(id);
     }
-    fetching = false;
     tabsDue();
     wantTrips(clock.ms());
     pop.refresh();

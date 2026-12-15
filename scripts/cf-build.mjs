@@ -21,7 +21,18 @@ const hex = (bytes) => sha(bytes).toString("hex").slice(0, 10);
 
 // Data: one hash over both files, so the pair always moves together.
 const json = readFileSync(resolve(ROOT, `data/build/${NAME}.json`));
-const layers = gzipSync(gunzipSync(readFileSync(resolve(ROOT, `data/build/${NAME}.bin.gz`))), { level: 9 });
+const raw = gunzipSync(readFileSync(resolve(ROOT, `data/build/${NAME}.bin.gz`)));
+// Generated maps are local to each worktree. Check the paint in the actual
+// ground layer too, since a new palette can be paired with an old binary.
+const meta = JSON.parse(json);
+const cells = meta.n * meta.n;
+const start = meta.layers.indexOf("ground") * cells;
+const ground = raw.subarray(start, start + cells);
+if (!["crest_blue", "crest_gold", "crest_white", "crest_black"].every((key) =>
+  Number.isInteger(meta.pal[key]) && ground.includes(meta.pal[key]))) {
+  throw new Error("Village data lacks the TSG crest. Rebuild with (cd pipeline && uv run build.py) before deploying.");
+}
+const layers = gzipSync(raw, { level: 9 });
 const name = `${NAME}.${hex(Buffer.concat([json, layers]))}`;
 mkdirSync(resolve(DIST, "data/build"), { recursive: true });
 writeFileSync(resolve(DIST, `data/build/${name}.json`), json);

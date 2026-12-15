@@ -114,6 +114,9 @@ function whenText(r, now) {
  *  side (0 / 1, also stop.side), dir and otherDir (towns, or "") }. The keycap flips stop.side. */
 export function createStopPopover(cam, data, onChange = () => {}) {
   let ledCv = null, ledSpec = null;
+  // Keep the source visible while notices and expanded journeys scroll.
+  const departures = el("div", { className: "sp-departures" });
+  const footer = el("p", { className: "sp-foot" });
   function render(head, body, stop) {
     const d = data(stop);
     const rows = d.rows.slice(0, 5);
@@ -122,6 +125,7 @@ export function createStopPopover(cam, data, onChange = () => {}) {
       rows.map((r) => [r.tripId, r.line, r.dest, r.via, r.dep, r.cancelled, r.notices])]);
     const headKey = JSON.stringify([stop.id, lang(), d.side, d.dir, d.otherDir]);
     if (head.dataset.stop !== headKey) {
+      departures.scrollTop = 0;
       head.dataset.stop = headKey;
       const hadFocus = head.contains(document.activeElement);
       // The pixel fonts have no arrows: icons.js draws the →.
@@ -161,7 +165,7 @@ export function createStopPopover(cam, data, onChange = () => {}) {
     if (d.alerts?.length) kids.unshift(...d.alerts.map(notice));
     const source = link("https://transitous.org/", "Transitous");
     source.title = t("stop.source");
-    const footer = el("p", { className: "sp-foot" }, source);
+    footer.replaceChildren(source);
     if (d.rmv) {
       const time = fmtHM(d.rmv), checked = t("stop.checked", { time });
       const logo = link("https://www.rmv.de/", "");
@@ -172,9 +176,9 @@ export function createStopPopover(cam, data, onChange = () => {}) {
         el("span", { className: "sp-live", title: checked }, iconEl("ui/live-dot"), t("stop.live")),
         el("time", { dateTime: new Date(d.rmv).toISOString(), title: checked }, time)));
     } else footer.append(el("span", { textContent: t("stop.noRealtime") }));
-    kids.push(footer);
     const focused = document.activeElement?.closest("details")?.dataset.trip;
-    body.replaceChildren(...kids);
+    if (!departures.parentNode) body.append(departures, footer);
+    departures.replaceChildren(...kids);
     if (focused) [...body.querySelectorAll("details")].find((e) => e.dataset.trip === focused)?.firstElementChild.focus({ preventScroll: true });
     if (ledCv) requestAnimationFrame(() => paintLed());
   }

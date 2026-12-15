@@ -23,7 +23,8 @@
 .sp-flip .ico { flex: none; line-height: 0; }
 .sp-flip span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.stop-pop .lm-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--px-muted) transparent; }
+.stop-pop .lm-body { display: flex; flex-direction: column; min-height: 0; padding-bottom: 12px; }
+.sp-departures { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 0; scrollbar-width: thin; scrollbar-color: var(--px-muted) transparent; }
 
 /* The next bus: an amber LED strip in a dark housing. */
 .sp-led canvas { display: block; box-sizing: content-box; padding: 4px; border: 2px solid var(--px-ink); background: #16110a; image-rendering: pixelated; }
@@ -43,8 +44,8 @@
 
 .sp-msg { margin: 4px 0 6px; padding: 10px 12px; border: 2px dashed var(--px-cream-side); font-size: 14px; }
 .sp-note { margin: 8px 0 0; font-size: 12px; color: var(--px-muted); }
-.sp-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px;
-  margin: 10px 0 0; padding-top: 8px; border-top: 2px solid var(--px-cream-side); font-size: 12px; line-height: 1.4; color: var(--px-muted); }
+.sp-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px;
+  margin: 10px 14px 0; padding-top: 8px; border-top: 2px solid var(--px-cream-side); font-size: 12px; line-height: 1.4; color: var(--px-muted); }
 
 /* Mobile: a bottom sheet like the HUD's (no scrim: the map stays usable). */
 .stop-pop.as-sheet { left: 0; right: 0; bottom: 0; top: auto; z-index: 20; width: auto; max-width: none; max-height: calc(100dvh - 72px);
