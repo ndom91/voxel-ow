@@ -2,7 +2,7 @@
 // with a timed knot per stop, and a bus's position comes from the clock.
 import { U } from "../../core/grid.js";
 
-const DWELL_MS = 20e3; // minimum stop dwell (timetable is minute-granular, arr == dep mostly)
+export const DWELL_MS = 20e3; // minimum stop dwell (timetable is minute-granular, arr == dep mostly)
 const ACCEL_MS = 15e3; // time to accelerate away from / brake into a stop
 const PRE_MS = 60e3, POST_MS = 30e3; // wait at the first stop / stay at the last
 const RIGHT_M = 1.6; // drive this far right of the shape (road centre line)

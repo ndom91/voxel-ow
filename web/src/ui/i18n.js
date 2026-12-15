@@ -71,7 +71,7 @@ const I18N = {
       stale: " (offline, letzter Stand)",
       none: "Vorerst keine Abfahrten",
       next: "Nächster Bus: {line} nach {dest}, {time} Uhr ab {stop}",
-      open: ". Ein Klick zeigt die Abfahrten dort.",
+      open: ". Ein Klick springt kurz vor seine Ankunft dorthin.",
     },
     follow: {
       ask: "Folgen?", yes: "Folgen", no: "Nicht folgen",
@@ -243,7 +243,7 @@ const I18N = {
       stale: " (offline, cached)",
       none: "No departures soon",
       next: "Next bus: {line} to {dest} at {time} from {stop}",
-      open: ". Click to see the departures there.",
+      open: ". Click to watch it pull in.",
     },
     follow: {
       ask: "Follow?", yes: "Follow", no: "Don't follow",

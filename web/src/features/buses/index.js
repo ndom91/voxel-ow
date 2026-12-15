@@ -39,7 +39,7 @@ import { t } from "../../ui/i18n.js";
 import { onEscape } from "../../ui/keys.js";
 import { busLabel, lineColor } from "./lines.js";
 import { busGlowGeometry, busMesh, busVoxels } from "./model.js";
-import { buildRoute, distanceAt, pointAt, pose, project, queue as queuePoses, shortDest, toCell } from "./route.js";
+import { DWELL_MS, buildRoute, distanceAt, pointAt, pose, project, queue as queuePoses, shortDest, toCell } from "./route.js";
 import { cached } from "./cache.js";
 import { createStopPopover } from "./stop-popover.js";
 import { makeStop } from "./stops.js";
@@ -73,6 +73,10 @@ const TRIP_SPAN_MS = 15 * 60e3; // load trips stopping in the village within +-t
 const SHADOW_MS = 250; // shadow map refresh while buses move on screen
 const MIN_OPEN_PX_PER_M = 1.5; // openStop() zooms in first when further out than this...
 const OPEN_PX_PER_M = 3.2; // ...to this (the search's close-up)
+const CATCH_PX_PER_M = 4; // the bus slab zooms in to 1.5x the current px/m, at least this...
+const CATCH_MAX_PX_PER_M = 6; // ...and at most this (unless already closer)...
+const CATCH_LEAD_MS = 5e3; // ...and sets the clock to this long before the bus pulls in
+const CATCH_FLY_MS = 1200; // its flight; the clock is set back by this too, so the lead is left on landing
 const TAB_MIN = 45; // a stop label's departure tab shows buses leaving within this many minutes
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 
@@ -348,6 +352,16 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     return [...n].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([town]) => town).join(" / ") || st.dirs[side];
   }
 
+  // The next departure from any stop and platform, any line: { d, st } or null.
+  function nextDeparture(now) {
+    let best = null;
+    for (const st of stops) {
+      const d = departures(st, now).find((x) => !x.cancelled && x.dep >= now);
+      if (d && (!best || d.dep < best.d.dep)) best = { d, st };
+    }
+    return best;
+  }
+
   // ---- buses in the scene
   function spawn(id, tr) {
     const pivot = new Group();
@@ -553,6 +567,30 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     nav.flyTo({ cx: anchor.x, cy: anchor.y, ...(near ? {} : { zoom: nav.zoomFor(OPEN_PX_PER_M) }) })
       .then((landed) => { if (landed && going === trip) { going = null; openHere(); } });
   }
+  // The bus slab: fly in on where the next bus stops and set the clock (at
+  // 1x) so it is CATCH_LEAD_MS from pulling in when the flight lands. No
+  // popover: it would sit on the bus's approach; the label's tab says "now".
+  function catchNext() {
+    const best = nextDeparture(clock.ms());
+    if (!best) return false;
+    const { d, st } = best;
+    // Its arrival and stopping point as the bus drives it: the trip's knot
+    // when the shape is loaded (trips load 15 min ahead), else the dwell
+    // buildRoute centres on the minute-granular time, at the platform.
+    const route = trips.get(d.tripId)?.route;
+    const knot = route?.knots.find((k) => Math.abs(k.dep - d.dep) < 60e3 && k.name?.includes(st.name));
+    const arr = knot ? knot.arr : d.dep - DWELL_MS / 2;
+    const pl = platforms.find((p) => p.stop === st && p.q === d.side) || platforms.find((p) => p.stop === st);
+    const [ci, cj] = knot ? pointAt(route, knot.s) : [pl.i, pl.j];
+    if (clock.speed !== 1) clock.setSpeed(1);
+    clock.set(arr - CATCH_LEAD_MS - CATCH_FLY_MS);
+    const cur = nav.pxPerUnit() * U;
+    const pxm = Math.min(Math.max(cur * 1.5, CATCH_PX_PER_M), Math.max(cur, CATCH_MAX_PX_PER_M));
+    going = null;
+    pop.hide(false);
+    nav.flyTo({ cx: ci, cy: cj, zoom: nav.zoomFor(pxm) }, CATCH_FLY_MS);
+    return true;
+  }
   // Is grid point a on screen (36 px in from the edges) and clear of the HUD boxes?
   function inView(a) {
     toWorld(a.x, a.y, a.z, tmp).project(nav.cam);
@@ -661,11 +699,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     summary() {
       const now = clock.ms();
       if (!everOk) return t(offline ? "bus.offline" : "bus.loading");
-      let best = null;
-      for (const st of stops) {
-        const d = departures(st, now).find((x) => !x.cancelled && x.dep >= now);
-        if (d && (!best || d.dep < best.d.dep)) best = { d, st };
-      }
+      const best = nextDeparture(now);
       const moving = [...buses.values()].filter((b) => b.appear > 0.5).length;
       const live = moving ? t("bus.moving", { n: moving }) : "";
       const stale = offline ? t("bus.stale") : "";
@@ -679,11 +713,7 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     next() {
       const now = clock.ms();
       if (!everOk) return { state: offline ? "offline" : "loading" };
-      let best = null;
-      for (const st of stops) {
-        const d = departures(st, now).find((x) => !x.cancelled && x.dep >= now);
-        if (d && (!best || d.dep < best.d.dep)) best = { d, st };
-      }
+      const best = nextDeparture(now);
       const moving = [...buses.values()].filter((b) => b.appear > 0.5).length;
       if (!best) return { state: "none", moving, stale: offline };
       return { state: "next", line: best.d.line, dest: best.d.dest, dep: best.d.dep, stop: best.st.name, side: best.d.side, moving, stale: offline };
@@ -691,6 +721,9 @@ export function setupBuses({ scene, mat, geo, clock, lighting, nav, L, meta, lab
     /** Open a stop's departures popover by name ("Rathaus"), optionally for
      *  one side (0 / "north" = :1:1, 1 / "south" = :2:2); search and tests. */
     openStop: (name, side) => { const st = stops.find((s) => s.name === name); if (st) goToStop(st, side); return Boolean(st); },
+    /** The bus slab: fly in on where the next bus stops and set the clock
+     *  to just before it pulls in -> false with none. */
+    catchNext,
     /** Each stop's sides: direction text (tests). */
     sides: () => stops.map((st) => ({ stop: st.name, dirs: [0, 1].map((q) => directionOf(st, q, clock.ms())), labelSide: st.labelSide ?? null, open: pop.open === st ? st.side : null })),
     /** The stop whose stele/shelter is under client pixel (x, y), or null (tests). */

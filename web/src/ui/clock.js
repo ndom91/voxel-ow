@@ -179,13 +179,13 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
     bus.title = t("bus.next", { line: n.line, dest: n.dest, time: fmtHM(n.dep), stop: n.stop }) + extra + t("bus.open");
     bus.setAttribute("aria-label", bus.title);
   }
-  // Opens that bus's stop on the side it leaves from, so it is in the list
-  // (flying there first if the stop is off screen). Trusted only, like the
-  // other popovers; Enter and Space on the button are trusted clicks too.
+  // Flies in on where that bus stops and sets the clock to just before it
+  // pulls in. Trusted only, like the popovers; Enter and Space on the button
+  // are trusted clicks too.
   bus.addEventListener("click", (e) => {
-    if (!e.isTrusted || !buses?.visible) return;
-    const n = buses.next();
-    if (n.state === "next") buses.openStop(n.stop, n.side);
+    if (!e.isTrusted || !buses?.visible || buses.next().state !== "next") return;
+    leavingLive();
+    buses.catchNext();
   });
   wire(bus, "hi75-medium");
 
