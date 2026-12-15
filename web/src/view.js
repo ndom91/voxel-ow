@@ -21,6 +21,7 @@ import { skyDir } from "./render/lighting.js";
 
 const VIEW_KEYS = ["cx", "cy", "zoom", "az", "el"];
 const FOLLOW_W = 16; // follow spring rate (1/s): settles on the vehicle in about 0.25-0.3 s
+const FOLLOW_ZOOM_MS = 700; // follow's zoom-in glide (opts.zoom)
 const FOLLOW_PAN_PX = 16; // net pan (screen px) that ends follow mode
 const UP = new Vector3(0, 1, 0);
 const pickView = (o) => (o ? Object.fromEntries(VIEW_KEYS.filter((k) => Number.isFinite(+o[k]) && o[k] !== null).map((k) => [k, +o[k]])) : {});
@@ -209,7 +210,7 @@ export function createView(renderer, L, meta, preset) {
   }
   let held = false;
   // Every gesture (drag, wheel step, touch) starts with the pivot on the surface.
-  controls.addEventListener("start", () => { stopFly(); turn = null; held = true; anchor(); if (follow) follow.pan = [0, 0]; });
+  controls.addEventListener("start", () => { stopFly(); turn = null; held = true; anchor(); if (follow) { follow.pan = [0, 0]; follow.zoom = null; } });
   controls.addEventListener("end", () => { held = false; });
   controls.addEventListener("change", changed);
 
@@ -221,14 +222,17 @@ export function createView(renderer, L, meta, preset) {
   // target moves with the vehicle there's no lag at any speed (fast clocks
   // move buses 50x). Zoom, tilt and orbit stay with the user; a pan, a
   // flight or setView() end it. rotate: the view turns with the heading.
+  // opts.zoom: glide cam.zoom there over FOLLOW_ZOOM_MS first (a gesture
+  // cancels the glide).
   let follow = null;
   const fWant = new Vector3(), fStep = new Vector3();
-  function startFollow(get, onEnd) {
+  function startFollow(get, onEnd, opts = {}) {
     stopFly();
     stopFollow("replaced");
     const p = get();
     if (!p) return false;
-    follow = { get, onEnd, off: new Vector3().copy(controls.target).sub(fWant.set(p.x, p.y, p.z)), vel: new Vector3(), heading: p.heading, rotate: false, pan: [0, 0], t: null };
+    const zoom = opts.zoom == null ? null : { from: cam.zoom, to: clamp(opts.zoom, controls.minZoom, controls.maxZoom), t0: null };
+    follow = { get, onEnd, off: new Vector3().copy(controls.target).sub(fWant.set(p.x, p.y, p.z)), vel: new Vector3(), heading: p.heading, rotate: false, pan: [0, 0], t: null, zoom };
     controls.zoomToCursor = false; // zoom on the vehicle
     return true;
   }
@@ -262,7 +266,15 @@ export function createView(renderer, L, meta, preset) {
     dh -= Math.round(dh / (2 * Math.PI)) * 2 * Math.PI;
     f.heading = p.heading;
     if (f.rotate && dh) cam.position.sub(controls.target).applyAxisAngle(UP, dh).add(controls.target);
-    if (!fStep.lengthSq() && !(f.rotate && dh)) return false;
+    const z = f.zoom;
+    if (z) {
+      z.t0 ??= t;
+      const u = clamp((t - z.t0) / FOLLOW_ZOOM_MS, 0, 1);
+      cam.zoom = z.from * (z.to / z.from) ** easeInOut(u);
+      cam.updateProjectionMatrix();
+      if (u >= 1) f.zoom = null;
+    }
+    if (!fStep.lengthSq() && !(f.rotate && dh) && !z) return false;
     cam.lookAt(controls.target);
     changed();
     return true;

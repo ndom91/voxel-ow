@@ -41,6 +41,10 @@ import { VOXEL_M, carVoxels } from "./traffic/models.js";
 
 const PROMPT_MS = 8000; // the prompt closes itself after this
 const HOVER_MS = 100; // vehicle hover re-pick interval
+// Following glides to this zoom (screen px per metre), in or out: a bus about
+// 85 px long, a car about 40 px (less as the street foreshortens them), with
+// the houses on either side of the street in view.
+const FOLLOW_PX_PER_M = { bus: 7, car: 9 };
 const LABEL_GAP_MS = 250; // map label layout while following: 4 Hz
 const CHIP_MS = 250; // chip text refresh
 
@@ -251,7 +255,7 @@ export function setupFollow(ctx) {
       if (!p) return null;
       world.x = wx(p.i); world.y = p.y; world.z = wz(p.j); world.heading = p.heading;
       return world;
-    }, (why) => ended(v, why));
+    }, (why) => ended(v, why), { zoom: nav.zoomFor(FOLLOW_PX_PER_M[kind] ?? 7) });
     if (!ok) return false;
     following = v;
     hold(v, true);
