@@ -315,6 +315,7 @@ export class BusFeed {
   constructor(state, env) {
     this.storage = state.storage;
     this.env = env;
+    this.userAgent = UA;
     this.inflight = new Map(); // key -> Promise<{ t, v } | null>
     this.hour = 0; // epoch hour of `calls`
     this.calls = 0; // upstream calls this hour

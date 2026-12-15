@@ -55,7 +55,7 @@ function departure(d) {
   };
 }
 
-async function request(key, accessId, now) {
+async function request(key, accessId, now, userAgent) {
   const alerts = key === "alerts";
   const [date, time] = fmtVillageTime(now - (alerts ? 0 : 10 * MIN)).split("T");
   const [dateE, timeE] = fmtVillageTime(now + 90 * MIN).split("T");
@@ -64,7 +64,10 @@ async function request(key, accessId, now) {
     : { id: STATIONS.get(key), type: "DEP_STATION", date, time, duration: 100, passlist: 1, rtMode: "SERVER_DEFAULT" };
   const url = new URL(alerts ? "himsearch" : "departureBoard", "https://www.rmv.de/hapi/");
   url.search = new URLSearchParams({ ...params, format: "json", lang: "de", accessId });
-  const res = await fetch(url, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(6000) });
+  const res = await fetch(url, {
+    headers: { Accept: "application/json", "User-Agent": userAgent },
+    redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(6000),
+  });
   if (!res.ok) {
     const after = res.headers.get("Retry-After");
     const retry = Number.isFinite(Number(after)) ? Number(after) * 1000 : Date.parse(after) - now;
@@ -99,7 +102,7 @@ async function snapshot(feed, key) {
   if (cached?.expiresAt > now) return cached;
   if (inflight.has(key)) return inflight.get(key);
   if (!reserve(storage, key, now)) return null;
-  const pending = request(key, env.RMV_ACCESS_ID, now).then((body) => {
+  const pending = request(key, env.RMV_ACCESS_ID, now, feed.userAgent).then((body) => {
     const ttl = body.rows?.length === 0 ? 5 * MIN : interval(key);
     const entry = { ...body, fetchedAt: now, expiresAt: now + ttl };
     kv.put(key, entry);
@@ -113,6 +116,9 @@ async function snapshot(feed, key) {
     // outage applies to all stops, even after an object restart.
     const block = e.status === 400 ? "next:" + key : "blocked";
     kv.put(block, Math.max(kv.get(block) || 0, Date.now() + wait));
+    // Error messages and request URLs may contain the access ID.
+    const reason = e.status || (e.message === "HAFAS" ? "HAFAS" : e.name);
+    console.warn("rmv:", key, reason, "backoff seconds", Math.ceil(wait / 1000));
     return null;
   }).finally(() => inflight.delete(key));
   inflight.set(key, pending);

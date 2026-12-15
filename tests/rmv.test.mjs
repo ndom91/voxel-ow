@@ -27,6 +27,8 @@ function fixture(t, respond) {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     assert.equal(opts.redirect, "manual");
+    assert.equal(opts.headers.Accept, "application/json");
+    assert.match(opts.headers["User-Agent"], /voxel-woellstadt\.de/);
     assert.equal(url.searchParams.get("accessId"), "private");
     calls.push(url);
     if (respond) return respond(url);
