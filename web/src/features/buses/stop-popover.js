@@ -67,7 +67,7 @@ function drawLed(cv, { line, dest, right }) {
   // half the light, so the dots touch there.
   const P = LED_PITCH * dpr, dot = dpr > 1 ? P - 1 : P;
   cv.width = cols * P; cv.height = rows * P;
-  cv.style.width = `${cols * LED_PITCH}px`; cv.style.height = `${rows * LED_PITCH}px`;
+  cv.style.width = `${cols * LED_PITCH}px`;
   const o = cv.getContext("2d");
   o.fillStyle = "#16110a"; o.fillRect(0, 0, cv.width, cv.height);
   for (const [lit, col] of [[false, "#3b2c12"], [true, "#ffb12a"]]) {
@@ -139,7 +139,8 @@ export function createStopPopover(cam, data, onChange = () => {}) {
     if (d.state === "ok" && rows.length) {
       const first = rows[0];
       ledSpec = { line: first.line, dest: first.dest, right: ledRight(first, d.now) };
-      ledCv = el("canvas", { className: "sp-led-cv" });
+      // The popover measures itself before this canvas is painted.
+      ledCv = el("canvas", { className: "sp-led-cv", style: `height: ${LED_ROWS * LED_PITCH}px` });
       ledCv.setAttribute("role", "img");
       ledCv.setAttribute("aria-label", `${first.line} ${first.dest}, ${fmtHM(first.dep)}`);
       kids.push(el("div", { className: "sp-led" }, ledCv), el("ol", { className: "sp-rows" }, ...rows.map((r) => row(r, d.now))));
