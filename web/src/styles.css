@@ -234,6 +234,8 @@ dl.keys dd { margin: 0; }
   .gh-short { display: inline; }
 }
 .stats { font-size: 12px; color: var(--px-muted); word-break: break-word; }
+.byline { margin: 10px 0 0; font-size: 12px; color: var(--px-muted); }
+.byline a { font-weight: 600; }
 .toast { --d: 7px; position: absolute; right: 0; bottom: 22px; padding: 8px 12px; font-weight: 600; white-space: nowrap; }
 
 /* settings tray (desktop): dark keypad tray */
