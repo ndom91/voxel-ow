@@ -111,7 +111,8 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
     // on landing.
     clock.set(parseVillageTime(`${villageDay(ms, add)}T07:35`));
     const stop = meta.labels.find((l) => l.kind === "bus" && l.text === "Rathaus") || meta.labels.find((l) => l.kind === "bus");
-    if (stop) nav.flyTo({ cx: stop.x, cy: stop.y, zoom: nav.zoomFor(1.2) });
+    // Leave room between the Rathaus label and the bus destination above the road.
+    if (stop) nav.flyTo({ cx: stop.x, cy: stop.y, zoom: nav.zoomFor(9) });
   });
   $("jumpNight").addEventListener("click", () => {
     leavingLive();
