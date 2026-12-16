@@ -3,7 +3,7 @@
 // floodlights that come on around kickoff (or as the setting forces).
 import { AdditiveBlending, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, Object3D, PlaneGeometry, SpotLight, Sprite, SpriteMaterial, Vector3 } from "three";
 import { TZ } from "../core/clock.js";
-import { on } from "../core/events.js";
+import { emit, on } from "../core/events.js";
 import { every, invalidate, onFrame } from "../core/frame.js";
 import { N, U, inGrid, toWorld } from "../core/grid.js";
 import { RAD, smooth } from "../core/util.js";
@@ -155,7 +155,7 @@ function floodlights(pitch, masts, lights) {
   };
 }
 
-export function setupMatchday({ scene, renderer, meta, view, L, clock, settings }) {
+export function setupMatchday({ scene, renderer, meta, view, L, clock, settings, nav }) {
   const { pitch, fixtures } = meta;
   const group = new Group();
   scene.add(group);
@@ -170,32 +170,45 @@ export function setupMatchday({ scene, renderer, meta, view, L, clock, settings 
   }
 
   let mode = settings.values.floodlights, ignitionStart = null;
-  let live = false;
-  function refresh() {
+  let live = false, waitingForPitch = false;
+  function ignite() {
+    waitingForPitch = false;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) setBrightness(1);
+    else ignitionStart = performance.now();
+    emit("floodlightsOn");
+  }
+  function refresh(initial = false) {
     const now = clock.now();
     const state = matchState(fixtures, now);
     live = Boolean(state.live);
     const on = mode === "auto" ? live : mode === "on";
-    const lightsChanged = on !== lights.visible;
+    if (board.set(boardLines(state, fixtures?.team, now))) invalidate();
+    if (on === lights.visible) return;
     lights.visible = on;
-    if (board.set(boardLines(state, fixtures?.team, now)) || lightsChanged) invalidate();
+    invalidate();
+    ignitionStart = null;
+    waitingForPitch = false;
+    if (!on || !setBrightness || initial || view?.instant) {
+      setBrightness?.(1);
+      return;
+    }
+    // Compile the spotlight shaders at zero brightness during the flight,
+    // so the first draw can't swallow the opening bursts on arrival.
+    setBrightness(0);
+    if (mode === "auto" && nav?.flying) waitingForPitch = true;
+    else ignite();
   }
-  refresh();
-  on("clock", refresh);
+  refresh(true);
+  on("clock", () => refresh());
   on("settings", (s) => {
     if (mode === s.floodlights) return;
     mode = s.floodlights;
-    if (mode === "on" && setBrightness && !view?.instant && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      ignitionStart = performance.now();
-    } else if (ignitionStart !== null) {
-      ignitionStart = null;
-      setBrightness(1);
-    }
     refresh();
   });
   // Floodlights and board follow the clock; at 50x a second is under a minute.
   every(1000, refresh);
   onFrame((t) => {
+    if (waitingForPitch && !nav.flying) ignite();
     if (board.tick(t)) invalidate();
     if (ignitionStart === null) return;
     const level = ignitionLevel(t - ignitionStart);
@@ -205,6 +218,8 @@ export function setupMatchday({ scene, renderer, meta, view, L, clock, settings 
   });
   return {
     refresh,
+    /** Includes manual overrides, independent of the startup flicker. */
+    get lightsOn() { return lights.visible && !waitingForPitch; },
     /** A home game is on (45 min before kickoff to 2h15 after), by the fixtures. */
     get live() { return live; },
   };

@@ -1,6 +1,7 @@
 // App-wide event bus. Events in use:
 //   "view"      camera moved (setView, damping, resize)
 //   "clock"     clock jumped or changed speed; arg "jump" | "speed"
+//   "floodlightsOn"  pitch lights switched on after startup
 //   "settings"  settings changed; arg = all settings
 //   "night"     lighting crossed into or out of night; arg = boolean
 //   "lang"      UI language switched; arg = "de" | "en"

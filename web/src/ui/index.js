@@ -11,7 +11,7 @@
 import { on } from "../core/events.js";
 import { onResize } from "../core/frame.js";
 import { setupClockUI } from "./clock.js";
-import { $, hudChanged, isMobile, onMobileChange, radioKeys, setRadios, toast } from "./dom.js";
+import { $, hudChanged, onMobileChange, radioKeys, setRadios, toast } from "./dom.js";
 import { fillIcons } from "./icons.js";
 import { fmtNum, lang, setLang, t } from "./i18n.js";
 import { bindKey, onEscape } from "./keys.js";
@@ -21,7 +21,7 @@ import { setupSearch } from "./search.js";
 import { setupSettingsPanel } from "./settings.js";
 import { setupPostcard } from "./postcard.js";
 import { setupShare } from "./share.js";
-import { setMuted, wire } from "./sound.js";
+import { playFloodlightsOn, setMuted, wire } from "./sound.js";
 
 // Help: the click line (with its italic i), credits and build stats.
 function renderHelp(meta, stats) {
@@ -73,8 +73,6 @@ export function setupUI(ctx) {
   $("mShare").addEventListener("click", () => pops.open(sharePop, { returnTo: settingsBtn }));
   $("mHelp").addEventListener("click", () => pops.open(helpPop, { returnTo: settingsBtn }));
   $("mReset").addEventListener("click", () => { pops.close(settingsPop); reset(); });
-  // Mobile Dorfuhr sheet: a jump closes it, so the flight and the new time show.
-  for (const id of ["jumpGame", "jumpRush", "jumpNight"]) $(id).addEventListener("click", () => { if (isMobile()) pops.close(clockPop); });
   for (const id of ["mShare", "mHelp", "mReset"]) wire($(id), "hi75-soft");
 
   renderHelp(meta, stats);
@@ -93,6 +91,7 @@ export function setupUI(ctx) {
 
   // Sound on/off follows the setting.
   on("settings", (s) => setMuted(!s.sound));
+  on("floodlightsOn", playFloodlightsOn);
   setMuted(!settings.values.sound);
 
   // The map's day/night look (map labels read it too); the HUD stays cream.

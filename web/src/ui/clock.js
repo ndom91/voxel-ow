@@ -98,8 +98,8 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
     const m = nextHomeGame();
     if (!m) return toast(t("clock.noGames"));
     leavingLive();
-    clock.set(+m.at);
     flyToPitch();
+    clock.set(+m.at);
   });
   $("jumpRush").addEventListener("click", () => {
     leavingLive();
@@ -123,7 +123,10 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
   const nextHomeGame = () => { const st = matchState(meta.fixtures, clock.now()); return st.live || st.nextHome || null; };
   function flyToPitch() {
     const p = meta.pitch;
-    if (p) nav.flyTo({ cx: p.x, cy: p.y, zoom: nav.zoomFor(2.4), az: 35, el: 38 });
+    // From the south, looking diagonally across the pitch toward the board.
+    // Leave room for the corners and masts on narrow or short screens.
+    const pxPerMetre = Math.min(5, innerWidth / 150, innerHeight / 100);
+    if (p) nav.flyTo({ cx: p.x, cy: p.y, zoom: nav.zoomFor(pxPerMetre), az: -2, el: 28 });
   }
   let matchKey = "";
   function renderMatch() {
@@ -148,8 +151,8 @@ export function setupClockUI(root, { clock, meta, weather, settings, buses, nav 
   }
   $("matchChip").addEventListener("click", () => {
     const m = nextHomeGame();
-    if (m && !clock.live && !matchState(meta.fixtures, clock.now()).live) clock.set(+m.at);
     flyToPitch();
+    if (m && !clock.live && !matchState(meta.fixtures, clock.now()).live) clock.set(+m.at);
   });
   wire($("matchChip"), "hi75-medium");
 

@@ -8,11 +8,11 @@
 // - Kerbs: cleared roads keep a white edge where the snow was pushed. The
 //   kerb cells are found once at load (the ground layer goes after setup);
 //   their mask texture is only made the first time snow shows.
-// - The home pitch is cleared while a home game is on (matchday.live).
+// - The home pitch clears while its floodlights are on, including manual mode.
 // - Also sets lighting.snow (more bounce light) and lamps.snow (warmer pools).
 import { DataTexture, LinearMipmapLinearFilter, NearestFilter, RedFormat } from "three";
 import { on } from "../core/events.js";
-import { every, invalidate, onFrame } from "../core/frame.js";
+import { invalidate, onFrame } from "../core/frame.js";
 import { N, U } from "../core/grid.js";
 import { SNOW, snowClasser } from "../render/mesh-core.js";
 
@@ -64,7 +64,8 @@ export function setupSnow({ meta, L, mat, renderer, weather, lighting, lamps, ma
   }
 
   // Current and target cover, and how cleared the home pitch is.
-  let cover = weather.cover, target = cover, clear = 0, clearTarget = 0, lastT = null;
+  const pitchTarget = () => matchday?.lightsOn ? 1 : 0;
+  let cover = weather.cover, target = cover, clear = pitchTarget(), lastT = null;
   const apply = () => {
     if (cover > 0) makeKerbs();
     u.uSnow.value = cover;
@@ -73,24 +74,17 @@ export function setupSnow({ meta, L, mat, renderer, weather, lighting, lamps, ma
     if (lamps) lamps.snow = cover;
   };
   on("weather", () => { target = weather.cover; invalidate(); });
-  function checkPitch() {
-    const c = matchday?.live ? 1 : 0;
-    if (c !== clearTarget) { clearTarget = c; invalidate(); }
-  }
-  on("clock", checkPitch);
-  every(1000, checkPitch);
-  checkPitch();
-  clear = clearTarget; // no easing at load
   apply();
 
   onFrame((t) => {
     const dt = lastT == null ? 0 : Math.min(0.1, (t - lastT) / 1000);
     lastT = t;
+    const clearTarget = pitchTarget();
     if (cover === target && clear === clearTarget) return;
     const step = dt / EASE_S;
     const ease = (a, b) => (Math.abs(b - a) <= step ? b : a + Math.sign(b - a) * step);
     cover = ease(cover, target);
-    clear = ease(clear, clearTarget);
+    clear = cover > 0 ? ease(clear, clearTarget) : clearTarget;
     apply();
     invalidate();
   });

@@ -20,8 +20,8 @@ ShaderChunk.fog_fragment = replaceOnce(ShaderChunk.fog_fragment, "float fogFacto
 // runs), uSnowDark 0 day .. 1 night (bluish, moonlit snow), uSnowDusk 0..1
 // (lavender around sunset, as on the winter board), uKerb a mask of
 // the kerb cells (255) where the cleared roads meet the snow, uGridN the
-// grid size, uPitch the home pitch (centre i, j, cos, sin of its angle) and
-// uPitchHalf (half length, half width in cells, 0..1 cleared for a game).
+// grid size, uPitch the home pitch (centre i, j, cos, sin of its angle),
+// uPitchHalf (half length, half width in cells) and uPitchClear (0..1 cleared).
 const NO_KERB = new DataTexture(new Uint8Array(1), 1, 1, RedFormat);
 NO_KERB.needsUpdate = true;
 const snowUniforms = () => ({
