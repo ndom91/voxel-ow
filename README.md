@@ -20,11 +20,13 @@ Every house, tree and street in this little Wetterau village comes from official
 
 **→ Village buses.** FB-40, FB-70 and FB-71 drive their timetabled routes from Transitous. Open a stop on the live clock for onward stops, service notices and predicted departures when RMV supplies them.
 
+**→ Flights overhead.** With the clock set to Live, nearby flights from [adsb.lol](https://adsb.lol/) cross the village on their real headings, slowed down so you can spot them. Hover for the flight number or click for altitude, speed and, when available, the route and a photo.
+
 **→ Matchday.** A split-flap board at the Sportplatz shows the next home game, and the floodlights come on from 45 minutes before kickoff.
 
 **→ A village clock.** Day and night, sun position, live weather from Open-Meteo (rain, snow, fog), and lit windows that follow the hour. Scrub to any time from the clock chip.
 
-**→ Traffic.** Cars and people that follow the right of way, wait at the kerb, step around parked cars and thin out at night.
+**→ Traffic.** Cars give way at junctions, pedestrians step around parked cars and the streets quieten down at night. Click a moving car or bus to follow it through the village.
 
 **→ Clickable landmarks.** Short texts and photos from Wikipedia, Wikidata and Commons.
 
@@ -54,9 +56,9 @@ cd pipeline && uv run build.py && cd ..
 pnpm dev
 ```
 
-The build also writes `web/preview_ow_0.5m.html`, a single ~5 MB file with the viewer and the data inlined. It works offline, straight from `file://`.
+The build also writes `web/preview_ow_0.5m.html`, a single ~5 MB file with the viewer and the data inlined. It works offline, straight from `file://`. For live flights, use `pnpm dev`. No API key is needed.
 
-**Handy keys:** `T` clock, `/` search, `M` minimap, `F` floodlights, `L` labels, `?` help.
+**Handy keys:** `T` clock, `/` search, `M` minimap, `P` planes, `F` floodlights, `L` labels, `?` help.
 
 ### Optional RMV updates
 
@@ -68,7 +70,9 @@ Put `RMV_ACCESS_ID=your-key` in the project root's ignored `.dev.vars` and run `
 
 **→ Viewer** (`web/`, three.js + Vite). Meshes chunks in web workers with three levels of detail, and draws everything with one voxel shader for lighting, fog and lit windows. The pixel HUD is plain DOM and CSS.
 
-**→ The format** between the two is documented in [`docs/data-contract.md`](docs/data-contract.md).
+**→ Live data** (`worker/`, Cloudflare Workers). The Worker shares a single snapshot of nearby aircraft across visitors and caches bus timetables and departure updates.
+
+**→ The voxel data format** is documented in [`docs/data-contract.md`](docs/data-contract.md).
 
 ## Data & credits
 
@@ -76,6 +80,8 @@ Put `RMV_ACCESS_ID=your-key` in the project root's ignored `.dev.vars` and run `
 - **Map data:** © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.
 - **Bus timetables:** [Transitous](https://transitous.org) (MOTIS), from DELFI open data.
 - **Departure updates:** [Rhein-Main-Verkehrsverbund (RMV)](https://www.rmv.de/).
+- **Flight positions:** [adsb.lol](https://adsb.lol/) ([ODbL](https://opendatacommons.org/licenses/odbl/1-0/)).
+- **Aircraft and routes:** [adsbdb](https://www.adsbdb.com/) (route data by David Taylor and Jim Mason), photos from [airport-data.com](https://airport-data.com/).
 - **Weather:** [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 - **Fixtures:** transcribed from [fussball.de](https://www.fussball.de).
 - **Landmark texts:** German Wikipedia (CC BY-SA 4.0), Wikidata (CC0), photos from Wikimedia Commons under their own licences.
